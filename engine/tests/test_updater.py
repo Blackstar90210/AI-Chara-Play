@@ -388,6 +388,50 @@ def test_desktop_resize_math_and_taskbar_safe_maximize(monkeypatch: Any) -> None
         assert ctypes.windll.user32.SetWindowPos.argtypes is None
 
 
+def test_desktop_fallback_never_opens_default_browser_and_single_instance_focus(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from engine import desktop_shell
+
+    # 1. Il fallback non deve MAI chiamare webbrowser.open (es. Brave/Chrome)
+    opened_default_browser: list[str] = []
+    shown_dialogs: list[str] = []
+    monkeypatch.setattr("engine.desktop_shell.webbrowser.open", lambda url: opened_default_browser.append(url) or True)
+    monkeypatch.setattr("engine.desktop_shell._find_msedge_executable", lambda: None)
+    monkeypatch.setattr("engine.desktop_shell._show_desktop_error_dialog", lambda msg: shown_dialogs.append(msg))
+
+    ok = desktop_shell._open_browser_fallback("http://127.0.0.1:8765/")
+    assert ok is False
+    assert opened_default_browser == []
+    assert len(shown_dialogs) == 1
+
+    # 2. Se msedge.exe è trovato, usa esclusivamente --app=url
+    launched_edge: list[list[str]] = []
+    monkeypatch.setattr("engine.desktop_shell._find_msedge_executable", lambda: r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+    monkeypatch.setattr("engine.desktop_shell.subprocess.Popen", lambda cmd, **_kw: launched_edge.append(cmd))
+    assert desktop_shell._open_browser_fallback("http://127.0.0.1:8765/") is True
+    assert launched_edge == [[r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "--app=http://127.0.0.1:8765/"]]
+    assert opened_default_browser == []
+
+    # 3. Istanza unica: se AI Chara-Play è già attivo, porta in primo piano la finestra esistente ed esce con 0
+    cfg = EngineConfig(
+        root_dir=tmp_path,
+        ui_dir=Path(__file__).resolve().parents[2] / "ui",
+        data_dir=tmp_path / "data",
+        models_dir=tmp_path / "models",
+        runtime_dir=tmp_path / "runtime",
+        app_port=18765,
+    )
+    app = create_app(config=cfg)
+    focused_called: list[bool] = []
+    monkeypatch.setattr("engine.desktop_shell._is_port_open", lambda _h, _p: True)
+    monkeypatch.setattr("engine.desktop_shell._is_ai_chara_play_running", lambda _h, _p: True)
+    monkeypatch.setattr("engine.desktop_shell._focus_existing_desktop_window", lambda: focused_called.append(True) or True)
+    assert desktop_shell.run_desktop_app(app, cfg) == 0
+    assert focused_called == [True]
+    assert opened_default_browser == []
+
+
 def test_security_dns_rebinding_host_and_sec_fetch_site_blocked(tmp_path: Path) -> None:
     cfg = EngineConfig(
         root_dir=tmp_path,

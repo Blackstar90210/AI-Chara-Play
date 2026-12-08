@@ -6,6 +6,7 @@ import ctypes
 import logging
 import os
 import platform
+import shutil
 import socket
 import subprocess
 import sys
@@ -30,11 +31,14 @@ VALID_RESIZE_DIRECTIONS: frozenset[str] = frozenset(
     {"n", "s", "e", "w", "ne", "nw", "se", "sw"}
 )
 
-# Costanti Win32 per posizionamento / area utile monitor
+# Costanti Win32 per posizionamento / area utile monitor / focus finestra
 _MONITOR_DEFAULTTONEAREST = 2
 _SWP_NOZORDER = 0x0004
 _SWP_NOACTIVATE = 0x0010
 _SWP_SHOWWINDOW = 0x0040
+_SW_RESTORE = 9
+_MB_OK = 0x00000000
+_MB_ICONERROR = 0x00000010
 
 
 if platform.system() == "Windows":
@@ -69,6 +73,23 @@ if platform.system() == "Windows":
     if hasattr(_user32, "GetDpiForWindow"):
         _user32.GetDpiForWindow.argtypes = [wintypes.HWND]
         _user32.GetDpiForWindow.restype = wintypes.UINT
+    _WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    _user32.EnumWindows.argtypes = [_WNDENUMPROC, wintypes.LPARAM]
+    _user32.EnumWindows.restype = wintypes.BOOL
+    _user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    _user32.IsWindowVisible.restype = wintypes.BOOL
+    _user32.IsIconic.argtypes = [wintypes.HWND]
+    _user32.IsIconic.restype = wintypes.BOOL
+    _user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    _user32.GetWindowTextLengthW.restype = ctypes.c_int
+    _user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    _user32.GetWindowTextW.restype = ctypes.c_int
+    _user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    _user32.ShowWindow.restype = wintypes.BOOL
+    _user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    _user32.SetForegroundWindow.restype = wintypes.BOOL
+    _user32.MessageBoxW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
+    _user32.MessageBoxW.restype = ctypes.c_int
 
 
 def compute_resized_rect(
@@ -149,18 +170,109 @@ def _is_ai_chara_play_running(host: str, port: int) -> bool:
     return False
 
 
-def _open_browser_fallback(url: str) -> None:
-    """Fallback pulito su Microsoft Edge --app oppure browser predefinito di sistema."""
+def _find_msedge_executable() -> str | None:
+    """Cerca msedge.exe nel PATH, nel Registro Windows e nei percorsi standard di Windows."""
+    found = shutil.which("msedge") or shutil.which("msedge.exe")
+    if found:
+        return found
+    if platform.system() != "Windows":
+        return None
+    candidates = [
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+    ]
+    for path in candidates:
+        try:
+            if path.is_file():
+                return str(path)
+        except OSError:
+            continue
     try:
-        subprocess.Popen(
-            ["msedge", f"--app={url}"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        return
-    except OSError:
+        import winreg
+
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(
+                    hive,
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe",
+                ) as key:
+                    val, _ = winreg.QueryValueEx(key, None)
+                    if val and Path(val).is_file():
+                        return str(val)
+            except OSError:
+                continue
+    except Exception:
         pass
-    webbrowser.open(url)
+    return None
+
+
+def _focus_existing_desktop_window() -> bool:
+    """Porta in primo piano la finestra desktop di AI Chara-Play già aperta (istanza unica)."""
+    if platform.system() != "Windows":
+        return False
+    matched_hwnds: list[int] = []
+    prefix = APP_NAME.lower()
+
+    def _enum_cb(hwnd: int, _lparam: int) -> bool:
+        try:
+            if not _user32.IsWindowVisible(hwnd):
+                return True
+            length = _user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            _user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value.strip().lower()
+            if title == prefix or title.startswith(f"{prefix} ") or title.startswith(f"{prefix} —"):
+                matched_hwnds.append(int(hwnd))
+                return False
+        except Exception:
+            pass
+        return True
+
+    cb = _WNDENUMPROC(_enum_cb)
+    _user32.EnumWindows(cb, 0)
+    if not matched_hwnds:
+        return False
+    hwnd = matched_hwnds[0]
+    if _user32.IsIconic(hwnd):
+        _user32.ShowWindow(hwnd, _SW_RESTORE)
+    _user32.SetForegroundWindow(hwnd)
+    return True
+
+
+def _show_desktop_error_dialog(message: str) -> None:
+    if platform.system() == "Windows":
+        try:
+            _user32.MessageBoxW(0, message, f"{APP_NAME} — Errore Avvio", _MB_OK | _MB_ICONERROR)
+            return
+        except Exception:
+            pass
+
+
+def _open_browser_fallback(url: str) -> bool:
+    """Fallback isolato SOLO su finestra app dedicata Microsoft Edge (--app).
+
+    Non apre MAI il browser predefinito dell'utente (es. Brave/Chrome) per evitare
+    che AI Chara-Play venga mostrato in una scheda browser normale.
+    """
+    msedge_exe = _find_msedge_executable()
+    if msedge_exe:
+        try:
+            subprocess.Popen(
+                [msedge_exe, f"--app={url}"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+        except OSError:
+            pass
+    _show_desktop_error_dialog(
+        "Impossibile avviare la finestra desktop di AI Chara-Play (WebView2/Edge non disponibile).\n"
+        "Installa o ripara 'Microsoft Edge WebView2 Runtime' su Windows e riprova."
+    )
+    return False
 
 
 def _get_winforms_instance(window: Any) -> Any | None:
@@ -447,29 +559,34 @@ class DesktopWindowBridge:
 def run_desktop_app(app: Any, cfg: EngineConfig) -> int:
     """Avvia il server FastAPI in background e apre la finestra desktop senza cornice.
 
-    In caso di indisponibilità di pywebview o WebView2 esegue fallback automatico al browser.
+    Se AI Chara-Play è già in esecuzione, porta in primo piano la finestra esistente
+    senza aprirne di duplicate né aprire il browser predefinito (Brave/Chrome).
     """
+    # Sotto pythonw.exe stdout/stderr possono essere None fin dall'inizio: evita crash in uvicorn/webview
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
     logger = _configure_startup_logger(cfg.data_dir)
     app_url = f"http://127.0.0.1:{cfg.app_port}/"
 
-    # Se una sessione di AI Chara-Play è già attiva sulla stessa porta, apre solo la finestra;
+    # Se una sessione di AI Chara-Play è già attiva sulla stessa porta, porta in primo piano la finestra;
     # se invece la porta è occupata da un altro servizio sconosciuto, rifiuta di agganciare il bridge.
     port_open = _is_port_open("127.0.0.1", cfg.app_port)
     already_running = _is_ai_chara_play_running("127.0.0.1", cfg.app_port) if port_open else False
     if port_open and not already_running:
         logger.error("Porta %s già occupata da un servizio diverso da %s.", cfg.app_port, APP_NAME)
         return 1
+    if already_running and _focus_existing_desktop_window():
+        logger.info("Istanza %s già attiva su porta %s: finestra esistente portata in primo piano.", APP_NAME, cfg.app_port)
+        return 0
     server: uvicorn.Server | None = None
     server_thread: threading.Thread | None = None
     server_error: list[BaseException] = []
 
     if not already_running:
-        # Sotto pythonw.exe stdout/stderr possono essere None: evita crash in uvicorn.logging
         use_log_config = None if (sys.stdout is None or sys.stderr is None) else uvicorn.config.LOGGING_CONFIG
-        if sys.stdout is None:
-            sys.stdout = open(os.devnull, "w", encoding="utf-8")
-        if sys.stderr is None:
-            sys.stderr = open(os.devnull, "w", encoding="utf-8")
         uv_config = uvicorn.Config(
             app,
             host=cfg.app_host,
@@ -520,16 +637,16 @@ def run_desktop_app(app: Any, cfg: EngineConfig) -> int:
     try:
         import webview  # type: ignore[import-untyped]
     except ImportError as exc:
-        logger.warning("pywebview non disponibile (%s): uso fallback browser.", exc)
+        logger.warning("pywebview non disponibile (%s): uso fallback finestra Edge --app.", exc)
         app.state.desktop_shell = False
-        _open_browser_fallback(app_url)
-        if server_thread is not None:
+        ok_fb = _open_browser_fallback(app_url)
+        if ok_fb and server_thread is not None:
             try:
                 while server_thread.is_alive():
                     server_thread.join(timeout=0.5)
             except KeyboardInterrupt:
                 request_shutdown()
-        return 0
+        return 0 if ok_fb else 1
 
     bridge = DesktopWindowBridge()
 
@@ -538,6 +655,12 @@ def run_desktop_app(app: Any, cfg: EngineConfig) -> int:
             server.should_exit = True
 
     try:
+        # Impedisce a WebView2 di aprire automaticamente link o popup nel browser predefinito (Brave/Chrome)
+        try:
+            webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False
+        except Exception:
+            pass
+
         window = webview.create_window(
             title=f"{APP_NAME} — Salotto Letterario",
             url=app_url,
@@ -565,16 +688,16 @@ def run_desktop_app(app: Any, cfg: EngineConfig) -> int:
             private_mode=True,
         )
     except Exception as exc:
-        logger.error("Errore finestra desktop WebView2 (%s): avvio fallback browser.", exc)
+        logger.error("Errore finestra desktop WebView2 (%s): avvio fallback finestra Edge --app.", exc)
         app.state.desktop_shell = False
-        _open_browser_fallback(app_url)
-        if server_thread is not None:
+        ok_fb = _open_browser_fallback(app_url)
+        if ok_fb and server_thread is not None:
             try:
                 while server_thread.is_alive():
                     server_thread.join(timeout=0.5)
             except KeyboardInterrupt:
                 request_shutdown()
-        return 0
+        return 0 if ok_fb else 1
     finally:
         if server is not None:
             server.should_exit = True

@@ -2,6 +2,13 @@
 
 Tutte le modifiche rilevanti di **AI Chara-Play** sono documentate in questo file in ordine cronologico inverso.
 
+## [1.1.0-rc.2] - 08.12.2026
+### Corretto
+- **Blocco apertura nel browser predefinito (Brave/Chrome) e gestione istanza unica (`engine/desktop_shell.py`):**
+  - Rimosso `webbrowser.open` dal fallback desktop: ora cerca `msedge.exe` nei percorsi standard di Windows e nel Registro (`--app=...`) e non apre mai AI Chara-Play dentro una scheda del browser predefinito dell'utente (es. Brave).
+  - Disabilitato `webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"]` così WebView2 non può aprire popup nel browser predefinito.
+  - Se AI Chara-Play è già in esecuzione sulla porta locale, il secondo avvio porta in primo piano la finestra esistente invece di aprirne una duplicata o aprire il browser; protezione `sys.stdout`/`sys.stderr` sotto `pythonw.exe` applicata fin dall'inizio.
+
 ## [1.1.0-rc.1] - 08.12.2026
 ### Aggiunto
 - **Finestra Desktop Nativa senza cornice (`engine/desktop_shell.py`, `pywebview` / WebView2):**

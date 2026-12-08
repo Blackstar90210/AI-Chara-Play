@@ -1560,14 +1560,14 @@
     const body = document.getElementById("modalUpdatesBody");
     const upd = api.getStateSnapshot().updates || {
       app_name: "AI Chara-Play",
-      current_version: "1.1.0-rc.1",
+      current_version: "1.1.0-rc.2",
       github_repo: "Blackstar90210/AI-Chara-Play",
       releases_url: "https://github.com/Blackstar90210/AI-Chara-Play/releases",
       status: "never_checked",
       checked_at: null,
       message: "Clicca «Controlla su GitHub» oppure scegli un pacchetto .zip locale.",
       update_available: false,
-      latest_version: "1.1.0-rc.1",
+      latest_version: "1.1.0-rc.2",
       latest_release: null,
       remote_releases: [],
       local_history: []
