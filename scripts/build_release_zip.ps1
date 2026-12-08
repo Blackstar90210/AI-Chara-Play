@@ -77,12 +77,17 @@ try {
     # 5. Integra Python 3.12 Embedded + librerie runtime (zero installazione per l'utente)
     if (-not $SkipEmbeddedPython) {
         $PyEmbedUrl = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip"
+        $PyEmbedExpectedSha256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
         $PyZip = Join-Path $StageRoot "python-embed.zip"
         $PyDest = Join-Path $AppStage "python_embedded"
         New-Item -ItemType Directory -Path $PyDest -Force | Out-Null
 
         Write-Host "Scaricamento Python 3.12 Embedded (Windows x64)..."
         Invoke-WebRequest -Uri $PyEmbedUrl -OutFile $PyZip -UseBasicParsing
+        $ActualPyHash = (Get-FileHash -Path $PyZip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($ActualPyHash -ne $PyEmbedExpectedSha256) {
+            throw "Verifica SHA-256 Python 3.12 Embedded fallita: atteso $PyEmbedExpectedSha256, ottenuto $ActualPyHash"
+        }
         Expand-Archive -Path $PyZip -DestinationPath $PyDest -Force
 
         # Abilita import site + percorso radice del progetto in python312._pth
@@ -102,7 +107,7 @@ try {
         $VenvPy = Join-Path $RootDir ".venv\Scripts\python.exe"
         if (-not (Test-Path $VenvPy)) { $VenvPy = "python" }
 
-        Write-Host "Installazione dipendenze runtime (FastAPI, Uvicorn, HTTPX, Pydantic, Segno) per Python 3.12..."
+        Write-Host "Installazione dipendenze runtime (FastAPI, Uvicorn, HTTPX, Pydantic, Segno, PyWebView) per Python 3.12..."
         & $VenvPy -m pip install `
             --quiet `
             --disable-pip-version-check `
@@ -115,10 +120,36 @@ try {
             "uvicorn>=0.32.0,<1.0.0" `
             "httpx>=0.27.0,<1.0.0" `
             "pydantic>=2.9.0,<3.0.0" `
-            "segno>=1.6.0,<2.0.0"
+            "segno>=1.6.0,<2.0.0" `
+            "pythonnet>=3.0.0,<4.0.0" `
+            "bottle>=0.13.0,<1.0.0"
 
         if ($LASTEXITCODE -ne 0) {
-            throw "Installazione dipendenze per Python Embedded fallita."
+            throw "Installazione dipendenze binarie per Python Embedded fallita."
+        }
+
+        # pywebview 6.x usa proxy_tools (puro Python senza wheel su PyPI): installazione separata pulita
+        & $VenvPy -m pip install `
+            --quiet `
+            --disable-pip-version-check `
+            --target $SitePackages `
+            --no-deps `
+            --only-binary=:all: `
+            "pywebview>=6.0,<7.0"
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installazione pywebview per Python Embedded fallita."
+        }
+
+        & $VenvPy -m pip install `
+            --quiet `
+            --disable-pip-version-check `
+            --target $SitePackages `
+            --no-deps `
+            "proxy_tools>=0.1.0,<1.0.0"
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installazione proxy_tools per Python Embedded fallita."
         }
 
         # Rimuove eventuali __pycache__ dentro site-packages per ridurre peso
@@ -148,8 +179,13 @@ try {
     $Archive.Dispose()
     $ZipStream.Dispose()
 
+    $ZipHash = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $ShaPath = "$ZipPath.sha256"
+    "$ZipHash  $ZipName" | Set-Content -Path $ShaPath -Encoding Ascii
+
     $SizeMb = [Math]::Round((Get-Item $ZipPath).Length / 1MB, 2)
     Write-Host "ZIP_RELEASE_CREATED: $ZipPath ($SizeMb MB, $($Files.Count) file)"
+    Write-Host "SHA256_CREATED: $ShaPath ($ZipHash)"
 }
 finally {
     if (Test-Path $StageRoot) {

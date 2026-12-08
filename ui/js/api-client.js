@@ -275,14 +275,14 @@
       if (!this.isLive()) {
         this.state.updates = this.state.updates || {
           app_name: "AI Chara-Play",
-          current_version: (this.state.system && this.state.system.app_version) || "1.0.0",
+          current_version: (this.state.system && this.state.system.app_version) || "1.1.0-rc.1",
           github_repo: "Blackstar90210/AI-Chara-Play",
           releases_url: "https://github.com/Blackstar90210/AI-Chara-Play/releases",
           status: "never_checked",
           checked_at: null,
           message: "Modalità dimostrativa: avvia AI Chara-Play tramite il lanciatore locale per controllare GitHub Releases.",
           update_available: false,
-          latest_version: "1.0.0",
+          latest_version: "1.1.0-rc.1",
           latest_release: null,
           remote_releases: [],
           local_history: []
@@ -302,6 +302,79 @@
         body: JSON.stringify({})
       });
       return this.state.updates;
+    }
+
+    async browseLocalUpdateZip() {
+      if (!this.isLive() || !this.isLocalhost) return { cancelled: true, file_path: null };
+      return this._requestJson("/api/v1/updates/browse", { method: "POST" });
+    }
+
+    async inspectLocalUpdateZip(filePath) {
+      if (!this.isLive() || !this.isLocalhost) {
+        throw new Error("L'aggiornamento da file ZIP locale è disponibile solo dal programma avviato sul PC.");
+      }
+      return this._requestJson("/api/v1/updates/inspect-zip", {
+        method: "POST",
+        body: JSON.stringify({ file_path: filePath })
+      });
+    }
+
+    async applyLocalUpdateZip(filePath) {
+      if (!this.isLive() || !this.isLocalhost) {
+        throw new Error("L'aggiornamento locale è disponibile solo dal PC principale.");
+      }
+      return this._requestJson("/api/v1/updates/apply-local", {
+        method: "POST",
+        body: JSON.stringify({ file_path: filePath })
+      });
+    }
+
+    async downloadGithubUpdate(tag, onProgress, onReady, onError) {
+      if (!this.isLive() || !this.isLocalhost) {
+        if (onError) onError("L'aggiornamento online è disponibile solo dal PC principale.");
+        return;
+      }
+      try {
+        const started = await this._requestJson("/api/v1/updates/download-github", {
+          method: "POST",
+          body: JSON.stringify({ tag: tag || null })
+        });
+        if (onProgress) onProgress(started);
+
+        const resp = await fetch(`/api/v1/updates/jobs/${encodeURIComponent(started.job_id)}/stream`, {
+          credentials: "same-origin"
+        });
+        if (!resp.ok || !resp.body) throw new Error("Impossibile seguire il download dell'aggiornamento.");
+
+        await readSseStream(resp, async (evt, data) => {
+          if (evt === "progress") {
+            if (onProgress) onProgress(data);
+          } else if (evt === "done") {
+            if (onReady) onReady(data);
+          } else if (evt === "error") {
+            if (onError) onError((data && (data.error || data.message)) || "Download aggiornamento non riuscito.");
+          }
+        });
+      } catch (err) {
+        if (onError) onError((err && err.message) || "Download aggiornamento non riuscito.");
+      }
+    }
+
+    async applyGithubUpdate(jobId) {
+      if (!this.isLive() || !this.isLocalhost) {
+        throw new Error("L'applicazione dell'aggiornamento è disponibile solo dal PC principale.");
+      }
+      return this._requestJson("/api/v1/updates/apply-github", {
+        method: "POST",
+        body: JSON.stringify({ job_id: jobId })
+      });
+    }
+
+    async cancelGithubUpdate(jobId) {
+      if (!this.isLive() || !this.isLocalhost || !jobId) return { cancelled: false };
+      return this._requestJson(`/api/v1/updates/jobs/${encodeURIComponent(jobId)}`, {
+        method: "DELETE"
+      });
     }
 
     async installRuntime(onProgress, onDone, onError) {

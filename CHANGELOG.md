@@ -2,6 +2,18 @@
 
 Tutte le modifiche rilevanti di **AI Chara-Play** sono documentate in questo file in ordine cronologico inverso.
 
+## [1.1.0-rc.1] - 08.12.2026
+### Aggiunto
+- **Finestra Desktop Nativa senza cornice (`engine/desktop_shell.py`, `pywebview` / WebView2):**
+  - Lancio integrato tramite `Avvia_AI_Chara-Play.bat` (`pythonw.exe --desktop`) senza finestra nera del terminale in sottofondo e con chiusura automatica pulita del server locale e dei motori `llama-server` al clic su `×`.
+  - Barra superiore coerente con il tema "Salotto Letterario" (scuro, chiaro e Modalità Esplicita), fascia trascinabile con doppio clic per ingrandire/ripristinare e controlli personalizzati **Riduci a icona**, **Ingrandisci/Ripristina** e **Chiudi** (visibili solo su desktop PC, mai su Smartphone PWA).
+  - Ridimensionamento fluido da tutti gli 8 bordi e angoli (dimensione minima `960×640`) e ingrandimento sull'area utile del monitor (`rcWork`) senza mai coprire la barra delle applicazioni di Windows.
+  - Fallback automatico a Microsoft Edge `--app` / browser se WebView2 non fosse disponibile.
+- **Installazione guidata aggiornamenti Online (GitHub Releases + SHA-256) e Locali (file `.zip`):**
+  - Estensione di `engine/updater.py` e `engine/server.py` con endpoint `LOCALHOST_ONLY`: selettore file `.zip` nativo Windows (`/api/v1/updates/browse`), validazione pre-installazione (`/api/v1/updates/inspect-zip`), download progressivo SSE da GitHub Releases con verifica checksum `SHA-256` obbligatoria (`/api/v1/updates/download-github`, `/api/v1/updates/jobs/{id}/stream`) e installazione in-place con backup di ripristino e riavvio automatico (`/api/v1/updates/apply-local`, `/api/v1/updates/apply-github`).
+  - Allowlist rigorosa anti *zip-slip* e anti *zip-bomb* che garantisce l'inviolabilità delle cartelle personali `data/`, `models/` e `runtime/`, con protezione anti DNS-Rebinding su `Host` e `Sec-Fetch-Site`.
+  - Modale **Aggiornamenti e Cronologia Versioni** potenziata in `ui/` con entrambe le modalità (Online da GitHub e Locale da file `.zip`).
+
 ## [1.0.0] - 08.12.2026
 ### Aggiunto
 - **Nome ufficiale `AI Chara-Play` e prima release stabile `v1.0.0`:**

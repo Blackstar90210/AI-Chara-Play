@@ -101,6 +101,95 @@ body[data-theme="light"].mobile-preview-mode .app-shell {
   min-width: 0;
 }
 
+.topbar-drag-spacer {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 14px;
+}
+
+body.desktop-shell .pywebview-drag-region {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Controlli finestra personalizzati (solo finestra desktop nativa pywebview) */
+.window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.win-ctrl-btn {
+  width: 32px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.win-ctrl-btn:hover {
+  background: var(--bg-elevated);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.win-ctrl-btn:active {
+  transform: scale(0.96);
+}
+
+.win-ctrl-btn.win-ctrl-close:hover {
+  background: #b84a5e;
+  border-color: #c9586d;
+  color: #fff8f8;
+}
+
+body.mobile-preview-mode .window-controls {
+  display: none !important;
+}
+
+/* Maniglie di ridimensionamento per finestra desktop senza cornice (8 direzioni) */
+.win-resize-layer {
+  display: none;
+}
+
+body.desktop-shell:not(.window-maximized) .win-resize-layer {
+  display: block;
+}
+
+.win-resize-handle {
+  position: fixed;
+  z-index: 9999;
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.win-resize-n { top: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.win-resize-s { bottom: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.win-resize-e { top: 10px; bottom: 10px; right: 0; width: 6px; cursor: ew-resize; }
+.win-resize-w { top: 10px; bottom: 10px; left: 0; width: 6px; cursor: ew-resize; }
+.win-resize-nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.win-resize-ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.win-resize-sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.win-resize-se { bottom: 0; right: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+
+@media (max-width: 960px) {
+  .topbar-drag-spacer {
+    min-width: 4px;
+  }
+}
+
 .brand {
   display: flex;
   align-items: center;

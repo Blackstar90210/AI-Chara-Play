@@ -9,7 +9,7 @@ Tutte le tue storie, i personaggi e le impostazioni restano **esclusivamente sul
 ## 1. Avvio in un doppio clic
 1. Estrai l'intera cartella `AI-Chara-Play` dove preferisci (es. su `Desktop` o `Documenti`).
 2. Fai doppio clic su **`Avvia_AI_Chara-Play.bat`**.
-3. Si aprirà una piccola finestra nera (è il motore acceso: **non chiuderla** finché usi il programma) e subito dopo apparirà la finestra pulita di **AI Chara-Play**.
+3. Si aprirà direttamente la finestra desktop dedicata di **AI Chara-Play** con barra superiore personalizzata (senza finestre nere di terminale aperte). Quando chiudi la finestra con la `×`, anche il motore locale si spegne in modo pulito.
 
 ---
 
@@ -36,10 +36,11 @@ Tutte le tue storie, i personaggi e le impostazioni restano **esclusivamente sul
 2. In AI Chara-Play sul PC clicca su **Collega Smartphone** e attiva l'interruttore **Accesso da Smartphone sulla rete Wi-Fi locale**.
 3. Assicurati che il telefono sia sullo stesso Wi-Fi del PC, inquadra il **QR Code** con la fotocamera e inserisci il **PIN a 6 cifre** mostrato sul PC.
 4. Su Android o iPhone puoi scegliere *"Aggiungi alla schermata Home"* dal menu del browser per usarlo a schermo intero come un'app.
-5. Quando spegni l'interruttore sul PC (o chiudi la finestra nera del motore), lo smartphone viene disconnesso subito.
+5. Quando spegni l'interruttore sul PC (o chiudi AI Chara-Play), lo smartphone viene disconnesso subito.
 
 ---
 
-## 5. Aggiornamenti e nuove versioni
-1. Clicca sul pulsante della versione (es. **`v1.0.0`**) nella barra in alto e poi su **Controlla nuove versioni** per verificare su GitHub Releases e consultare la cronologia degli aggiornamenti.
-2. Quando esce una nuova versione, scarica il pacchetto `.zip` e sostituisci i file del programma nella tua cartella `AI-Chara-Play` **senza cancellare** le cartelle `data/`, `models/` e `runtime/`: tutte le storie, i personaggi e i modelli scaricati resteranno intatti.
+## 5. Aggiornamenti e nuove versioni (Online da GitHub o da file `.zip`)
+1. Clicca sul pulsante della versione (es. **`v1.1.0`**) nella barra in alto per aprire il pannello **Aggiornamenti e Cronologia Versioni**.
+2. **Aggiornamento online da GitHub:** clicca **Controlla su GitHub**; se è disponibile una nuova release pubblica puoi cliccare **Scarica e installa da GitHub** (verifica automaticamente il checksum `SHA-256` e riavvia il programma).
+3. **Aggiornamento locale da file `.zip`:** clicca **Aggiorna da file ZIP** e scegli il pacchetto `AI-Chara-Play-vX.Y.Z.zip` dal tuo PC; il programma controlla il pacchetto, aggiorna solo i file dell'app lasciando intatte le tue cartelle `data/`, `models/` e `runtime/`, e si riavvia da solo.

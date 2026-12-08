@@ -67,8 +67,9 @@ Per garantire risposte rapide in italiano curato e una memoria solida anche dopo
 - Installabile come **PWA** su Android e iPhone per un'esperienza a schermo intero.
 
 ### 5. Aggiornamenti e Cronologia Releases
-- Dal pulsante versione nella barra superiore (es. `v1.0.0`) puoi aprire il pannello **Aggiornamenti e Cronologia Versioni**.
-- Verifica su richiesta la presenza di nuove versioni su **GitHub Releases**, mostra la cronologia completa degli aggiornamenti (remota e locale da `CHANGELOG.md`) e fornisce il link diretto al pacchetto ZIP ufficiale.
+- Dal pulsante versione nella barra superiore (es. `v1.1.0`) puoi aprire il pannello **Aggiornamenti e Cronologia Versioni**.
+- **Aggiornamento online da GitHub Releases:** verifica su richiesta nuove release, scarica il pacchetto `.zip` con verifica automatica del checksum `SHA-256`, crea un backup di ripristino e riavvia il programma.
+- **Aggiornamento locale da file `.zip`:** permette di scegliere un pacchetto `AI-Chara-Play-vX.Y.Z.zip` dal PC, verificarne versione e integrità e installarlo in sicurezza preservando sempre `data/`, `models/` e `runtime/`.
 
 ---
 
@@ -100,7 +101,7 @@ Requisito: **Python 3.12+** su Windows.
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r engine\requirements.txt
-python -m engine.run --lan --port 8765
+python -m engine.run --lan --port 8765 --desktop
 ```
 
 Oppure avvia direttamente con `Avvia_AI_Chara-Play.bat` (rileva automaticamente `.venv/` se `python_embedded/` non è presente).
@@ -123,10 +124,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build_release_zip.ps1
 
 Questa repository contiene esclusivamente il **codice base vergine** del programma: nessun dato utente, nessuna storia e nessun modello AI è incluso nei pacchetti di rilascio.
 
-Quando installi una nuova release di **AI Chara-Play**:
-1. Chiudi il programma (chiudendo la finestra del motore locale).
-2. Estrai i file del nuovo pacchetto `AI-Chara-Play-vX.Y.Z.zip` sovrascrivendo i file del programma.
-3. **Non cancellare** le tue cartelle locali:
+Quando installi una nuova release di **AI Chara-Play** (direttamente dal pannello **Aggiornamenti** dentro l'app — da GitHub o da file `.zip` locale — oppure estraendo manualmente il pacchetto):
+1. L'updater integrato chiude in sicurezza il motore locale, crea un backup temporaneo dei soli file di programma, applica l'aggiornamento e riavvia automaticamente AI Chara-Play.
+2. Le tue cartelle personali non vengono **mai toccate né sovrascritte**:
    - `data/` (database delle storie, personaggi, scenari, memoria e Lorebook)
    - `models/` (file `.gguf` già scaricati)
    - `runtime/` (binari `llama-server` già preparati)

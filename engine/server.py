@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import platform
+import shutil
 import subprocess
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, AsyncIterator
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
@@ -171,8 +175,41 @@ class LorebookBody(BaseModel):
     always_active: bool = False
 
 
+class UpdateZipBody(BaseModel):
+    file_path: str = Field(min_length=1, max_length=1024)
+
+
+class UpdateDownloadGithubBody(BaseModel):
+    tag: str | None = Field(default=None, max_length=64)
+
+
+class UpdateApplyGithubBody(BaseModel):
+    job_id: str = Field(min_length=1, max_length=64)
+
+
 def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "127.0.0.1"
+
+
+def _is_allowed_host_header(host_header: str, lan_ip: str) -> bool:
+    """Protegge da DNS Rebinding accettando solo host loopback o IP LAN privato."""
+    raw = (host_header or "").strip()
+    if not raw:
+        return False
+    try:
+        parsed = urlsplit(f"http://{raw}")
+        hostname = (parsed.hostname or "").strip().lower()
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    if hostname in ("localhost", "127.0.0.1", "::1", (lan_ip or "").strip().lower()):
+        return True
+    if is_loopback_ip(hostname) or is_private_lan_ip(hostname):
+        return True
+    if hostname == "testserver" and "PYTEST_CURRENT_TEST" in os.environ:
+        return True
+    return False
 
 
 def create_app(
@@ -224,6 +261,12 @@ def create_app(
         "/api/v1/models/browse",
         "/api/v1/models/import",
         "/api/v1/updates/check",
+        "/api/v1/updates/browse",
+        "/api/v1/updates/inspect-zip",
+        "/api/v1/updates/apply-local",
+        "/api/v1/updates/download-github",
+        "/api/v1/updates/apply-github",
+        "/api/v1/updates/jobs/",
     )
 
     def _apply_security_headers(resp: Response) -> Response:
@@ -259,6 +302,17 @@ def create_app(
                 HTMLResponse("<h1>Accesso negato</h1><p>AI Chara-Play funziona solo sulla rete locale.</p>", status_code=403)
             )
 
+        # 1b. Protezione DNS Rebinding: accetta solo Host locale o IP LAN privato
+        host_header = request.headers.get("host", "")
+        if host_header and not _is_allowed_host_header(host_header, lan_auth.lan_ip):
+            if path.startswith("/api/v1/"):
+                return _apply_security_headers(
+                    _api_error(403, "INVALID_HOST", "Intestazione Host non autorizzata.")
+                )
+            return _apply_security_headers(
+                HTMLResponse("<h1>Host non autorizzato</h1>", status_code=403)
+            )
+
         # 2. Se l'accesso Smartphone LAN è spento, blocca QUALSIASI richiesta non-localhost (anche /)
         if not is_local and not lan_auth.enabled:
             if path.startswith("/api/v1/"):
@@ -277,7 +331,16 @@ def create_app(
         if not path.startswith("/api/v1/"):
             return _apply_security_headers(await call_next(request))
 
-        # 3. Protezione anti-CSRF / Cross-Origin su richieste mutanti verso il server locale
+        # 3. Protezione anti-CSRF / Cross-Origin su richieste mutanti e richieste cross-site
+        sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        if sec_fetch_site == "cross-site":
+            return _apply_security_headers(
+                _api_error(
+                    403,
+                    "CROSS_ORIGIN_BLOCKED",
+                    "Richiesta bloccata per sicurezza: contesto cross-site non autorizzato.",
+                )
+            )
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             origin = request.headers.get("origin")
             host = request.headers.get("host")
@@ -372,8 +435,18 @@ def create_app(
         }
 
     # ------------------------------------------------------------------
-    # 4.1b Aggiornamenti e Cronologia Releases (GitHub Releases)
+    # 4.1b Aggiornamenti e Cronologia Releases (GitHub Releases + ZIP locale)
     # ------------------------------------------------------------------
+    app.state.update_applying = False
+    update_apply_lock = asyncio.Lock()
+
+    async def _schedule_clean_shutdown() -> None:
+        await asyncio.sleep(0.75)
+        orchestrator.shutdown_sync()
+        shutdown_cb = getattr(app.state, "request_shutdown", None)
+        if callable(shutdown_cb):
+            shutdown_cb()
+
     @app.get("/api/v1/updates/status")
     async def get_updates_status() -> dict[str, Any]:
         """Restituisce stato aggiornamenti salvato in locale e cronologia versioni."""
@@ -383,6 +456,152 @@ def create_app(
     async def post_updates_check() -> dict[str, Any]:
         """Controlla su richiesta esplicita dell'utente se esistono nuove GitHub Releases."""
         return await updater.check_for_updates()
+
+    @app.post("/api/v1/updates/browse")
+    async def post_updates_browse() -> Response:
+        """Apre il selettore file nativo Windows per scegliere un pacchetto aggiornamento .zip (solo localhost)."""
+        if platform.system() != "Windows":
+            return _api_error(400, "UNSUPPORTED_OS", "Selettore file nativo disponibile su Windows.")
+        ps_cmd = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$dlg = New-Object System.Windows.Forms.OpenFileDialog; "
+            "$dlg.Title = 'Seleziona un pacchetto aggiornamento AI Chara-Play (.zip)'; "
+            "$dlg.Filter = 'Pacchetto aggiornamento (*.zip)|*.zip'; "
+            "if ($dlg.ShowDialog() -eq 'OK') { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Write-Output $dlg.FileName }"
+        )
+        try:
+            proc = await asyncio.to_thread(
+                subprocess.run,
+                ["powershell", "-NoProfile", "-STA", "-Command", ps_cmd],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            chosen = (proc.stdout or "").strip()
+            if not chosen:
+                return JSONResponse({"cancelled": True, "file_path": None})
+            return JSONResponse({"cancelled": False, "file_path": chosen})
+        except Exception:
+            return _api_error(500, "DIALOG_ERROR", "Impossibile aprire la finestra di selezione file su Windows.")
+
+    @app.post("/api/v1/updates/inspect-zip")
+    async def post_updates_inspect_zip(body: UpdateZipBody) -> Response:
+        """Valida in sicurezza un pacchetto .zip locale prima di confermare l'aggiornamento."""
+        try:
+            summary = await asyncio.to_thread(updater.inspect_local_zip, body.file_path)
+            return JSONResponse(summary)
+        except ValueError as exc:
+            return _api_error(400, "INVALID_UPDATE_ZIP", str(exc))
+        except Exception:
+            return _api_error(500, "UPDATE_INSPECT_ERROR", "Impossibile analizzare il pacchetto ZIP selezionato.")
+
+    @app.post("/api/v1/updates/apply-local")
+    async def post_updates_apply_local(body: UpdateZipBody) -> Response:
+        """Estrae in staging un pacchetto .zip locale validato, avvia l'updater e riavvia l'app."""
+        async with update_apply_lock:
+            if app.state.update_applying:
+                return _api_error(409, "UPDATE_IN_PROGRESS", "Un aggiornamento è già in fase di applicazione.")
+            app.state.update_applying = True
+
+        work_dir: Path | None = None
+        try:
+            work_dir, stage_dir, summary = await asyncio.to_thread(updater.stage_local_zip, body.file_path)
+            orchestrator.shutdown_sync()
+            updater.launch_staged_update(work_dir=work_dir, stage_dir=stage_dir, relaunch=True)
+            asyncio.create_task(_schedule_clean_shutdown())
+            return JSONResponse(
+                status_code=202,
+                content={
+                    "status": "applying",
+                    "target_version": summary["version"],
+                    "message": (
+                        f"Aggiornamento alla versione v{summary['version']} avviato. "
+                        "AI Chara-Play si chiuderà tra un istante e si riavvierà automaticamente. "
+                        "Storie, personaggi, modelli AI e motore restano intatti."
+                    ),
+                },
+            )
+        except ValueError as exc:
+            if work_dir is not None:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            app.state.update_applying = False
+            return _api_error(400, "INVALID_UPDATE_ZIP", str(exc))
+        except Exception:
+            if work_dir is not None:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            app.state.update_applying = False
+            return _api_error(500, "UPDATE_APPLY_ERROR", "Impossibile avviare l'aggiornamento locale.")
+
+    @app.post("/api/v1/updates/download-github")
+    async def post_updates_download_github(body: UpdateDownloadGithubBody) -> Response:
+        """Avvia download e verifica SHA-256 della GitHub Release selezionata (solo localhost)."""
+        try:
+            job = updater.start_github_download(tag=body.tag)
+            return JSONResponse(status_code=202, content=job.to_event())
+        except ValueError as exc:
+            return _api_error(400, "UPDATE_DOWNLOAD_ERROR", str(exc))
+
+    @app.get("/api/v1/updates/jobs/{job_id}/stream")
+    async def stream_update_job(job_id: str) -> Response:
+        job = updater.get_download_job(job_id)
+        if not job:
+            return _api_error(404, "NOT_FOUND", "Operazione di aggiornamento non trovata.")
+
+        async def event_gen() -> AsyncIterator[str]:
+            while True:
+                payload = job.to_event()
+                if job.status == "ready":
+                    yield _sse_event("done", payload)
+                    break
+                if job.status == "error":
+                    yield _sse_event("error", payload)
+                    break
+                yield _sse_event("progress", payload)
+                await asyncio.sleep(0.25)
+
+        return StreamingResponse(event_gen(), media_type="text/event-stream")
+
+    @app.delete("/api/v1/updates/jobs/{job_id}")
+    async def delete_update_job(job_id: str) -> JSONResponse:
+        """Annulla un pacchetto scaricato in attesa e rimuove i file temporanei."""
+        cancelled = updater.cancel_download_job(job_id)
+        return JSONResponse({"cancelled": cancelled, "job_id": job_id})
+
+    @app.post("/api/v1/updates/apply-github")
+    async def post_updates_apply_github(body: UpdateApplyGithubBody) -> Response:
+        """Applica una GitHub Release già scaricata e verificata via SHA-256, poi riavvia l'app."""
+        async with update_apply_lock:
+            if app.state.update_applying:
+                return _api_error(409, "UPDATE_IN_PROGRESS", "Un aggiornamento è già in fase di applicazione.")
+            job = updater.get_download_job(body.job_id)
+            if not job or job.status != "ready" or not job.work_dir or not job.stage_dir:
+                return _api_error(400, "UPDATE_NOT_READY", "Il pacchetto da GitHub non è pronto o non è stato verificato.")
+            app.state.update_applying = True
+
+        try:
+            orchestrator.shutdown_sync()
+            updater.launch_staged_update(
+                work_dir=Path(job.work_dir),
+                stage_dir=Path(job.stage_dir),
+                relaunch=True,
+            )
+            asyncio.create_task(_schedule_clean_shutdown())
+            return JSONResponse(
+                status_code=202,
+                content={
+                    "status": "applying",
+                    "target_version": job.version,
+                    "sha256_verified": job.sha256_verified,
+                    "message": (
+                        f"Aggiornamento da GitHub alla versione v{job.version} avviato. "
+                        "AI Chara-Play si chiuderà tra un istante e si riavvierà automaticamente."
+                    ),
+                },
+            )
+        except Exception:
+            app.state.update_applying = False
+            return _api_error(500, "UPDATE_APPLY_ERROR", "Impossibile applicare l'aggiornamento GitHub.")
 
     @app.patch("/api/v1/system/director")
     async def toggle_director(body: DirectorToggleBody) -> dict[str, Any]:

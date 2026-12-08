@@ -125,6 +125,10 @@
     if (btnCheck) {
       btnCheck.style.display = api.isLocalhost ? "" : "none";
     }
+    const btnPickZip = document.getElementById("btnPickLocalUpdateZip");
+    if (btnPickZip) {
+      btnPickZip.style.display = api.isLocalhost ? "" : "none";
+    }
   }
 
   function describeInstanceStatus(status) {
@@ -1401,8 +1405,18 @@
   }
 
   /* ========================================================================
-     Modale: Aggiornamenti e Cronologia Versioni (GitHub Releases)
+     Modale: Aggiornamenti e Cronologia Versioni (GitHub Releases + ZIP locale)
      ======================================================================== */
+  const updateFlowState = {
+    isChecking: false,
+    localInspection: null,
+    localError: "",
+    githubJob: null,
+    githubError: "",
+    isApplying: false,
+    applyingMessage: ""
+  };
+
   async function openUpdatesModal() {
     openModal("modalUpdates");
     try {
@@ -1415,11 +1429,14 @@
   }
 
   function _safeGithubUrl(url) {
-    if (typeof url !== "string" || !url || url.includes("\\") || url.includes("..")) return "";
+    if (typeof url !== "string" || !url || url.includes("\\")) return "";
     try {
       const parsed = new URL(url);
       if (parsed.origin !== "https://github.com") return "";
-      if (!parsed.pathname.startsWith("/Blackstar90210/AI-Chara-Play/")) return "";
+      if (parsed.username || parsed.password) return "";
+      const decodedPath = decodeURIComponent(parsed.pathname);
+      if (decodedPath.includes("..") || decodedPath.includes("\\") || decodedPath.includes("\0")) return "";
+      if (!decodedPath.startsWith("/Blackstar90210/AI-Chara-Play/")) return "";
       return parsed.href;
     } catch (_err) {
       return "";
@@ -1433,18 +1450,124 @@
     return d.toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" });
   }
 
+  async function handleStartGithubDownload(tag) {
+    if (updateFlowState.isApplying) return;
+    updateFlowState.githubError = "";
+    updateFlowState.githubJob = {
+      status: "downloading",
+      progress_percent: 2,
+      message: "Avvio download da GitHub Releases..."
+    };
+    renderUpdatesModalBody(false);
+
+    await api.downloadGithubUpdate(
+      tag,
+      (prog) => {
+        updateFlowState.githubJob = prog;
+        renderUpdatesModalBody(false);
+      },
+      (readyData) => {
+        updateFlowState.githubJob = readyData;
+        renderUpdatesModalBody(false);
+        showToast(readyData.message || "Aggiornamento scaricato e verificato.");
+      },
+      (errMsg) => {
+        updateFlowState.githubJob = null;
+        updateFlowState.githubError = errMsg || "Download da GitHub non riuscito.";
+        renderUpdatesModalBody(false);
+        showToast(updateFlowState.githubError);
+      }
+    );
+  }
+
+  async function handleConfirmApplyGithub(jobId) {
+    if (updateFlowState.isApplying || !jobId) return;
+    const job = updateFlowState.githubJob;
+    const targetVer = (job && job.version) || "nuova";
+    const ok = window.confirm(
+      `Vuoi installare AI Chara-Play v${targetVer} adesso?\n\n` +
+      "Il programma si chiuderà per qualche secondo e si riavvierà automaticamente.\n" +
+      "Le tue storie (data/), i modelli AI (models/) e il motore (runtime/) resteranno intatti."
+    );
+    if (!ok) return;
+    updateFlowState.isApplying = true;
+    updateFlowState.applyingMessage = `Installazione di AI Chara-Play v${targetVer} in corso... il programma si riavvierà tra pochi secondi.`;
+    renderUpdatesModalBody(false);
+    try {
+      const res = await api.applyGithubUpdate(jobId);
+      updateFlowState.applyingMessage = res.message || updateFlowState.applyingMessage;
+      renderUpdatesModalBody(false);
+      showToast(updateFlowState.applyingMessage);
+    } catch (err) {
+      updateFlowState.isApplying = false;
+      updateFlowState.applyingMessage = "";
+      updateFlowState.githubError = (err && err.message) || "Impossibile applicare l'aggiornamento.";
+      renderUpdatesModalBody(false);
+      showToast(updateFlowState.githubError);
+    }
+  }
+
+  async function handlePickLocalUpdateZip() {
+    if (updateFlowState.isApplying) return;
+    updateFlowState.localError = "";
+    try {
+      if (!api.isLive() || !api.isLocalhost) {
+        showToast("L'aggiornamento da file ZIP locale è disponibile solo dal PC principale.");
+        return;
+      }
+      const picked = await api.browseLocalUpdateZip();
+      if (picked.cancelled || !picked.file_path) return;
+      const summary = await api.inspectLocalUpdateZip(picked.file_path);
+      updateFlowState.localInspection = summary;
+      renderUpdatesModalBody(false);
+      showToast(`Pacchetto verificato: AI Chara-Play v${summary.version}`);
+    } catch (err) {
+      updateFlowState.localInspection = null;
+      updateFlowState.localError = (err && err.message) || "Pacchetto ZIP non valido.";
+      renderUpdatesModalBody(false);
+      showToast(updateFlowState.localError);
+    }
+  }
+
+  async function handleConfirmApplyLocalZip() {
+    const info = updateFlowState.localInspection;
+    if (updateFlowState.isApplying || !info || !info.file_path) return;
+    const ok = window.confirm(
+      `Vuoi installare AI Chara-Play v${info.version} dal file «${info.file_name}»?\n\n` +
+      "Il programma si chiuderà per qualche secondo e si riavvierà automaticamente.\n" +
+      "Le tue storie (data/), i modelli AI (models/) e il motore (runtime/) resteranno intatti."
+    );
+    if (!ok) return;
+    updateFlowState.isApplying = true;
+    updateFlowState.applyingMessage = `Installazione di AI Chara-Play v${info.version} da ZIP locale in corso... il programma si riavvierà tra pochi secondi.`;
+    renderUpdatesModalBody(false);
+    try {
+      const res = await api.applyLocalUpdateZip(info.file_path);
+      updateFlowState.applyingMessage = res.message || updateFlowState.applyingMessage;
+      renderUpdatesModalBody(false);
+      showToast(updateFlowState.applyingMessage);
+    } catch (err) {
+      updateFlowState.isApplying = false;
+      updateFlowState.applyingMessage = "";
+      updateFlowState.localError = (err && err.message) || "Impossibile applicare il pacchetto ZIP.";
+      renderUpdatesModalBody(false);
+      showToast(updateFlowState.localError);
+    }
+  }
+
   function renderUpdatesModalBody(isChecking) {
+    updateFlowState.isChecking = Boolean(isChecking);
     const body = document.getElementById("modalUpdatesBody");
     const upd = api.getStateSnapshot().updates || {
       app_name: "AI Chara-Play",
-      current_version: "1.0.0",
+      current_version: "1.1.0-rc.1",
       github_repo: "Blackstar90210/AI-Chara-Play",
       releases_url: "https://github.com/Blackstar90210/AI-Chara-Play/releases",
       status: "never_checked",
       checked_at: null,
-      message: "Clicca «Controlla nuove versioni» per verificare se esistono nuove release su GitHub.",
+      message: "Clicca «Controlla su GitHub» oppure scegli un pacchetto .zip locale.",
       update_available: false,
-      latest_version: "1.0.0",
+      latest_version: "1.1.0-rc.1",
       latest_release: null,
       remote_releases: [],
       local_history: []
@@ -1470,19 +1593,96 @@
     const downloadUrl = latest ? _safeGithubUrl(latest.download_url) : "";
     const releasePageUrl = latest ? _safeGithubUrl(latest.url) : _safeGithubUrl(upd.releases_url);
 
+    const applyingBannerHtml = updateFlowState.isApplying ? `
+      <div class="panel-card" style="border-color:var(--accent-primary);">
+        <div class="panel-heading">
+          <h3 class="panel-title">Applicazione aggiornamento in corso...</h3>
+          <span class="badge">Riavvio automatico</span>
+        </div>
+        <p class="help-note">${escapeHtml(updateFlowState.applyingMessage)}</p>
+      </div>
+    ` : "";
+
+    const ghJob = updateFlowState.githubJob;
+    let ghActionBlock = "";
+    if (ghJob && (ghJob.status === "queued" || ghJob.status === "downloading" || ghJob.status === "verifying")) {
+      const pct = Math.max(0, Math.min(100, Number(ghJob.progress_percent || 0)));
+      ghActionBlock = `
+        <div style="margin-top:8px;">
+          <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:6px;">
+            ${escapeHtml(ghJob.message || "Scaricamento in corso...")} (${pct.toFixed(0)}%)
+          </div>
+          <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;"></div></div>
+        </div>
+      `;
+    } else if (ghJob && ghJob.status === "ready") {
+      ghActionBlock = `
+        <div style="margin-top:10px;padding:10px 12px;border-radius:10px;border:1px solid var(--status-ok);background:var(--bg-elevated);">
+          <p class="help-note" style="margin:0 0 8px 0;color:var(--text-primary);">
+            <strong>Pacchetto v${escapeHtml(ghJob.version)} pronto</strong> ${ghJob.sha256_verified ? "· Integrità SHA-256 confermata" : "· Struttura verificata"}.
+          </p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" id="btnConfirmApplyGithubUpdate" type="button" ${updateFlowState.isApplying ? "disabled" : ""}>Installa e riavvia AI Chara-Play</button>
+            <button class="btn btn-xs btn-ghost" id="btnCancelGithubUpdate" type="button" ${updateFlowState.isApplying ? "disabled" : ""}>Annulla</button>
+          </div>
+        </div>
+      `;
+    }
+
     const updateBannerHtml = upd.update_available && latest ? `
       <div class="panel-card" style="border-color:var(--status-ok);">
         <div class="panel-heading">
-          <h3 class="panel-title">Aggiornamento pronto: ${escapeHtml(latest.name || ("v" + latest.version))}</h3>
+          <h3 class="panel-title">Aggiornamento online pronto: ${escapeHtml(latest.name || ("v" + latest.version))}</h3>
           <span class="badge">${escapeHtml(latest.published_at || "")}</span>
         </div>
         <p class="help-note">
-          Per aggiornare senza perdere storie, personaggi o modelli AI: scarica il pacchetto ZIP qui sotto ed estrai i nuovi file nella cartella di <strong>AI Chara-Play</strong> (le tue cartelle <code>data/</code>, <code>models/</code> e <code>runtime/</code> restano intatte).
+          Puoi scaricare e installare l'aggiornamento direttamente da qui: le cartelle <code>data/</code>, <code>models/</code> e <code>runtime/</code> restano sempre protette.
         </p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          ${downloadUrl ? `<a class="btn btn-primary btn-sm" href="${escapeHtml(downloadUrl)}" target="_blank" rel="noopener noreferrer">Scarica ${escapeHtml(latest.download_name || "pacchetto ZIP")}${latest.download_size_mb ? ` (${escapeHtml(latest.download_size_mb)} MB)` : ""}</a>` : ""}
-          ${releasePageUrl ? `<a class="btn btn-sm" href="${escapeHtml(releasePageUrl)}" target="_blank" rel="noopener noreferrer">Apri pagina Release su GitHub</a>` : ""}
+          ${api.isLocalhost && downloadUrl ? `<button class="btn btn-primary btn-sm" id="btnStartGithubInstall" data-tag="${escapeHtml(latest.tag || "")}" type="button" ${updateFlowState.isApplying ? "disabled" : ""}>Scarica e installa da GitHub${latest.download_size_mb ? ` (${escapeHtml(latest.download_size_mb)} MB)` : ""}</button>` : ""}
+          ${downloadUrl ? `<a class="btn btn-sm" href="${escapeHtml(downloadUrl)}" target="_blank" rel="noopener noreferrer">Scarica ZIP manuale</a>` : ""}
+          ${releasePageUrl ? `<a class="btn btn-sm btn-ghost" href="${escapeHtml(releasePageUrl)}" target="_blank" rel="noopener noreferrer">Apri su GitHub</a>` : ""}
         </div>
+        ${ghActionBlock}
+        ${updateFlowState.githubError ? `<p class="help-note" style="color:var(--status-danger);margin-top:8px;">${escapeHtml(updateFlowState.githubError)}</p>` : ""}
+      </div>
+    ` : (updateFlowState.githubError ? `
+      <div class="panel-card" style="border-color:var(--status-danger);">
+        <p class="help-note" style="color:var(--status-danger);margin:0;">${escapeHtml(updateFlowState.githubError)}</p>
+      </div>
+    ` : "");
+
+    const loc = updateFlowState.localInspection;
+    const localZipCardHtml = api.isLocalhost ? `
+      <div class="panel-card">
+        <div class="panel-heading">
+          <h3 class="panel-title">Aggiornamento locale da file ZIP</h3>
+          <span class="badge">Offline · Dati protetti</span>
+        </div>
+        <p class="help-note">
+          Se hai già scaricato sul PC un pacchetto <code>AI-Chara-Play-vX.Y.Z.zip</code>, selezionalo qui: verranno aggiornati solo i file del programma, lasciando intatte le tue storie (<code>data/</code>), i modelli (<code>models/</code>) e il motore (<code>runtime/</code>).
+        </p>
+        ${loc ? `
+          <div style="margin-top:8px;padding:10px 12px;border-radius:10px;border:1px solid var(--border-medium);background:var(--bg-elevated);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong>${escapeHtml(loc.file_name)}</strong>
+              <span class="pill" style="border-color:var(--status-ok);color:var(--status-ok);">Versione v${escapeHtml(loc.version)} (${escapeHtml(loc.size_mb)} MB)</span>
+            </div>
+            <p class="help-note" style="margin:6px 0 8px 0;">
+              File app verificati: ${escapeHtml(loc.file_count)} · Cartelle protette: <code>${escapeHtml((loc.protected_dirs || []).join(", "))}</code>
+            </p>
+            ${loc.warning ? `<p class="help-note" style="color:var(--accent-primary);margin:0 0 8px 0;">${escapeHtml(loc.warning)}</p>` : ""}
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" id="btnConfirmApplyLocalZip" type="button" ${updateFlowState.isApplying ? "disabled" : ""}>Installa v${escapeHtml(loc.version)} e riavvia</button>
+              <button class="btn btn-xs btn-ghost" id="btnCancelLocalZip" type="button" ${updateFlowState.isApplying ? "disabled" : ""}>Scegli un altro file</button>
+            </div>
+          </div>
+        ` : `
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-soft btn-sm" id="btnPickLocalUpdateZipCard" type="button" ${updateFlowState.isApplying ? "disabled" : ""}>Scegli pacchetto .zip dal PC</button>
+          </div>
+        `}
+        ${updateFlowState.localError ? `<p class="help-note" style="color:var(--status-danger);margin-top:8px;">${escapeHtml(updateFlowState.localError)}</p>` : ""}
       </div>
     ` : "";
 
@@ -1522,6 +1722,8 @@
       : '<p class="help-note">Nessuna voce di cronologia disponibile al momento.</p>';
 
     body.innerHTML = `
+      ${applyingBannerHtml}
+
       <div class="panel-card">
         <div class="panel-heading">
           <h3 class="panel-title">Versione installata: AI Chara-Play v${escapeHtml(upd.current_version)}</h3>
@@ -1535,6 +1737,7 @@
       </div>
 
       ${updateBannerHtml}
+      ${localZipCardHtml}
 
       <div class="panel-card">
         <div class="panel-heading">
@@ -1547,10 +1750,50 @@
       </div>
     `;
 
+    const btnStartGh = document.getElementById("btnStartGithubInstall");
+    if (btnStartGh) {
+      btnStartGh.addEventListener("click", () => handleStartGithubDownload(btnStartGh.dataset.tag || ""));
+    }
+    const btnConfirmGh = document.getElementById("btnConfirmApplyGithubUpdate");
+    if (btnConfirmGh && ghJob && ghJob.job_id) {
+      btnConfirmGh.addEventListener("click", () => handleConfirmApplyGithub(ghJob.job_id));
+    }
+    const btnCancelGh = document.getElementById("btnCancelGithubUpdate");
+    if (btnCancelGh) {
+      btnCancelGh.addEventListener("click", async () => {
+        const jid = ghJob && ghJob.job_id;
+        updateFlowState.githubJob = null;
+        renderUpdatesModalBody(false);
+        if (jid) {
+          try { await api.cancelGithubUpdate(jid); } catch (_err) {}
+        }
+      });
+    }
+    const btnPickCard = document.getElementById("btnPickLocalUpdateZipCard");
+    if (btnPickCard) {
+      btnPickCard.addEventListener("click", handlePickLocalUpdateZip);
+    }
+    const btnConfirmLocal = document.getElementById("btnConfirmApplyLocalZip");
+    if (btnConfirmLocal) {
+      btnConfirmLocal.addEventListener("click", handleConfirmApplyLocalZip);
+    }
+    const btnCancelLocal = document.getElementById("btnCancelLocalZip");
+    if (btnCancelLocal) {
+      btnCancelLocal.addEventListener("click", () => {
+        updateFlowState.localInspection = null;
+        updateFlowState.localError = "";
+        renderUpdatesModalBody(false);
+      });
+    }
+
     const btnCheck = document.getElementById("btnCheckUpdatesNow");
     if (btnCheck) {
-      btnCheck.disabled = Boolean(isChecking);
-      btnCheck.textContent = isChecking ? "Controllo in corso..." : "Controlla nuove versioni";
+      btnCheck.disabled = Boolean(isChecking || updateFlowState.isApplying);
+      btnCheck.textContent = isChecking ? "Controllo in corso..." : "Controlla su GitHub";
+    }
+    const btnPickFooter = document.getElementById("btnPickLocalUpdateZip");
+    if (btnPickFooter) {
+      btnPickFooter.disabled = Boolean(updateFlowState.isApplying);
     }
   }
 
@@ -1944,6 +2187,11 @@
       }
     });
 
+    const btnPickZipFooter = document.getElementById("btnPickLocalUpdateZip");
+    if (btnPickZipFooter) {
+      btnPickZipFooter.addEventListener("click", handlePickLocalUpdateZip);
+    }
+
     document.getElementById("btnImportLocalGguf").addEventListener("click", async () => {
       try {
         let chosenPath = "";
@@ -2075,6 +2323,183 @@
       const sel = composer.value.slice(start, end) || "scrivi la tua battuta";
       composer.setRangeText(`«${sel}» `, start, end, "end");
       composer.focus();
+    });
+
+    setupDesktopWindowControls();
+  }
+
+  /* ========================================================================
+     Controlli Finestra Desktop Nativa (pywebview / WebView2)
+     Visibili SOLO quando l'app è eseguita nella finestra desktop senza cornice.
+     ======================================================================== */
+  let desktopControlsBound = false;
+
+  function _updateMaximizeIcon(isMaximized) {
+    document.body.classList.toggle("window-maximized", Boolean(isMaximized));
+    const btn = document.getElementById("btnWinMaximize");
+    if (!btn) return;
+    if (isMaximized) {
+      btn.title = "Ripristina dimensione finestra";
+      btn.setAttribute("aria-label", "Ripristina dimensione finestra");
+      btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2.5" y="4.5" width="8.5" height="8.5" rx="1"/><path d="M5.5 4.5V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-1.5"/></svg>';
+    } else {
+      btn.title = "Ingrandisci finestra";
+      btn.setAttribute("aria-label", "Ingrandisci finestra");
+      btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3" y="3" width="10" height="10" rx="1.2"/></svg>';
+    }
+  }
+
+  function _activateDesktopShellUi() {
+    if (!window.pywebview || !window.pywebview.api) return;
+    document.body.classList.add("desktop-shell");
+    const controls = document.getElementById("windowControls");
+    if (controls) controls.style.display = "inline-flex";
+    if (typeof window.pywebview.api.is_maximized === "function") {
+      Promise.resolve(window.pywebview.api.is_maximized())
+        .then((val) => _updateMaximizeIcon(Boolean(val)))
+        .catch(() => {});
+    }
+  }
+
+  function setupDesktopWindowControls() {
+    if (desktopControlsBound) return;
+    desktopControlsBound = true;
+
+    window.addEventListener("pywebviewready", _activateDesktopShellUi);
+    if (window.pywebview && window.pywebview.api) {
+      _activateDesktopShellUi();
+    }
+
+    const btnMin = document.getElementById("btnWinMinimize");
+    const btnMax = document.getElementById("btnWinMaximize");
+    const btnClose = document.getElementById("btnWinClose");
+
+    if (btnMin) {
+      btnMin.addEventListener("click", () => {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.minimize) {
+          window.pywebview.api.minimize();
+        }
+      });
+    }
+
+    async function handleToggleMaximize() {
+      if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.toggle_maximize) return;
+      try {
+        const res = await window.pywebview.api.toggle_maximize();
+        _updateMaximizeIcon(Boolean(res && res.maximized));
+      } catch (_err) {
+        // Ignora errori transitori
+      }
+    }
+
+    if (btnMax) {
+      btnMax.addEventListener("click", handleToggleMaximize);
+    }
+
+    if (btnClose) {
+      btnClose.addEventListener("click", () => {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.close) {
+          window.pywebview.api.close();
+        } else {
+          window.close();
+        }
+      });
+    }
+
+    document.querySelectorAll(".pywebview-drag-region").forEach((region) => {
+      region.addEventListener("dblclick", (ev) => {
+        if (ev.target && ev.target.closest("button, a, input, select")) return;
+        handleToggleMaximize();
+      });
+    });
+
+    // Ridimensionamento fluido dai bordi e dagli angoli della finestra senza cornice
+    let activeResizePointer = null;
+    let resizeStepInFlight = false;
+    let resizeStepPending = false;
+    let lastResizeScreenX = 0;
+    let lastResizeScreenY = 0;
+
+    async function pumpResizeStep() {
+      if (resizeStepInFlight) {
+        resizeStepPending = true;
+        return;
+      }
+      if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.step_resize) return;
+      resizeStepInFlight = true;
+      try {
+        await window.pywebview.api.step_resize(lastResizeScreenX, lastResizeScreenY);
+      } catch (_err) {
+        // Ignora errori transitori
+      } finally {
+        resizeStepInFlight = false;
+        if (resizeStepPending && activeResizePointer !== null) {
+          resizeStepPending = false;
+          pumpResizeStep();
+        }
+      }
+    }
+
+    function finishResize(handleEl, pointerId) {
+      if (activeResizePointer !== pointerId) return;
+      activeResizePointer = null;
+      resizeStepPending = false;
+      try {
+        if (handleEl && handleEl.hasPointerCapture && handleEl.hasPointerCapture(pointerId)) {
+          handleEl.releasePointerCapture(pointerId);
+        }
+      } catch (_err) {}
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.end_resize) {
+        window.pywebview.api.end_resize();
+      }
+    }
+
+    document.querySelectorAll(".win-resize-handle").forEach((handleEl) => {
+      handleEl.addEventListener("pointerdown", async (ev) => {
+        if (ev.button !== 0) return;
+        if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.begin_resize) return;
+        const dir = handleEl.dataset.resizeDir || "";
+        if (!dir) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        activeResizePointer = ev.pointerId;
+        lastResizeScreenX = ev.screenX;
+        lastResizeScreenY = ev.screenY;
+        try {
+          handleEl.setPointerCapture(ev.pointerId);
+        } catch (_err) {}
+        try {
+          const started = await window.pywebview.api.begin_resize(dir, ev.screenX, ev.screenY);
+          if (!started) {
+            finishResize(handleEl, ev.pointerId);
+          }
+        } catch (_err) {
+          finishResize(handleEl, ev.pointerId);
+        }
+      });
+
+      handleEl.addEventListener("pointermove", (ev) => {
+        if (activeResizePointer !== ev.pointerId) return;
+        ev.preventDefault();
+        lastResizeScreenX = ev.screenX;
+        lastResizeScreenY = ev.screenY;
+        pumpResizeStep();
+      });
+
+      handleEl.addEventListener("pointerup", (ev) => finishResize(handleEl, ev.pointerId));
+      handleEl.addEventListener("pointercancel", (ev) => finishResize(handleEl, ev.pointerId));
+    });
+
+    // In finestra desktop nativa apre i link esterni GitHub validati nel browser di sistema
+    document.addEventListener("click", (ev) => {
+      if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.open_external_url) return;
+      const link = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+      if (!link) return;
+      const safeHref = _safeGithubUrl(link.getAttribute("href") || "");
+      if (safeHref) {
+        ev.preventDefault();
+        window.pywebview.api.open_external_url(safeHref);
+      }
     });
   }
 

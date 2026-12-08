@@ -18,7 +18,7 @@
   <div class="app-viewport">
     <!-- Barra superiore visibile solo in modalità "Anteprima Smartphone" su PC -->
     <div class="preview-banner" id="mobilePreviewBanner" role="status">
-      <span><strong>Anteprima Smartphone (PWA)</strong> — Vista a una mano su rete Wi-Fi locale</span>
+      <span class="pywebview-drag-region"><strong>Anteprima Smartphone (PWA)</strong> — Vista a una mano su rete Wi-Fi locale</span>
       <div style="display:flex;gap:8px;align-items:center;">
         <button class="btn btn-sm" id="btnSimulatePinFromBanner" type="button">Prova sblocco PIN</button>
         <button class="btn btn-sm btn-primary" id="btnExitMobilePreview" type="button">Torna a vista PC</button>
@@ -26,13 +26,13 @@
     </div>
 
     <div class="app-shell" id="appShell">
-      <!-- Barra di navigazione superiore -->
-      <header class="topbar">
+      <!-- Barra di navigazione superiore (trascinabile su desktop tramite le aree pywebview-drag-region) -->
+      <header class="topbar" id="appTopbar">
         <div class="topbar-left">
           <button class="btn btn-ghost btn-icon" id="btnToggleLeft" type="button" title="Apri o chiudi Archivio Storie e Personaggi" aria-label="Archivio">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
           </button>
-          <div class="brand">
+          <div class="brand pywebview-drag-region">
             <div class="brand-mark" aria-hidden="true">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z"/><line x1="16" y1="8" x2="2" y2="22"/><line x1="17.5" y1="15" x2="9" y2="15"/></svg>
             </div>
@@ -42,6 +42,8 @@
             </div>
           </div>
         </div>
+
+        <div class="topbar-drag-spacer pywebview-drag-region" id="topbarDragSpacer" aria-hidden="true"></div>
 
         <div class="topbar-right">
           <button class="btn btn-sm desktop-only" id="btnToggleMobilePreview" type="button" title="Vedi come appare sullo smartphone">
@@ -59,9 +61,9 @@
             <span class="btn-label-desktop">Collega Smartphone</span>
           </button>
 
-          <button class="btn btn-sm desktop-only" id="btnOpenUpdates" type="button" title="Versione attuale, controllo aggiornamenti e cronologia Releases">
+          <button class="btn btn-sm desktop-only" id="btnOpenUpdates" type="button" title="Aggiornamenti online (GitHub) o locali (file ZIP) e cronologia versioni">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-            <span class="btn-label-desktop" id="btnUpdatesLabel">v1.0.0</span>
+            <span class="btn-label-desktop" id="btnUpdatesLabel">v1.1.0-rc.1</span>
             <span class="dot" id="btnUpdatesDot" style="display:none;width:7px;height:7px;background:var(--status-ok);"></span>
           </button>
 
@@ -80,6 +82,19 @@
           <button class="btn btn-ghost btn-icon" id="btnToggleRight" type="button" title="Apri o chiudi Pannello Regia e Memoria" aria-label="Pannello Regia">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
           </button>
+
+          <!-- Controlli finestra personalizzati (visibili solo nella finestra desktop nativa pywebview) -->
+          <div class="window-controls" id="windowControls" role="group" aria-label="Controlli finestra" style="display:none;">
+            <button class="win-ctrl-btn" id="btnWinMinimize" type="button" title="Riduci a icona" aria-label="Riduci a icona">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="3" y1="8.5" x2="13" y2="8.5"/></svg>
+            </button>
+            <button class="win-ctrl-btn" id="btnWinMaximize" type="button" title="Ingrandisci finestra" aria-label="Ingrandisci finestra">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3" y="3" width="10" height="10" rx="1.2"/></svg>
+            </button>
+            <button class="win-ctrl-btn win-ctrl-close" id="btnWinClose" type="button" title="Chiudi AI Chara-Play" aria-label="Chiudi programma">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="3.5" y1="3.5" x2="12.5" y2="12.5"/><line x1="12.5" y1="3.5" x2="3.5" y2="12.5"/></svg>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -268,13 +283,14 @@
       <div class="modal-header">
         <div>
           <h2 class="modal-title" id="modalUpdatesTitle">Aggiornamenti e Cronologia Versioni</h2>
-          <p class="help-note">Controlla la disponibilità di nuove versioni su GitHub Releases e consulta lo storico degli aggiornamenti.</p>
+          <p class="help-note">Aggiorna AI Chara-Play online da GitHub Releases oppure scegliendo un pacchetto .zip locale sul tuo PC.</p>
         </div>
         <button class="btn btn-ghost btn-icon" data-close-modal="modalUpdates" type="button" aria-label="Chiudi">✕</button>
       </div>
       <div class="modal-body" id="modalUpdatesBody"></div>
       <div class="modal-footer">
-        <button class="btn" id="btnCheckUpdatesNow" type="button">Controlla nuove versioni</button>
+        <button class="btn" id="btnCheckUpdatesNow" type="button">Controlla su GitHub</button>
+        <button class="btn btn-soft" id="btnPickLocalUpdateZip" type="button">Aggiorna da file ZIP</button>
         <button class="btn btn-primary" data-close-modal="modalUpdates" type="button">Chiudi</button>
       </div>
     </div>
@@ -298,6 +314,18 @@
   </div>
 
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <!-- Maniglie invisibili ai bordi/angoli per il ridimensionamento della finestra desktop senza cornice -->
+  <div class="win-resize-layer" id="winResizeLayer" aria-hidden="true">
+    <div class="win-resize-handle win-resize-n" data-resize-dir="n"></div>
+    <div class="win-resize-handle win-resize-s" data-resize-dir="s"></div>
+    <div class="win-resize-handle win-resize-e" data-resize-dir="e"></div>
+    <div class="win-resize-handle win-resize-w" data-resize-dir="w"></div>
+    <div class="win-resize-handle win-resize-nw" data-resize-dir="nw"></div>
+    <div class="win-resize-handle win-resize-ne" data-resize-dir="ne"></div>
+    <div class="win-resize-handle win-resize-sw" data-resize-dir="sw"></div>
+    <div class="win-resize-handle win-resize-se" data-resize-dir="se"></div>
+  </div>
 
   <script src="./js/mock-data.js"></script>
   <script src="./js/api-client.js"></script>
