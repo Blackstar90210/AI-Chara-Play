@@ -1,0 +1,122 @@
+name: Release — Pacchetto Portatile Windows
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag di rilascio (es. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-release:
+    name: Verifica, Packaging e Pubblicazione Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout sorgente
+        uses: actions/checkout@v4
+
+      - name: Configura Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installa dipendenze e lancia test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r engine/requirements.txt
+          pip install pytest
+          python -m pytest -q
+
+      - name: Verifica coerenza versione tra Tag e engine/__init__.py
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        shell: pwsh
+        run: |
+          $TagName = if ($env:EVENT_NAME -eq "workflow_dispatch") { $env:INPUT_TAG } else { $env:REF_NAME }
+          $TagName = ($TagName ?? "").Trim()
+          if ($TagName -notmatch '^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
+            throw "Tag non valido (atteso SemVer vX.Y.Z): '$TagName'"
+          }
+          $ExpectedVersion = $TagName.TrimStart('v')
+          $InitRaw = Get-Content "engine\__init__.py" -Raw
+          if ($InitRaw -notmatch 'APP_VERSION\s*=\s*"([^"]+)"') {
+            throw "Impossibile leggere APP_VERSION da engine\__init__.py"
+          }
+          $CodeVersion = $Matches[1]
+          if ($CodeVersion -ne $ExpectedVersion) {
+            throw "Versione non allineata: tag='$TagName' ma APP_VERSION='$CodeVersion'"
+          }
+          "RELEASE_TAG=$TagName" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RELEASE_VERSION=$CodeVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Costruisci pacchetto portatile Windows (Python 3.12 Embedded)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts\build_release_zip.ps1 -OutputDir "dist_release"
+          if ($LASTEXITCODE -ne 0) { throw "Packaging ZIP fallito." }
+          $ZipFile = "dist_release\AI-Chara-Play-v$($env:RELEASE_VERSION).zip"
+          if (-not (Test-Path $ZipFile)) {
+            throw "Archivio release non trovato: $ZipFile"
+          }
+          $Hash = (Get-FileHash -Path $ZipFile -Algorithm SHA256).Hash
+          "$Hash  AI-Chara-Play-v$($env:RELEASE_VERSION).zip" | Set-Content -Path "$ZipFile.sha256" -Encoding Ascii
+
+      - name: Estrai note di rilascio da CHANGELOG.md
+        shell: pwsh
+        run: |
+          $ver = [regex]::Escape($env:RELEASE_VERSION)
+          $lines = Get-Content "CHANGELOG.md" -Encoding utf8
+          $capturing = $false
+          $notes = New-Object System.Collections.Generic.List[string]
+          foreach ($ln in $lines) {
+            if ($ln -match "^##\s+\[$ver\]") {
+              $capturing = $true
+              continue
+            }
+            if ($capturing -and $ln -match "^##\s+\[") {
+              break
+            }
+            if ($capturing) {
+              $notes.Add($ln)
+            }
+          }
+          if ($notes.Count -eq 0) {
+            $notes.Add("Release ufficiale di **AI Chara-Play $($env:RELEASE_TAG)**.")
+          }
+          $notes | Set-Content -Path "dist_release\RELEASE_NOTES.md" -Encoding utf8
+
+      - name: Pubblica o aggiorna GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $Tag = $env:RELEASE_TAG
+          $Ver = $env:RELEASE_VERSION
+          $ZipFile = "dist_release\AI-Chara-Play-v$Ver.zip"
+          $ShaFile = "$ZipFile.sha256"
+          $NotesFile = "dist_release\RELEASE_NOTES.md"
+          $IsPre = $Ver -match "-"
+
+          gh release view $Tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+
+          if ($exists) {
+            gh release upload $Tag $ZipFile $ShaFile --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Upload asset release fallito." }
+            gh release edit $Tag --title "AI Chara-Play $Tag" --notes-file $NotesFile
+            if ($LASTEXITCODE -ne 0) { throw "Aggiornamento note release fallito." }
+          } else {
+            $argsList = @("release", "create", $Tag, $ZipFile, $ShaFile, "--title", "AI Chara-Play $Tag", "--notes-file", $NotesFile)
+            if ($IsPre) { $argsList += "--prerelease" }
+            & gh @argsList
+            if ($LASTEXITCODE -ne 0) { throw "Creazione GitHub Release fallita." }
+          }

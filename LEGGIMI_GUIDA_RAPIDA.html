@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Chara-Play — Guida Rapida</title>
+  <style>
+    body { font-family: Georgia, "Times New Roman", serif; max-width: 780px; margin: 36px auto; padding: 0 22px 48px; background: #121114; color: #ece7df; line-height: 1.7; }
+    h1 { font-size: 28px; color: #d4a359; border-bottom: 1px solid rgba(212,163,89,.35); padding-bottom: 10px; margin-bottom: 8px; }
+    h2 { font-family: "Segoe UI", sans-serif; font-size: 16px; letter-spacing: .04em; text-transform: uppercase; color: #d4a359; margin-top: 28px; }
+    .sub { color: #b7afa4; font-family: "Segoe UI", sans-serif; font-size: 14px; margin-bottom: 24px; }
+    .card { background: #1b191f; border: 1px solid rgba(236,231,223,.12); border-radius: 12px; padding: 16px 20px; margin: 14px 0; }
+    ol, ul { padding-left: 20px; margin: 8px 0; }
+    li { margin-bottom: 8px; }
+    code { font-family: Consolas, monospace; background: #26222c; padding: 2px 6px; border-radius: 5px; font-size: .92em; color: #f3d299; }
+    @media print {
+      body { background: #fff; color: #222; }
+      .card { background: #faf8f4; border-color: #ddd; }
+      h1, h2 { color: #7a541a; }
+      code { background: #eee; color: #222; }
+    }
+  </style>
+</head>
+<body>
+  <h1>AI Chara-Play — Guida Rapida</h1>
+  <p class="sub">Roleplay narrativo 100% locale in italiano · Doppia AI (VRAM + RAM) · Accesso Smartphone solo su Wi-Fi di casa</p>
+
+  <div class="card">
+    <h2>1. Avvio in un doppio clic</h2>
+    <ol>
+      <li>Estrai l'intera cartella <code>AI-Chara-Play</code> sul PC (es. su Desktop o Documenti).</li>
+      <li>Fai doppio clic su <code>Avvia_AI_Chara-Play.bat</code>.</li>
+      <li>Lascia aperta la piccola finestra nera in sottofondo (è il motore acceso): si aprirà automaticamente la finestra pulita di <strong>AI Chara-Play</strong>.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>2. Prima configurazione dei Modelli AI (una sola volta)</h2>
+    <ol>
+      <li>Clicca su <strong>Modelli AI</strong> nella barra in alto.</li>
+      <li>Clicca su <strong>Prepara motore AI</strong> e attendi il completamento (prepara automaticamente <code>llama-server</code> per scheda video NVIDIA e CPU).</li>
+      <li>Scegli un modello per l'<strong>AI Attore (Scheda Video / VRAM)</strong> — consigliato <em>NemoMix Unleashed 12B (Uncensored)</em> — e clicca <strong>Scarica</strong> (oppure <strong>Importa file .gguf dal PC</strong>).</li>
+      <li>Facoltativo ma consigliato: scarica anche un modello leggero per l'<strong>AI Regista (RAM / CPU)</strong> (<em>Qwen 2.5 3B Abliterated</em>) per memoria e Lorebook automatici.</li>
+      <li>Al termine clicca <strong>Usa questo modello</strong>.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>3. Regia, Personaggi e Controlli Chat</h2>
+    <ul>
+      <li><strong>I Tuoi Personaggi (Utente):</strong> puoi creare più identità personali, impostarne una predefinita e cambiare chi parla turno per turno con <em>Scrivi come</em>.</li>
+      <li><strong>Multi-personaggio AI &amp; Scenari:</strong> puoi mettere in scena uno o più personaggi AI insieme e riutilizzare gli scenari.</li>
+      <li><strong>Modalità Esplicita (ON / OFF) &amp; Stili Letterari:</strong> commutabili in qualsiasi momento dal Pannello Regia a destra.</li>
+      <li><strong>Controlli Chat:</strong> <em>Rigenera</em> con varianti, <em>Modifica</em>, <em>Torna a questo punto</em> ed <em>Esporta</em> in <code>.md</code>, <code>.txt</code> o <code>.html</code> stampabile in PDF.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>4. Collegare lo Smartphone (solo Wi-Fi di casa)</h2>
+    <ol>
+      <li>La prima volta esegui <code>Configura_Firewall_WiFi.bat</code> e scegli <code>1</code> per autorizzare la porta locale <code>8765</code> solo sulla rete Privata/Casa.</li>
+      <li>Sul PC clicca <strong>Collega Smartphone</strong> e attiva l'interruttore Wi-Fi locale.</li>
+      <li>Collega lo smartphone allo stesso Wi-Fi di casa, inquadra il <strong>QR Code</strong> e inserisci il <strong>PIN a 6 cifre</strong> mostrato sul PC.</li>
+      <li>Su Android o iPhone puoi aggiungerlo alla schermata Home per usarlo a schermo intero.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>5. Aggiornamenti e nuove versioni</h2>
+    <ol>
+      <li>Clicca sul pulsante versione (es. <code>v1.0.0</code>) nella barra in alto e poi su <strong>Controlla nuove versioni</strong> per consultare GitHub Releases e la cronologia degli aggiornamenti.</li>
+      <li>Per aggiornare il programma, scarica il nuovo pacchetto <code>.zip</code> ed estrai i file nella tua cartella preservando intatte le cartelle <code>data/</code>, <code>models/</code> e <code>runtime/</code>.</li>
+    </ol>
+  </div>
+</body>
+</html>

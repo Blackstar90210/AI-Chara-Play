@@ -1,0 +1,19 @@
+{
+  "name": "AI Chara-Play — Salotto Letterario",
+  "short_name": "AI Chara-Play",
+  "description": "Roleplay narrativo locale in italiano con Doppia AI e regia dedicata.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#121114",
+  "theme_color": "#121114",
+  "lang": "it",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
