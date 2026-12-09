@@ -1,0 +1,39 @@
+[package]
+name = "ai_chara_play"
+version = "2.0.0-alpha.1"
+description = "AI Chara-Play — Applicazione desktop nativa portatile per roleplay narrativo con Doppia AI locale"
+authors = ["Luca Maiolini"]
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "ai_chara_play_lib"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "AI-Chara-Play"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["custom-protocol"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

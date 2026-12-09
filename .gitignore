@@ -1,44 +1,32 @@
-# Segreti e configurazioni locali
-.env
-.env.*
-*.key
-*.pem
-
-# Modelli AI pesanti e binari runtime locali
+# Dati privati utente, modelli AI e binari pesanti
+data/
 models/
 runtime/
-*.gguf
-*.bin
-
-# Dati privati, chat, PIN e database locali dell'utente
-data/
+releases/
+archive/
+.env
+*.env
+.env.*
 *.db
 *.db-wal
 *.db-shm
-*.sqlite
-*.sqlite3
 
-# Dipendenze, ambienti locali e file temporanei
-node_modules/
-__pycache__/
-*.pyc
-.pytest_cache/
-.venv/
-venv/
-python_embedded/
-dist/
-dist_release/
-build/
+# Build artifacts Rust / Node / Android
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/portable_dev/
+desktop/node_modules/
+desktop/dist/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
 
-# Pacchetti di rilascio e archivi locali
-archive/
-archivio/
-releases/
-*.zip
-.DS_Store
-Thumbs.db
-
-# File interni di gestione del team AI (solo locali, esclusi dalla repository vergine)
+# File interni del team AI (esclusi dal repository pubblico/privato del codice sorgente)
 .agents/
 .claude/
 AGENTS.md

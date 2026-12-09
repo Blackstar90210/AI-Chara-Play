@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Chara-Play — Salotto Letterario</title>
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/components.css">
+  <script src="js/tauri-bridge.js" defer></script>
+  <script src="js/app.js" defer></script>
+</head>
+<body data-theme="dark" data-font="serif" data-font-size="17" data-explicit="false">
+  <div class="app-shell">
+    <!-- Barra Superiore Finestra Nativa Tauri v2 -->
+    <header class="topbar" aria-label="Barra della finestra">
+      <div class="topbar-left">
+        <button
+          type="button"
+          id="btnToggleLeft"
+          class="btn btn-ghost btn-icon"
+          title="Mostra o nascondi Archivio"
+          aria-label="Mostra o nascondi colonna Archivio"
+          aria-expanded="true"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"/>
+            <line x1="9" y1="4" x2="9" y2="20"/>
+          </svg>
+        </button>
+
+        <div class="brand" data-tauri-drag-region>
+          <div class="brand-mark" data-tauri-drag-region>
+            <img src="assets/icon.svg" alt="" width="24" height="24">
+          </div>
+          <div class="brand-text" data-tauri-drag-region>
+            <div class="brand-title-row" data-tauri-drag-region>
+              <span class="brand-title" data-tauri-drag-region>AI Chara-Play</span>
+              <span id="versionBadge" class="version-badge" data-tauri-drag-region>v2.0.0-alpha.1</span>
+            </div>
+            <span class="brand-sub" data-tauri-drag-region>Salotto Letterario · Edizione Portatile</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Area centrale trascinabile (doppio clic = ingrandisci/ripristina) -->
+      <div
+        id="topbarDragSpacer"
+        class="topbar-drag-spacer"
+        data-tauri-drag-region
+        title="Trascina per spostare la finestra · Doppio clic per ingrandire o ripristinare"
+      ></div>
+
+      <div class="topbar-right">
+        <span class="native-indicator" aria-live="polite">
+          <span id="nativeIndicatorDot" class="dot dot-ok" aria-hidden="true"></span>
+          <span id="nativeIndicatorText">Finestra Nativa Windows</span>
+        </span>
+
+        <button
+          type="button"
+          id="btnToggleRight"
+          class="btn btn-ghost btn-icon"
+          title="Mostra o nascondi Pannello Regia"
+          aria-label="Mostra o nascondi Pannello Regia"
+          aria-expanded="true"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"/>
+            <line x1="15" y1="4" x2="15" y2="20"/>
+          </svg>
+        </button>
+
+        <!-- Controlli finestra Windows 11 nativi -->
+        <div class="window-controls" role="group" aria-label="Controlli finestra">
+          <button
+            type="button"
+            id="btnWinMinimize"
+            class="win-ctrl-btn"
+            title="Riduci a icona"
+            aria-label="Riduci a icona"
+          >
+            <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true">
+              <line x1="2" y1="6" x2="10" y2="6"/>
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            id="btnWinMaximize"
+            class="win-ctrl-btn"
+            title="Ingrandisci finestra"
+            aria-label="Ingrandisci finestra"
+          >
+            <svg id="iconWinMax" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25" aria-hidden="true">
+              <rect x="2" y="2" width="8" height="8" rx="1"/>
+            </svg>
+            <svg id="iconWinRestore" class="win-ctrl-icon-hidden" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25" aria-hidden="true">
+              <rect x="2" y="3.5" width="6.5" height="6.5" rx="1"/>
+              <path d="M4 3.5V2.5C4 2.22 4.22 2 4.5 2H9.5C9.78 2 10 2.22 10 2.5V7.5C10 7.78 9.78 8 9.5 8H8.5"/>
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            id="btnWinClose"
+            class="win-ctrl-btn win-ctrl-close"
+            title="Chiudi AI Chara-Play"
+            aria-label="Chiudi AI Chara-Play"
+          >
+            <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true">
+              <line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/>
+              <line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Workspace a 3 Zone Richiudibili -->
+    <div class="workspace">
+      <div id="drawerBackdrop" class="drawer-backdrop" aria-hidden="true"></div>
+
+      <!-- Colonna Sinistra: Archivio -->
+      <aside id="sidebarLeft" class="sidebar sidebar-left" aria-label="Archivio storie, personaggi e scenari">
+        <div class="sidebar-inner">
+          <div class="sidebar-header">
+            <h2 class="sidebar-heading">Archivio</h2>
+            <span class="pill">v2.0</span>
+          </div>
+
+          <div class="tabs" role="tablist" aria-label="Sezioni archivio">
+            <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-archive-tab="storie">
+              Storie
+            </button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-archive-tab="personaggi">
+              Personaggi
+            </button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-archive-tab="scenari">
+              Scenari
+            </button>
+          </div>
+
+          <div class="sidebar-scroll">
+            <!-- Stato rilevamento database V1 -->
+            <div id="archiveMigrationCard" class="migration-card">
+              <div class="migration-title">
+                <span id="archiveMigrationDot" class="dot dot-warn" aria-hidden="true"></span>
+                <span id="archiveMigrationTitle">Controllo archivio V1…</span>
+              </div>
+              <p id="archiveMigrationDesc" class="help-note">
+                Verifica automatica della cartella data/ per preparare la migrazione della Fase 2.
+              </p>
+            </div>
+
+            <!-- Tab Storie -->
+            <section class="tab-panel active" data-archive-panel="storie" aria-label="Storie salvate">
+              <div class="empty-guide">
+                <h3 class="empty-guide-title">Le tue storie arrivano in Fase 2</h3>
+                <p class="empty-guide-text">
+                  In questa prima anteprima stiamo collaudando la finestra nativa Windows, la portabilità delle cartelle e il design del Salotto Letterario.
+                </p>
+                <p class="empty-guide-text">
+                  Nella Fase 2 il database locale SQLite si collegherà qui, mantenendo intatte tutte le storie precedenti.
+                </p>
+              </div>
+            </section>
+
+            <!-- Tab Personaggi -->
+            <section class="tab-panel" data-archive-panel="personaggi" aria-label="Libreria personaggi">
+              <div class="empty-guide">
+                <h3 class="empty-guide-title">Schede Personaggio</h3>
+                <p class="empty-guide-text">
+                  Qui troverai il cast completo dei tuoi personaggi, pronti per scene singole o multi-personaggio con voci e carattere distinti.
+                </p>
+                <p class="empty-guide-text">
+                  Collegamento all'archivio locale previsto nella Fase 2.
+                </p>
+              </div>
+            </section>
+
+            <!-- Tab Scenari -->
+            <section class="tab-panel" data-archive-panel="scenari" aria-label="Scenari riutilizzabili">
+              <div class="empty-guide">
+                <h3 class="empty-guide-title">Scenari e Ambientazioni</h3>
+                <p class="empty-guide-text">
+                  Salva ambientazioni riutilizzabili, note di Lorebook e regole del mondo per avviare nuove sessioni in un clic.
+                </p>
+                <p class="empty-guide-text">
+                  Disponibile dal collegamento del database in Fase 2.
+                </p>
+              </div>
+            </section>
+
+            <div class="panel-card">
+              <div class="panel-heading">
+                <h3 class="panel-title">Portabilità 100% Locale</h3>
+              </div>
+              <p class="help-note">
+                Ogni storia, personaggio e impostazione resta esclusivamente sul tuo PC dentro la cartella portatile. Zero cloud, zero telemetria.
+              </p>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Area Centrale: Salotto Narrativo -->
+      <main class="stage" aria-label="Salotto Narrativo">
+        <div class="story-header">
+          <div class="story-title-group">
+            <h1 class="story-title">Salotto Letterario — Benvenuto nella v2.0</h1>
+            <div class="story-meta">
+              <span id="storyWindowState">Finestra Nativa Windows (Tauri v2)</span>
+              <span aria-hidden="true">·</span>
+              <span id="previewStyleBadge">Stile: Classico</span>
+            </div>
+          </div>
+          <div class="story-header-actions">
+            <span id="headerExplicitPill" class="pill">Esplicito OFF</span>
+          </div>
+        </div>
+
+        <div class="narrative-scroll">
+          <div class="narrative-container">
+            <!-- Scheda Benvenuto & Diagnostica Fase 1 -->
+            <section class="hero-card" aria-label="Diagnostica portatile Fase 1">
+              <div class="hero-top">
+                <div>
+                  <h2 class="hero-heading">Pronto al decollo senza browser esterni</h2>
+                  <p class="hero-lead">
+                    Stai provando la nuova edizione nativa di AI Chara-Play. Puoi trascinare la barra superiore, ridimensionare liberamente i bordi e ingrandire la finestra sopra la barra delle applicazioni come qualsiasi programma Windows.
+                  </p>
+                </div>
+                <span class="pill pill-ok">100% Offline</span>
+              </div>
+
+              <div class="diag-grid">
+                <div class="diag-tile">
+                  <span class="diag-label">Versione e Fase</span>
+                  <span id="diagVersion" class="diag-value">v2.0.0-alpha.1 · Fase 1</span>
+                </div>
+                <div class="diag-tile">
+                  <span class="diag-label">Risorse Hardware Rilevate</span>
+                  <span id="diagHardware" class="diag-value">Rilevamento in corso…</span>
+                  <span id="diagOs" class="diag-mono">Windows</span>
+                </div>
+                <div class="diag-tile">
+                  <span class="diag-label">Cartella Portatile</span>
+                  <span id="diagPortableRoot" class="diag-mono">Rilevamento in corso…</span>
+                </div>
+                <div class="diag-tile">
+                  <span class="diag-label">Compatibilità Database V1</span>
+                  <span id="diagLegacyStatus" class="diag-value">Controllo in corso…</span>
+                </div>
+              </div>
+
+              <div class="paths-list" aria-label="Stato cartelle portatili">
+                <div class="path-row">
+                  <span class="path-key">Dati e storie (data/)</span>
+                  <span id="pathDataDir" class="path-val">./data</span>
+                </div>
+                <div class="path-row">
+                  <span class="path-key">Modelli AI (models/)</span>
+                  <span id="pathModelsDir" class="path-val">./models</span>
+                </div>
+                <div class="path-row">
+                  <span class="path-key">Motore locale (runtime/)</span>
+                  <span id="pathRuntimeDir" class="path-val">./runtime</span>
+                </div>
+                <div class="path-row">
+                  <span class="path-key">Profilo finestra (data/webview2/)</span>
+                  <span id="pathWebviewDir" class="path-val">./data/webview2</span>
+                </div>
+              </div>
+
+              <div class="quick-actions">
+                <button type="button" class="btn btn-soft" data-open-folder="data">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
+                  </svg>
+                  Apri cartella dati
+                </button>
+                <button type="button" class="btn" data-open-folder="models">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
+                  </svg>
+                  Apri cartella modelli
+                </button>
+                <button type="button" class="btn btn-ghost" data-open-folder="root">
+                  Apri cartella app
+                </button>
+              </div>
+            </section>
+
+            <!-- Anteprima Tipografica Interattiva -->
+            <section class="preview-section" aria-label="Anteprima tipografica Salotto Letterario">
+              <div class="section-bar">
+                <h2 class="section-heading">Anteprima di lettura dal vivo</h2>
+                <span id="previewTypographyMeta" class="help-note help-note-muted">Tema Scuro · Serif 17px</span>
+              </div>
+
+              <div class="scene-banner">
+                <strong>Prova la Regia a destra:</strong>
+                <span id="previewBannerText">
+                  Atmosfera letteraria equilibrata — dialoghi limpidi, ritmo disteso e descrizioni misurate.
+                </span>
+              </div>
+
+              <article class="msg msg-user">
+                <div class="msg-header">
+                  <div class="msg-speaker">
+                    <div class="avatar avatar-user" aria-hidden="true">TU</div>
+                    <div>
+                      <div class="msg-name">Il tuo turno</div>
+                      <div class="msg-role-tag">Esempio di apertura scena</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="msg-body">
+                  <p class="narrative-action">
+                    Chiudo l'ombrello sull'ingresso e mi guardo intorno nella sala illuminata dal camino, lasciando che il silenzio prenda il posto del traffico fuori.
+                  </p>
+                  <p class="narrative-dialogue">
+                    «Spero di non aver interrotto nulla. Ho portato con me gli appunti della vecchia storia: ricominciamo da dove ci eravamo fermati?»
+                  </p>
+                </div>
+              </article>
+
+              <article class="msg msg-ai">
+                <div class="msg-header">
+                  <div class="msg-speaker">
+                    <div id="previewCharInitials" class="avatar" aria-hidden="true">EV</div>
+                    <div>
+                      <div id="previewCharName" class="msg-name">Elena Valeri</div>
+                      <div id="previewCharRole" class="msg-role-tag">Personaggio · Stile Classico</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="msg-body">
+                  <p id="previewAction1" class="narrative-action">
+                    Scosta leggermente la tenda di velluto mentre la pioggia ticchetta sui vetri alti della biblioteca. Poi si volta verso di te con un sorriso calmo.
+                  </p>
+                  <p id="previewDialogue" class="narrative-dialogue">
+                    «Avevo il presentimento che saresti arrivato prima della mezzanotte. Accomodati pure: il fuoco ha appena ripreso vigore e questa pagina attende solo la tua prima battuta.»
+                  </p>
+                  <p id="previewAction2" class="narrative-action">
+                    Posa la penna stilografica sul taccuino aperto, lasciando lo spazio bianco pronto per il turno successivo.
+                  </p>
+                </div>
+                <div class="msg-footer-note">
+                  <span>Azioni in corsivo · Dialoghi in primo piano</span>
+                  <span>Testa Tema, Font, Dimensione ed Esplicito ON/OFF a destra</span>
+                </div>
+              </article>
+            </section>
+          </div>
+        </div>
+      </main>
+
+      <!-- Colonna Destra: Pannello Regia -->
+      <aside id="sidebarRight" class="sidebar sidebar-right" aria-label="Pannello Regia">
+        <div class="sidebar-inner">
+          <div class="sidebar-header">
+            <h2 class="sidebar-heading">Pannello Regia</h2>
+          </div>
+
+          <div class="sidebar-scroll">
+            <!-- Modalità Esplicita -->
+            <section id="cardExplicit" class="panel-card" aria-label="Modalità Esplicita">
+              <div class="switch-row">
+                <div class="switch-meta">
+                  <label for="toggleExplicit" class="switch-label">Modalità Esplicita</label>
+                  <span id="explicitStateText" class="switch-state-text">Disattivata (accento oro)</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="toggleExplicit" aria-label="Attiva o disattiva Modalità Esplicita">
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <p id="explicitHelpText" class="help-note">
+                Modalità standard: tono narrativo letterario classico. Puoi commutarla in qualsiasi momento.
+              </p>
+            </section>
+
+            <!-- Selettore Stile Letterario -->
+            <section class="panel-card" aria-label="Stile Letterario">
+              <div class="panel-heading">
+                <h3 class="panel-title">Stile Letterario</h3>
+              </div>
+              <div class="chip-grid" role="group" aria-label="Scegli lo stile narrativo">
+                <button type="button" class="chip active" data-style-option="classico" aria-pressed="true">Classico</button>
+                <button type="button" class="chip" data-style-option="gotico" aria-pressed="false">Gotico</button>
+                <button type="button" class="chip" data-style-option="noir" aria-pressed="false">Noir</button>
+                <button type="button" class="chip" data-style-option="fantasy" aria-pressed="false">Fantasy</button>
+                <button type="button" class="chip" data-style-option="intimista" aria-pressed="false">Intimista</button>
+                <button type="button" class="chip" data-style-option="contemporaneo" aria-pressed="false">Contemporaneo</button>
+              </div>
+              <p class="help-note help-note-muted">
+                Cambia lo stile per vedere subito come varia la voce della scena d'esempio al centro.
+              </p>
+            </section>
+
+            <!-- Stato Doppia AI Locale -->
+            <section class="panel-card" aria-label="Stato Doppia AI Locale">
+              <div class="panel-heading">
+                <h3 class="panel-title">Doppia AI Locale</h3>
+                <span class="pill pill-warn">Fase 3</span>
+              </div>
+
+              <div class="ai-slot">
+                <div class="ai-slot-top">
+                  <span class="ai-slot-name">AI Attore</span>
+                  <span class="dot dot-warn" aria-hidden="true"></span>
+                </div>
+                <span id="actorDevice" class="ai-slot-device">GPU CUDA — 16 GB VRAM</span>
+                <span id="actorStatus" class="ai-slot-phase">In collegamento nella Fase 3</span>
+              </div>
+
+              <div class="ai-slot">
+                <div class="ai-slot-top">
+                  <span class="ai-slot-name">AI Regista</span>
+                  <span class="dot dot-warn" aria-hidden="true"></span>
+                </div>
+                <span id="directorDevice" class="ai-slot-device">CPU + RAM — 32 GB RAM</span>
+                <span id="directorStatus" class="ai-slot-phase">In collegamento nella Fase 3</span>
+              </div>
+
+              <p class="help-note help-note-muted">
+                L'Attore scriverà i turni in tempo reale sulla scheda video mentre il Regista curerà memoria e coerenza sulla RAM di sistema.
+              </p>
+            </section>
+
+            <!-- Controlli Rapidi Aspetto -->
+            <section class="panel-card" aria-label="Aspetto e lettura">
+              <div class="panel-heading">
+                <h3 class="panel-title">Aspetto e Lettura</h3>
+              </div>
+
+              <div class="control-row">
+                <span class="control-label">Tema</span>
+                <div class="segmented" role="group" aria-label="Seleziona tema">
+                  <button type="button" id="btnThemeDark" class="segmented-btn active" aria-pressed="true">Scuro</button>
+                  <button type="button" id="btnThemeLight" class="segmented-btn" aria-pressed="false">Chiaro</button>
+                </div>
+              </div>
+
+              <div class="control-row">
+                <span class="control-label">Carattere</span>
+                <div class="segmented" role="group" aria-label="Seleziona carattere">
+                  <button type="button" id="btnFontSerif" class="segmented-btn active" aria-pressed="true">Serif</button>
+                  <button type="button" id="btnFontSans" class="segmented-btn" aria-pressed="false">Sans</button>
+                </div>
+              </div>
+
+              <div class="control-row">
+                <span class="control-label">Dimensione testo</span>
+                <div class="font-size-stepper" role="group" aria-label="Regola dimensione del testo">
+                  <button type="button" id="btnFontDec" class="btn btn-xs" aria-label="Riduci dimensione testo">A-</button>
+                  <span id="fontSizeReadout" class="font-size-readout">17px</span>
+                  <button type="button" id="btnFontInc" class="btn btn-xs" aria-label="Aumenta dimensione testo">A+</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Notifiche leggere -->
+  <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

@@ -1,0 +1,390 @@
+/* ==========================================================================
+   AI Chara-Play v2.0 — Layout Finestra Nativa Windows (Tauri v2)
+   3 zone richiudibili: Archivio | Salotto Narrativo | Pannello Regia
+   ========================================================================== */
+
+.app-shell {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-app);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+/* Quando la finestra è ingrandita rimuove il bordo esterno di 1px */
+body.window-maximized .app-shell {
+  border-color: transparent;
+}
+
+/* ==========================================================================
+   Barra Superiore Finestra Nativa Tauri v2
+   ========================================================================== */
+.topbar {
+  height: var(--topbar-height);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 20;
+}
+
+.topbar-left,
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+/* Spacer centrale trascinabile (doppio clic = ingrandisci/ripristina) */
+.topbar-drag-spacer {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px 4px 2px;
+}
+
+.brand-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  overflow: hidden;
+  flex-shrink: 0;
+  transition: border-color var(--transition-med), background-color var(--transition-med);
+}
+
+.brand-mark img {
+  width: 24px;
+  height: 24px;
+  display: block;
+  pointer-events: none;
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.brand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.brand-title {
+  font-family: var(--font-serif);
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text-primary);
+}
+
+.brand-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.version-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  letter-spacing: 0.01em;
+}
+
+.native-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+/* Controlli finestra Windows 11 integrati a destra */
+.window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.win-ctrl-btn {
+  width: 36px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.win-ctrl-btn svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+
+.win-ctrl-btn:hover {
+  background: var(--bg-elevated);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.win-ctrl-btn:active {
+  transform: scale(0.95);
+}
+
+.win-ctrl-btn.win-ctrl-close:hover {
+  background: #b84a5e;
+  border-color: #c9586d;
+  color: #fff8f8;
+}
+
+.win-ctrl-icon-hidden {
+  display: none !important;
+}
+
+/* ==========================================================================
+   Workspace Principale a 3 Colonne Richiudibili
+   ========================================================================== */
+.workspace {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.sidebar {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  min-height: 0;
+  transition: width var(--transition-med), transform var(--transition-med), opacity var(--transition-fast);
+  overflow: hidden;
+  z-index: 15;
+}
+
+.sidebar-left {
+  width: var(--sidebar-left-width);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.sidebar-right {
+  width: var(--sidebar-right-width);
+  border-left: 1px solid var(--border-subtle);
+}
+
+.sidebar.collapsed {
+  width: 0;
+  border-color: transparent;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sidebar-inner {
+  width: 100%;
+  min-width: 268px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px 8px;
+  flex-shrink: 0;
+}
+
+.sidebar-heading {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ==========================================================================
+   Area Centrale: Salotto Narrativo
+   ========================================================================== */
+.stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse at top center, var(--accent-soft) 0%, transparent 52%),
+    var(--bg-app);
+  transition: background var(--transition-med);
+}
+
+.story-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 22px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-header-glass);
+  backdrop-filter: blur(8px);
+}
+
+.story-title-group {
+  min-width: 0;
+}
+
+.story-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.story-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.story-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.narrative-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 24px 36px;
+  scroll-behavior: smooth;
+}
+
+.narrative-container {
+  max-width: 780px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Backdrop per finestre strette */
+.drawer-backdrop {
+  display: none;
+  position: absolute;
+  inset: 0;
+  background: var(--bg-overlay);
+  z-index: 25;
+}
+
+.drawer-backdrop.open {
+  display: block;
+}
+
+/* ==========================================================================
+   Adattamento Finestre Strette (<= 980px)
+   ========================================================================== */
+@media (max-width: 980px) {
+  .native-indicator,
+  .brand-sub {
+    display: none;
+  }
+
+  .story-header {
+    padding: 11px 16px;
+  }
+
+  .narrative-scroll {
+    padding: 16px 14px 28px;
+  }
+
+  .sidebar {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: min(88%, 324px) !important;
+    max-width: 324px;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    z-index: 30;
+    box-shadow: var(--shadow-modal);
+  }
+
+  .sidebar-left {
+    left: 0;
+    transform: translateX(-105%);
+  }
+
+  .sidebar-right {
+    right: 0;
+    transform: translateX(105%);
+  }
+
+  .sidebar.drawer-open {
+    transform: translateX(0);
+  }
+}
