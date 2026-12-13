@@ -101,7 +101,8 @@ data class StorySettings(
     val pov: String = "third_person",
     @SerialName("response_length") val responseLength: String = "medium",
     val creativity: String = "balanced",
-    @SerialName("director_enabled") val directorEnabled: Boolean = true
+    @SerialName("director_enabled") val directorEnabled: Boolean = true,
+    @SerialName("pre_turn_director") val preTurnDirector: Boolean = true
 )
 
 @Serializable
@@ -115,7 +116,8 @@ data class StorySettingsPatch(
     val pov: String? = null,
     @SerialName("response_length") val responseLength: String? = null,
     val creativity: String? = null,
-    @SerialName("director_enabled") val directorEnabled: Boolean? = null
+    @SerialName("director_enabled") val directorEnabled: Boolean? = null,
+    @SerialName("pre_turn_director") val preTurnDirector: Boolean? = null
 )
 
 @Serializable

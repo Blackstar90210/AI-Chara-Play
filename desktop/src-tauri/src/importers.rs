@@ -523,6 +523,9 @@ fn parse_settings_from_json(val: Option<&Value>) -> StorySettings {
             settings.creativity = creativity;
         }
     }
+    if let Some(pre_turn) = json_opt_bool(obj, &["pre_turn_director"]) {
+        settings.pre_turn_director = pre_turn;
+    }
     if let Some(dir_en) = json_opt_bool(obj, &["director_enabled"]) {
         settings.director_enabled = dir_en;
     }
@@ -658,6 +661,7 @@ fn parse_json_chat(content: &str, fallback_title: &str) -> Result<ParsedChatData
             response_length: export.story.settings.response_length.clone(),
             creativity: export.story.settings.creativity.clone(),
             director_enabled: export.story.settings.director_enabled,
+            pre_turn_director: export.story.settings.pre_turn_director,
         };
 
         let memory = if export.story.memory.summary.trim().is_empty()

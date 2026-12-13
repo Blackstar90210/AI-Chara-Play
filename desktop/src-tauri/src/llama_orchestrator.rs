@@ -1,5 +1,8 @@
 use crate::db::DatabaseManager;
-use crate::prompt_builder::{build_director_prompt, BuiltPrompt, ChatMessage, DEFAULT_DIRECTOR_RECENT_TURNS};
+use crate::prompt_builder::{
+    build_director_prompt, sanitize_pre_turn_brief, BuiltPrompt, ChatMessage,
+    DEFAULT_DIRECTOR_RECENT_TURNS,
+};
 use crate::runtime_manager::find_llama_server_binary;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -368,7 +371,47 @@ impl Drop for DualAIOrchestrator {
     }
 }
 
+pub struct GenerationGuard {
+    orch: Arc<DualAIOrchestrator>,
+    story_id: String,
+    cancel_flag: Arc<AtomicBool>,
+}
+
+impl GenerationGuard {
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel_flag)
+    }
+}
+
+impl Drop for GenerationGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.orch.cancel_flags.lock() {
+            map.remove(&self.story_id);
+        }
+    }
+}
+
 impl DualAIOrchestrator {
+    pub fn begin_generation(
+        self: &Arc<Self>,
+        story_id: &str,
+    ) -> Result<GenerationGuard, String> {
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let mut flags = self
+            .cancel_flags
+            .lock()
+            .map_err(|_| "Errore interno lock generazione.".to_string())?;
+        if flags.contains_key(story_id) {
+            return Err("È già in corso una risposta per questa storia.".to_string());
+        }
+        flags.insert(story_id.to_string(), Arc::clone(&cancel_flag));
+        Ok(GenerationGuard {
+            orch: Arc::clone(self),
+            story_id: story_id.to_string(),
+            cancel_flag,
+        })
+    }
+
     pub fn new(runtime_dir: PathBuf, db: Arc<DatabaseManager>) -> Self {
         let http_client = reqwest::Client::builder()
             .no_proxy()
@@ -764,15 +807,18 @@ impl DualAIOrchestrator {
         false
     }
 
-    pub async fn stream_actor_completion<F>(
+    pub async fn stream_actor_completion_with_flag<F>(
         &self,
-        story_id: &str,
         built: &BuiltPrompt,
+        cancel_flag: &AtomicBool,
         on_delta: F,
     ) -> Result<String, String>
     where
         F: FnMut(&str),
     {
+        if cancel_flag.load(Ordering::SeqCst) {
+            return Ok(String::new());
+        }
         let actor_url = {
             let mut pair = self
                 .instances
@@ -784,6 +830,19 @@ impl DualAIOrchestrator {
             format!("{}/v1/chat/completions", pair.actor.base_url())
         };
 
+        stream_chat_completion_from_url(&self.http_client, &actor_url, built, cancel_flag, on_delta)
+            .await
+    }
+
+    pub async fn stream_actor_completion<F>(
+        &self,
+        story_id: &str,
+        built: &BuiltPrompt,
+        on_delta: F,
+    ) -> Result<String, String>
+    where
+        F: FnMut(&str),
+    {
         let cancel_flag = Arc::new(AtomicBool::new(false));
         {
             let mut flags = self
@@ -812,8 +871,66 @@ impl DualAIOrchestrator {
             story_id: story_id.to_string(),
         };
 
-        stream_chat_completion_from_url(&self.http_client, &actor_url, built, &cancel_flag, on_delta)
+        self.stream_actor_completion_with_flag(built, &cancel_flag, on_delta)
             .await
+    }
+
+    /// Esegue un briefing lampo pre-turno sull'AI Regista (CPU/RAM) con timeout breve (8s)
+    /// e fallback trasparente in caso di errore, timeout o interruzione utente.
+    pub async fn run_pre_turn_director_brief(
+        &self,
+        messages: &[ChatMessage],
+        cancel_flag: &AtomicBool,
+    ) -> Option<String> {
+        if cancel_flag.load(Ordering::SeqCst) || !self.db.get_director_enabled().unwrap_or(true) {
+            return None;
+        }
+        let director_url = {
+            let Ok(mut pair) = self.instances.lock() else {
+                return None;
+            };
+            if !pair.director.is_process_alive() || pair.director.status != "ready" {
+                return None;
+            }
+            format!("{}/v1/chat/completions", pair.director.base_url())
+        };
+
+        if self
+            .director_updating
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            // Se il Regista CPU è già impegnato nel post-turno precedente, evita code su porta 8772
+            // e cede subito il passo all'Attore con fallback trasparente (0 ms).
+            return None;
+        }
+        struct UpdatingGuard<'a>(&'a AtomicBool);
+        impl Drop for UpdatingGuard<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = UpdatingGuard(&self.director_updating);
+
+        let started = Instant::now();
+        let req_fut = request_pre_turn_director_from_url(&self.http_client, &director_url, messages);
+        let cancel_fut = async {
+            while !cancel_flag.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+            }
+        };
+
+        let raw = tokio::select! {
+            res = req_fut => res.ok()?,
+            _ = cancel_fut => return None,
+        };
+
+        let cleaned = sanitize_pre_turn_brief(&raw)?;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        if let Ok(mut pair) = self.instances.lock() {
+            pair.director.last_update_ms = elapsed_ms;
+        }
+        Some(cleaned)
     }
 
     pub async fn run_director_memory_update(&self, story_id: &str) -> bool {
@@ -837,7 +954,14 @@ impl DualAIOrchestrator {
             format!("{}/v1/chat/completions", pair.director.base_url())
         };
 
-        self.director_updating.store(true, Ordering::SeqCst);
+        if self
+            .director_updating
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            // Un altro aggiornamento Regista è già in corso su porta 8772.
+            return false;
+        }
         struct UpdatingGuard<'a>(&'a AtomicBool);
         impl Drop for UpdatingGuard<'_> {
             fn drop(&mut self) {
@@ -981,6 +1105,11 @@ where
         "max_tokens": built.max_tokens,
         "temperature": built.temperature,
         "top_p": built.top_p,
+        "min_p": built.min_p,
+        "repeat_penalty": built.repeat_penalty,
+        "repeat_last_n": built.repeat_last_n,
+        "presence_penalty": built.presence_penalty,
+        "frequency_penalty": built.frequency_penalty,
         "stream": true,
     });
     if !built.stop_sequences.is_empty() {
@@ -1055,6 +1184,48 @@ where
     Ok(full_text)
 }
 
+pub async fn request_pre_turn_director_from_url(
+    http_client: &reqwest::Client,
+    url: &str,
+    messages: &[ChatMessage],
+) -> Result<String, String> {
+    let payload = json!({
+        "messages": messages,
+        "max_tokens": 180,
+        "temperature": 0.12,
+        "stream": false,
+    });
+
+    let resp = http_client
+        .post(url)
+        .timeout(Duration::from_secs(8))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Errore chiamata Regista Pre-Turno: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Regista Pre-Turno HTTP {}", resp.status()));
+    }
+
+    let body: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("JSON Regista Pre-Turno non valido: {e}"))?;
+
+    let content = body
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c0| c0.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    Ok(content)
+}
+
 pub async fn request_director_completion_from_url(
     http_client: &reqwest::Client,
     url: &str,
@@ -1062,14 +1233,14 @@ pub async fn request_director_completion_from_url(
 ) -> Result<String, String> {
     let payload = json!({
         "messages": messages,
-        "max_tokens": 320,
-        "temperature": 0.25,
+        "max_tokens": 440,
+        "temperature": 0.18,
         "stream": false,
     });
 
     let resp = http_client
         .post(url)
-        .timeout(Duration::from_secs(25))
+        .timeout(Duration::from_secs(40))
         .json(&payload)
         .send()
         .await
@@ -1306,8 +1477,13 @@ mod tests {
                 content: "Saluta".to_string(),
             }],
             max_tokens: 120,
-            temperature: 0.7,
-            top_p: 0.9,
+            temperature: 0.74,
+            top_p: 0.92,
+            min_p: 0.06,
+            repeat_penalty: 1.06,
+            repeat_last_n: 512,
+            presence_penalty: 0.22,
+            frequency_penalty: 0.12,
             activated_lore_ids: vec![],
             estimated_input_tokens: 10,
             stop_sequences: vec![
@@ -1333,6 +1509,27 @@ mod tests {
             req_json.get("stop"),
             Some(&json!(["\n[Utente]:", "\n[Matteo Ferri]:"]))
         );
+        let min_p_sent = req_json
+            .get("min_p")
+            .and_then(|v| v.as_f64())
+            .expect("min_p sent in actor payload");
+        let repeat_penalty_sent = req_json
+            .get("repeat_penalty")
+            .and_then(|v| v.as_f64())
+            .expect("repeat_penalty sent in actor payload");
+        assert!((min_p_sent - 0.06).abs() < 0.001);
+        assert!((repeat_penalty_sent - 1.06).abs() < 0.001);
+        assert_eq!(req_json.get("repeat_last_n").and_then(|v| v.as_u64()), Some(512));
+        let pres_sent = req_json
+            .get("presence_penalty")
+            .and_then(|v| v.as_f64())
+            .expect("presence_penalty sent");
+        let freq_sent = req_json
+            .get("frequency_penalty")
+            .and_then(|v| v.as_f64())
+            .expect("frequency_penalty sent");
+        assert!((pres_sent - 0.22).abs() < 0.001);
+        assert!((freq_sent - 0.12).abs() < 0.001);
 
         // Pre-set cancel flag -> stops immediately without yielding tokens
         let cancel_now = AtomicBool::new(true);
@@ -1422,5 +1619,60 @@ mod tests {
             assert!(total > 0);
             assert!(used <= total);
         }
+    }
+
+    #[tokio::test]
+    async fn pre_turn_director_http_and_generation_guard_work() {
+        let db = seeded_db_arc();
+        let orch = Arc::new(DualAIOrchestrator::new(
+            std::env::temp_dir().join("aicp_pre_turn_test_rt"),
+            Arc::clone(&db),
+        ));
+
+        let guard = orch.begin_generation("story_venezia_01").expect("first guard");
+        assert!(orch.is_generating("story_venezia_01"));
+        assert!(orch.begin_generation("story_venezia_01").is_err());
+        assert!(orch.request_stop_generation("story_venezia_01"));
+        assert!(guard.cancel_flag().load(Ordering::SeqCst));
+        drop(guard);
+        assert!(!orch.is_generating("story_venezia_01"));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            let body = json!({
+                "choices": [{
+                    "message": {
+                        "content": "POSIZIONI: Clara vicino alla finestra.\nSTATO FISICO: Porta chiusa.\nGENERE GRAMMATICALE: Femminile.\nVINCOLI TURNO: Non ripetere il meteo."
+                    }
+                }]
+            })
+            .to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+            sock.shutdown().await.unwrap();
+        });
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("http://{addr}/v1/chat/completions");
+        let msgs = vec![ChatMessage {
+            role: "user".to_string(),
+            content: "Controlla la scena".to_string(),
+        }];
+        let raw = request_pre_turn_director_from_url(&client, &url, &msgs)
+            .await
+            .expect("pre-turn http ok");
+        let sanitized = sanitize_pre_turn_brief(&raw).expect("sanitized brief");
+        assert!(sanitized.contains("POSIZIONI: Clara vicino alla finestra."));
+        assert!(sanitized.contains("GENERE GRAMMATICALE: Femminile."));
+
+        server.await.unwrap();
     }
 }

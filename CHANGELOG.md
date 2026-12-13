@@ -2,6 +2,37 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.1.0-rc.7] - 13.12.2026
+### Migliorato & Aggiunto (Regia Pre-Turno «Coerenza Massima», Anti-Ripetizione a Finestra Lunga & Coerenza Genere)
+- **Regia Pre-Turno «Coerenza Massima» attivabile/disattivabile (`db.rs`, `prompt_builder.rs`, `llama_orchestrator.rs`, `chat_service.rs`, `desktop/ui/`, `android/`):**
+  - Prima che l'AI Attore risponda (o rigeneri una variante), se **Coerenza Massima** è attiva (default ON) e l'AI Regista (RAM/CPU) è pronta e libera, esegue un briefing lampo di continuità (~1–2s, timeout 8s, cancellabile all'istante con *Interrompi* e fallback trasparente a 0 ms se il Regista è impegnato) producendo 4 punti schematici vincolanti: `POSIZIONI`, `STATO FISICO`, `GENERE GRAMMATICALE` e `VINCOLI TURNO` (sempre filtrati dai pensieri privati `((...))`).
+  - Aggiunto lo switch **Coerenza Massima (Regia Pre-Turno)** nel pannello Regia di Desktop Windows e Companion Android (`StorySettings.pre_turn_director`, 100% retrocompatibile) con stato live `"Regista (RAM): verifica coerenza scena…"`.
+- **Freno anti-ripetizione a finestra lunga (`prompt_builder.rs`, `llama_orchestrator.rs`):**
+  - Estesa la memoria anti-ripetizione di `llama-server` con `repeat_last_n: 512`, `presence_penalty` (`0.20–0.28`) e `frequency_penalty` (`0.10–0.16`) insieme a una direttiva di variazione lessicale, riducendo drasticamente il riciclo di cliché e descrizioni identiche tra turni consecutivi.
+- **Anti-impersonazione indiretta & Coerenza del genere grammaticale italiano (`prompt_builder.rs`):**
+  - Introdotto il divieto esplicito di attribuire indirettamente all'utente micro-movimenti o gesti mai descritti nell'ultimo turno, e rafforzato il vincolo di coerenza rigorosa del genere grammaticale italiano (aggettivi, participi e pronomi).
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla **`v2.1.0-rc.7`** (`versionCode = 8` su Android).
+
+## [2.1.0-rc.6] - 13.12.2026
+### Migliorato & Aggiunto (Coerenza Narrativa Forte, Muro della Percezione, Stato di Scena & Pensieri Privati `((...))`)
+- **Muro della Percezione (anti-metagaming) & Coerenza Fisica/Causale (`prompt_builder.rs`, `llama_orchestrator.rs`, `chat_service.rs`):**
+  - Introdotte istruzioni esplicite (con doppia ancora in apertura e chiusura del prompt, neutre rispetto al genere letterario) per impedire al personaggio AI di "leggere la mente" dell'utente o reagire a segreti, pensieri non detti o eventi fuori vista, e per rispettare rigorosamente posizione, accessi/porte, abbigliamento, oggetti e ordine logico delle azioni.
+  - Evoluta l'**AI Regista** (RAM/CPU, es. Qwen 2.5 3B) affinché aggiorni i **soli fatti osservabili** (`summary`) e mantenga in `director_notes` una scheda sintetica dello **Stato Fisico di Scena** (`Luoghi | Porte/Oggetti | Abbigliamento | Azioni in corso/imminenti | Limiti percezione`), alzando il budget di risposta a `440` token, abbassando la temperatura a `0.18` e portando il timeout in background a `40s`.
+  - Aggiunti `min_p` (`0.05–0.08`) e `repeat_penalty` (`1.05–1.06`) e ricalibrati `temperature`/`top_p` sui tre preset di creatività per massimizzare la coerenza logica sui modelli locali (in particolare Cydonia 24B v4.1 e NemoMix 12B) preservando una prosa italiana naturale e ricca.
+  - Aggiunta la pulizia automatica `clean_orphan_asterisks` / `clean_actor_output` per rimuovere singoli asterischi spaiati a fine o inizio paragrafo (es. `per il momento.*`) preservando blocchi `*azione*` multilinea validi e grassetti `**testo**`, applicata anche alla cronologia.
+- **Pensieri Privati `((...))` nascosti all'AI su PC e Android (`prompt_builder.rs`, `simulator.rs`, `desktop/ui/`, `android/`):**
+  - Aggiunto il terzo pulsante rapido **`((Pensiero))`** nella barra di scrittura di Desktop Windows e Companion Android accanto a `*Azione*` e `«Dialogo»` (inserimento diretto `(())` con cursore centrato o avvolgimento del testo selezionato).
+  - I pensieri tra `((...))` restano visibili in chat con uno stile grafico dedicato (corsivo discreto con sfondo morbido) ma vengono filtrati automaticamente prima dell'invio ad **AI Attore**, **AI Regista**, **Lorebook** e **Prova simulata** (con gestione lineare `O(N)` di parentesi singole interne `)))`, blocchi annidati e UTF-8 completo; un turno di solo pensiero viene tradotto in silenzio osservabile).
+  - Sostituite le regex di formattazione messaggi con scanner lineari `O(N)` sia su Desktop (`app.js`) sia su Android (`ChatScreen.kt`) e aggiornate le etichette del pannello Memoria su entrambe le app.
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla **`v2.1.0-rc.6`** (`versionCode = 7` su Android).
+
+## [2.1.0-rc.5] - 13.12.2026
+### Risolto (Fix critico helper PowerShell — sostituzione reale & riavvio automatico su Windows)
+- **Corretti i flag Windows di avvio dell'helper di aggiornamento (`updater.rs::launch_staged_update`):**
+  - La combinazione precedente `CREATE_NO_WINDOW | DETACHED_PROCESS` (`0x08000008`) è incompatibile nelle API Windows `CreateProcessW` e faceva terminare subito `powershell.exe` prima che eseguisse anche una sola riga dello script (`update.log` non creato, app chiusa senza aggiornamento né riavvio).
+  - Sostituita con `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` (`0x08000200`), aggiunto controllo rapido di sopravvivenza (`120 ms`) prima di chiudere l'app, aumentati i retry di copia su eventuali lock a `15 × 400 ms`, aggiunta pausa di rilascio handle (`350 ms`) prima di `Start-Process` e verificato l'intero flusso reale end-to-end con `powershell.exe` su Windows 11.
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla **`v2.1.0-rc.5`** (`versionCode = 6` su Android).
+
 ## [2.1.0-rc.4] - 13.12.2026
 ### Risolto & Migliorato (Aggiornamento da `.zip` Windows & Feedback Visivo Avvio Modelli AI)
 - **Stabilità aggiornamento offline tramite pacchetto `.zip` e selettore file Windows (`commands.rs`, `portable.rs`):**

@@ -53,6 +53,7 @@ data class CompanionUiState(
     val serverVersion: String = "",
     val dualAi: DualAiInfo = DualAiInfo(),
     val directorEnabled: Boolean = true,
+    val directorChecking: Boolean = false,
     val directorUpdating: Boolean = false,
 
     val personas: List<Persona> = emptyList(),
@@ -449,12 +450,23 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                         updateStoryInState(active.copy(messages = msgs))
                     }
                 }
-                _ui.update { it.copy(streamingMessageId = null, isSending = false) }
+                _ui.update {
+                    it.copy(
+                        streamingMessageId = null,
+                        isSending = false,
+                        directorChecking = false
+                    )
+                }
                 refreshActiveStorySilently()
             }
 
             "director_status" -> {
-                _ui.update { it.copy(directorUpdating = ev.status == "updating") }
+                _ui.update {
+                    it.copy(
+                        directorChecking = ev.status == "checking",
+                        directorUpdating = ev.status == "updating"
+                    )
+                }
                 if (ev.status == "ready" && ev.memoryUpdated == true) {
                     refreshActiveStorySilently()
                 }
@@ -465,6 +477,8 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         streamingMessageId = null,
                         isSending = false,
+                        directorChecking = false,
+                        directorUpdating = false,
                         toastMessage = ev.message ?: "Errore durante la generazione."
                     )
                 }

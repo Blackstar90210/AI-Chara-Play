@@ -115,26 +115,26 @@ try {
         }
     }
 
-    # 3. Sovrascrittura pulita dei soli file validati dallo staging (con breve retry per eventuali lock WebView2/AV)
+    # 3. Sovrascrittura pulita dei soli file validati dallo staging (con retry per eventuali lock WebView2/AV)
     foreach ($fileName in $allowFiles) {
         if (-not $fileName) { continue }
         $staged = Join-Path $stageDir $fileName
         $dest = Join-Path $appRoot $fileName
         if (Test-Path -LiteralPath $staged) {
             $copied = $false
-            for ($attempt = 1; $attempt -le 10; $attempt++) {
+            for ($attempt = 1; $attempt -le 15; $attempt++) {
                 try {
                     Copy-Item -LiteralPath $staged -Destination $dest -Force
                     $copied = $true
                     break
                 }
                 catch {
-                    if ($attempt -ge 10) { throw }
-                    Start-Sleep -Milliseconds 300
+                    if ($attempt -ge 15) { throw }
+                    Start-Sleep -Milliseconds 400
                 }
             }
             if (-not $copied) {
-                throw "Impossibile sostituire $fileName dopo 10 tentativi."
+                throw "Impossibile sostituire $fileName dopo 15 tentativi."
             }
         }
     }
@@ -174,8 +174,15 @@ finally {
 
 # 4. Riavvio automatico di AI-Chara-Play.exe
 if ($shouldRelaunch -and $relaunchExe -and (Test-Path -LiteralPath $relaunchExe)) {
+    Start-Sleep -Milliseconds 350
     Write-UpdateLog "Riavvio applicazione: $relaunchExe"
-    Start-Process -FilePath $relaunchExe -WorkingDirectory $appRoot
+    try {
+        Start-Process -FilePath $relaunchExe -WorkingDirectory $appRoot
+    }
+    catch {
+        Write-UpdateLog "ERRORE riavvio applicazione: $($_.Exception.Message)"
+        exit 1
+    }
 }
 "#;
 
@@ -1588,7 +1595,8 @@ pub fn prepare_update_helper(
     })
 }
 
-/// Avvia l'helper PowerShell separato tramite percorso assoluto di sistema (`CREATE_NO_WINDOW | DETACHED_PROCESS`).
+/// Avvia l'helper PowerShell separato tramite percorso assoluto di sistema (`CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`).
+/// Nota Windows: `DETACHED_PROCESS` non va combinato con `CREATE_NO_WINDOW`, altrimenti `powershell.exe` termina subito senza eseguire lo script.
 pub fn launch_staged_update(
     app_root: &Path,
     work_dir: &Path,
@@ -1613,10 +1621,10 @@ pub fn launch_staged_update(
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            const DETACHED_PROCESS: u32 = 0x0000_0008;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
             let ps_exe = resolve_system_powershell_path()?;
-            Command::new(&ps_exe)
+            let mut child = Command::new(&ps_exe)
                 .args([
                     "-NoProfile",
                     "-ExecutionPolicy",
@@ -1630,11 +1638,20 @@ pub fn launch_staged_update(
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+                .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
                 .spawn()
                 .map_err(|e| {
                     format!("Impossibile avviare il processo di aggiornamento PowerShell: {e}")
                 })?;
+
+            // Verifica rapida anti-uscita immediata: mentre AI-Chara-Play è ancora vivo, l'helper deve restare in attesa.
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            if let Ok(Some(status)) = child.try_wait() {
+                return Err(format!(
+                    "Il processo di aggiornamento PowerShell si è chiuso inattesamente prima della sostituzione (codice {}).",
+                    status.code().unwrap_or(-1)
+                ));
+            }
         }
     }
 
@@ -2944,6 +2961,79 @@ mod tests {
             .expect("dry run helper");
         assert!(helper.script_path.is_file());
         assert!(helper.manifest_path.is_file());
+        let _ = fs::remove_dir_all(&work_dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn launch_staged_update_real_powershell_applies_update_and_creates_log() {
+        use crate::portable::PortablePaths;
+        use std::os::windows::process::CommandExt;
+
+        let tmp = TempUpdaterDir::new("real_ps");
+        let app_root = tmp.root.join("app");
+        let work_dir = tmp.root.join("work");
+        let stage_dir = work_dir.join("stage");
+        let paths = PortablePaths::from_root(app_root.clone());
+        paths.ensure_directories().unwrap();
+        fs::create_dir_all(&stage_dir).unwrap();
+
+        fs::write(app_root.join("AI-Chara-Play.exe"), b"OLD_EXE").unwrap();
+        fs::write(app_root.join("version.txt"), b"2.1.0-rc.4\n").unwrap();
+        fs::write(stage_dir.join("AI-Chara-Play.exe"), b"NEW_EXE").unwrap();
+        fs::write(stage_dir.join("version.txt"), b"2.1.0-rc.5\n").unwrap();
+
+        // Spawna un processo dummy breve in modo che prepare_update_helper attenda un PID reale
+        // Nota: prepare_update_helper usa current_pid, quindi scriviamo manifest con il PID del dummy e lanciamo con i flag reali.
+        let mut dummy = Command::new("cmd.exe")
+            .args(["/c", "ping", "127.0.0.1", "-n", "2", ">nul"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .expect("spawn dummy");
+        let dummy_pid = dummy.id();
+
+        let prepared = prepare_update_helper(&app_root, &stage_dir, &work_dir, dummy_pid, false)
+            .expect("prepare helper");
+
+        let ps_exe = resolve_system_powershell_path().expect("ps exe");
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        let mut child = Command::new(&ps_exe)
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &path_to_display_string(&prepared.script_path),
+                "-ManifestPath",
+                &path_to_display_string(&prepared.manifest_path),
+            ])
+            .current_dir(&work_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+            .spawn()
+            .expect("spawn ps");
+
+        let _ = dummy.wait();
+        let status = child.wait().expect("wait ps");
+        assert!(status.success(), "powershell applier must exit 0");
+
+        assert_eq!(
+            fs::read(app_root.join("AI-Chara-Play.exe")).unwrap(),
+            b"NEW_EXE"
+        );
+        assert_eq!(
+            fs::read_to_string(app_root.join("version.txt")).unwrap(),
+            "2.1.0-rc.5\n"
+        );
+        let log_txt = fs::read_to_string(app_root.join("data/logs/update.log"))
+            .expect("update.log must be created");
+        assert!(log_txt.contains("Aggiornamento applicato con successo."));
         let _ = fs::remove_dir_all(&work_dir);
     }
 }

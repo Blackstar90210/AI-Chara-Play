@@ -496,34 +496,110 @@
     return Boolean(modal && modal.classList.contains("open"));
   }
 
+  function findMatchingThoughtEnd(text, openIdx) {
+    var len = text.length;
+    var j = openIdx + 2;
+    var thoughtDepth = 1;
+    var singleDepth = 0;
+    while (j < len) {
+      var ch = text.charAt(j);
+      if (ch === "(" && text.charAt(j + 1) === "(") {
+        thoughtDepth += 1;
+        j += 2;
+      } else if (ch === "(") {
+        singleDepth += 1;
+        j += 1;
+      } else if (ch === ")") {
+        if (singleDepth > 0) {
+          singleDepth -= 1;
+          j += 1;
+        } else if (text.charAt(j + 1) === ")") {
+          thoughtDepth -= 1;
+          j += 2;
+          if (thoughtDepth === 0) {
+            return j;
+          }
+        } else {
+          j += 1;
+        }
+      } else {
+        j += 1;
+      }
+    }
+    return -1;
+  }
+
   function renderNarrativeTokens(container, rawText) {
     clearNode(container);
     var text = String(rawText == null ? "" : rawText);
-    var regex = /\*([^*]+)\*|(«[^»]+»)/g;
-    var lastIndex = 0;
-    var match;
+    var len = text.length;
+    var lastThoughtClose = text.lastIndexOf("))");
+    var lastGuillemetClose = text.lastIndexOf("»");
+    var lastAsterisk = text.lastIndexOf("*");
+    var cachedCloseG = -1;
+    var plainStart = 0;
+    var i = 0;
 
-    while ((match = regex.exec(text)) !== null) {
-      if (match.index > lastIndex) {
-        container.appendChild(doc.createTextNode(text.slice(lastIndex, match.index)));
+    function flushPlain(endIdx) {
+      if (endIdx > plainStart) {
+        container.appendChild(doc.createTextNode(text.slice(plainStart, endIdx)));
       }
-      if (match[1] !== undefined) {
-        container.appendChild(el("span", {
-          className: "narrative-action",
-          text: match[1]
-        }));
-      } else if (match[2] !== undefined) {
-        container.appendChild(el("span", {
-          className: "narrative-dialogue",
-          text: match[2]
-        }));
-      }
-      lastIndex = regex.lastIndex;
     }
 
-    if (lastIndex < text.length) {
-      container.appendChild(doc.createTextNode(text.slice(lastIndex)));
+    while (i < len) {
+      var ch = text.charAt(i);
+      if (ch === "(" && text.charAt(i + 1) === "(" && i + 2 < lastThoughtClose) {
+        var thoughtEnd = findMatchingThoughtEnd(text, i);
+        if (thoughtEnd > i + 4) {
+          flushPlain(i);
+          container.appendChild(el("span", {
+            className: "narrative-thought",
+            text: text.slice(i + 2, thoughtEnd - 2),
+            attrs: { title: "Pensiero privato — visibile solo a te, nascosto all'AI Attore" }
+          }));
+          i = thoughtEnd;
+          plainStart = i;
+          continue;
+        }
+        if (thoughtEnd === i + 4) {
+          i = thoughtEnd;
+          continue;
+        }
+        // Nessuna chiusura bilanciata rimanente: evita riscansioni O(N^2) su input malformati.
+        lastThoughtClose = -1;
+      } else if (ch === "«" && i < lastGuillemetClose) {
+        if (cachedCloseG <= i) {
+          cachedCloseG = text.indexOf("»", i + 1);
+        }
+        var closeG = cachedCloseG;
+        var nextOpenG = text.indexOf("«", i + 1);
+        if (closeG !== -1 && (nextOpenG === -1 || closeG < nextOpenG)) {
+          flushPlain(i);
+          container.appendChild(el("span", {
+            className: "narrative-dialogue",
+            text: text.slice(i, closeG + 1)
+          }));
+          i = closeG + 1;
+          plainStart = i;
+          continue;
+        }
+      } else if (ch === "*" && text.charAt(i + 1) !== "*" && (i === 0 || text.charAt(i - 1) !== "*") && i < lastAsterisk) {
+        var closeA = text.indexOf("*", i + 1);
+        if (closeA > i + 1 && text.charAt(closeA + 1) !== "*") {
+          flushPlain(i);
+          container.appendChild(el("span", {
+            className: "narrative-action",
+            text: text.slice(i + 1, closeA)
+          }));
+          i = closeA + 1;
+          plainStart = i;
+          continue;
+        }
+      }
+      i += 1;
     }
+
+    flushPlain(len);
   }
 
   function getActiveStory() {
@@ -879,7 +955,7 @@
   function renderAppAndMigrationInfo() {
     var info = state.appInfo || {};
     var mig = state.migration || info.migration || {};
-    var version = info.version ? String(info.version) : "2.1.0-rc.4";
+    var version = info.version ? String(info.version) : "2.1.0-rc.7";
     var versionLabel = version.charAt(0) === "v" ? version : "v" + version;
     var isNative = Boolean(!info._is_fallback && api() && api().isTauriRuntime());
 
@@ -1351,11 +1427,15 @@
     var dirActive = Boolean(state.directorEnabled && story.settings.director_enabled);
     var dirStatus = !dirActive
       ? "disabled"
-      : (state.directorStreamStatus === "updating" ? "updating" : (dualAi.director_status || "standby"));
+      : (state.directorStreamStatus === "checking"
+        ? "checking"
+        : (state.directorStreamStatus === "updating" ? "updating" : (dualAi.director_status || "standby")));
 
     var dirText;
     if (!dirActive) {
       dirText = "Regista (RAM): disattivato";
+    } else if (dirStatus === "checking") {
+      dirText = "Regista (RAM): verifica coerenza scena…";
     } else if (dirStatus === "updating") {
       dirText = "Regista (RAM): aggiornamento memoria...";
     } else if (dirStatus === "ready") {
@@ -1930,6 +2010,24 @@
         }
       }
 
+      var preTurnEnabled = story.settings.pre_turn_director !== false;
+      var preTurnSwitch = el("input", {
+        type: "checkbox",
+        id: "switchPreTurnDirector",
+        checked: Boolean(preTurnEnabled),
+        disabled: !state.directorEnabled,
+        attrs: { "aria-label": "Attiva o disattiva Coerenza Massima (Regia Pre-Turno)" },
+        onChange: function (ev) {
+          var on = Boolean(ev.currentTarget.checked);
+          handleUpdateStorySettings(
+            { pre_turn_director: on },
+            on
+              ? "Coerenza Massima (Regia Pre-Turno) attivata."
+              : "Coerenza Massima (Regia Pre-Turno) disattivata."
+          );
+        }
+      });
+
       var simSwitch = el("input", {
         type: "checkbox",
         id: "switchSimPanel",
@@ -1985,6 +2083,21 @@
           }),
           directorStatus === "starting" ? el("div", { className: "ai-loading-bar" }, [el("span")]) : null,
           directorActionButtons.length > 0 ? el("div", { className: "ai-slot-actions" }, directorActionButtons) : null
+        ]),
+        el("div", { className: "ai-slot" }, [
+          el("div", { className: "switch-row" }, [
+            el("div", { className: "stack-sm" }, [
+              el("span", { className: "ai-slot-name", text: "Coerenza Massima (Regia Pre-Turno)" }),
+              el("span", {
+                className: "ai-slot-device",
+                text: "Prima che l'Attore risponda, la Regista controlla posizioni, vestiti, oggetti e genere (~1–2s)."
+              })
+            ]),
+            el("label", { className: "switch switch-compact" }, [
+              preTurnSwitch,
+              el("span", { className: "switch-track" })
+            ])
+          ])
         ]),
         el("label", { className: "checkbox-row" }, [
           simSwitch,
@@ -2080,7 +2193,8 @@
     var notesBox = el("textarea", {
       id: "memoryNotesInput",
       className: "textarea",
-      rows: 2,
+      rows: 3,
+      placeholder: "Luoghi, porte, abbigliamento, azioni in corso e limiti di percezione…",
       value: (story.memory && story.memory.director_notes) || ""
     });
     var lockCheck = el("input", {
@@ -2095,14 +2209,14 @@
       ]),
       el("p", {
         className: "help-note",
-        text: "Il riassunto viene aggiornato dopo ogni turno quando l'AI Regista è attiva. Puoi modificarlo o bloccarlo in qualsiasi momento."
+        text: "Dopo ogni turno l'AI Regista aggiorna i fatti osservabili e lo Stato Fisico di Scena (senza mai includere i tuoi pensieri privati tra ((...)))."
       }),
       el("div", { className: "field" }, [
-        el("label", { htmlFor: "memorySummaryInput", text: "Riassunto degli eventi" }),
+        el("label", { htmlFor: "memorySummaryInput", text: "Riassunto degli eventi (fatti osservabili)" }),
         summaryBox
       ]),
       el("div", { className: "field" }, [
-        el("label", { htmlFor: "memoryNotesInput", text: "Appunti di regia" }),
+        el("label", { htmlFor: "memoryNotesInput", text: "Stato fisico di scena & appunti di regia" }),
         notesBox
       ]),
       el("label", { className: "checkbox-row" }, [
@@ -5024,7 +5138,7 @@
     clearNode(body);
 
     var uState = state.updateState;
-    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.1.0-rc.4");
+    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.1.0-rc.7");
     var upd = uState.updatesInfo || {
       app_name: "AI Chara-Play",
       current_version: currentVer,
@@ -6131,6 +6245,10 @@
 
       if (evType === "director_status") {
         state.directorStreamStatus = payload.status || null;
+        if (payload.status === "checking") {
+          setText("directorLiveLabel", "Regista (RAM): verifica coerenza scena…");
+          return;
+        }
         if (payload.status === "updating") {
           setText("directorLiveLabel", "Regista (RAM): aggiornamento memoria...");
           return;
@@ -6529,6 +6647,13 @@
     if (btnInsertDialogue && composer) {
       btnInsertDialogue.addEventListener("click", function () {
         insertFormattingPair(composer, "«", "»");
+      });
+    }
+
+    var btnInsertThought = byId("btnInsertThought");
+    if (btnInsertThought && composer) {
+      btnInsertThought.addEventListener("click", function () {
+        insertFormattingPair(composer, "((", "))");
       });
     }
 

@@ -289,6 +289,8 @@ pub struct StorySettings {
     pub response_length: String,
     pub creativity: String,
     pub director_enabled: bool,
+    #[serde(default = "default_true")]
+    pub pre_turn_director: bool,
 }
 
 impl Default for StorySettings {
@@ -301,6 +303,7 @@ impl Default for StorySettings {
             response_length: "medium".to_string(),
             creativity: "balanced".to_string(),
             director_enabled: true,
+            pre_turn_director: true,
         }
     }
 }
@@ -317,6 +320,7 @@ pub struct StorySettingsPatch {
     pub response_length: Option<String>,
     pub creativity: Option<String>,
     pub director_enabled: Option<bool>,
+    pub pre_turn_director: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1267,6 +1271,7 @@ impl DatabaseManager {
                 response_length: "medium".to_string(),
                 creativity: "balanced".to_string(),
                 director_enabled: global_director,
+                pre_turn_director: true,
             };
 
             let memory = StoryMemory {
@@ -1394,6 +1399,7 @@ impl DatabaseManager {
                 creativity: validate_creativity(&input.settings.creativity)
                     .unwrap_or_else(|_| "balanced".to_string()),
                 director_enabled: input.settings.director_enabled,
+                pre_turn_director: input.settings.pre_turn_director,
             };
 
             let memory = StoryMemory {
@@ -1635,6 +1641,9 @@ impl DatabaseManager {
             }
             if let Some(dir_en) = patch.director_enabled {
                 story.settings.director_enabled = dir_en;
+            }
+            if let Some(pre_turn) = patch.pre_turn_director {
+                story.settings.pre_turn_director = pre_turn;
             }
 
             let now = utc_now_iso();
@@ -2734,6 +2743,7 @@ pub fn seed_if_empty_conn(conn: &mut Connection) -> Result<(), String> {
         response_length: "medium".to_string(),
         creativity: "balanced".to_string(),
         director_enabled: true,
+        pre_turn_director: true,
     })
     .map_err(|e| format!("Errore serializzazione settings story1: {e}"))?;
     let story1_memory = serde_json::to_string(&StoryMemory {
@@ -2767,6 +2777,7 @@ pub fn seed_if_empty_conn(conn: &mut Connection) -> Result<(), String> {
         response_length: "medium".to_string(),
         creativity: "balanced".to_string(),
         director_enabled: true,
+        pre_turn_director: true,
     })
     .map_err(|e| format!("Errore serializzazione settings story2: {e}"))?;
     let story2_memory = serde_json::to_string(&StoryMemory {
@@ -3074,6 +3085,9 @@ pub fn parse_story_settings_lossy(raw: &str) -> StorySettings {
         }
         if let Some(v) = map.get("director_enabled").and_then(|v| v.as_bool()) {
             settings.director_enabled = v;
+        }
+        if let Some(v) = map.get("pre_turn_director").and_then(|v| v.as_bool()) {
+            settings.pre_turn_director = v;
         }
     }
     settings
@@ -4036,6 +4050,7 @@ mod tests {
                 response_length: "long".to_string(),
                 creativity: "vivid".to_string(),
                 director_enabled: false,
+                pre_turn_director: false,
             },
             memory: StoryMemory {
                 summary: "Riassunto importato".to_string(),

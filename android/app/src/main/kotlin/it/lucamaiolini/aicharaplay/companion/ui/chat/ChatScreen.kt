@@ -248,6 +248,7 @@ fun ChatScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             val subtitle = when {
+                                state.directorChecking -> "Regista (RAM): verifica coerenza scena…"
                                 state.directorUpdating -> "Regista (RAM): aggiorna memoria…"
                                 state.dualAi.actorStatus == "ready" -> "AI Attore (GPU) pronta"
                                 state.simulationFallback -> "Modalità Prova simulata"
@@ -403,31 +404,48 @@ fun ChatScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            SalottoGhostHelperChip(
-                                onClick = {
-                                    composerValue = insertFormattingPair(composerValue, "*", "*")
-                                    composerFocusRequester.requestFocus()
-                                }
+                            FlowRow(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    text = "*Azione*",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontStyle = FontStyle.Italic),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            SalottoGhostHelperChip(
-                                onClick = {
-                                    composerValue = insertFormattingPair(composerValue, "«", "»")
-                                    composerFocusRequester.requestFocus()
+                                SalottoGhostHelperChip(
+                                    onClick = {
+                                        composerValue = insertFormattingPair(composerValue, "*", "*")
+                                        composerFocusRequester.requestFocus()
+                                    }
+                                ) {
+                                    Text(
+                                        text = "*Azione*",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontStyle = FontStyle.Italic),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                            ) {
-                                Text(
-                                    text = "«Dialogo»",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                SalottoGhostHelperChip(
+                                    onClick = {
+                                        composerValue = insertFormattingPair(composerValue, "«", "»")
+                                        composerFocusRequester.requestFocus()
+                                    }
+                                ) {
+                                    Text(
+                                        text = "«Dialogo»",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                SalottoGhostHelperChip(
+                                    onClick = {
+                                        composerValue = insertFormattingPair(composerValue, "((", "))")
+                                        composerFocusRequester.requestFocus()
+                                    }
+                                ) {
+                                    Text(
+                                        text = "((Pensiero))",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontStyle = FontStyle.Italic),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
-                            Spacer(modifier = Modifier.weight(1f))
                             if (isGenerating) {
                                 val dangerBg = SalottoColors.StatusDanger.copy(alpha = 0.14f)
                                 val dangerBorder = SalottoColors.StatusDanger.copy(alpha = 0.45f)
@@ -680,11 +698,14 @@ private fun MessageBubbleCard(
                 }
             }
 
-            val styledBody = remember(rawText, readerPrefs.darkTheme) {
+            val thoughtBgColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+            val styledBody = remember(rawText, readerPrefs.darkTheme, thoughtBgColor) {
                 formatLiteraryText(
                     raw = if (rawText.isEmpty() && isStreaming) "…" else rawText,
                     actionColor = if (readerPrefs.darkTheme) SalottoColors.DarkTextSecondary else SalottoColors.LightTextSecondary,
-                    dialogueColor = if (readerPrefs.darkTheme) SalottoColors.DarkTextPrimary else SalottoColors.LightTextPrimary
+                    dialogueColor = if (readerPrefs.darkTheme) SalottoColors.DarkTextPrimary else SalottoColors.LightTextPrimary,
+                    thoughtColor = if (readerPrefs.darkTheme) SalottoColors.DarkTextSecondary else SalottoColors.LightTextSecondary,
+                    thoughtBackground = thoughtBgColor
                 )
             }
             Text(
@@ -725,32 +746,127 @@ private fun MessageBubbleCard(
     }
 }
 
-private fun formatLiteraryText(
-    raw: String,
-    actionColor: Color,
-    dialogueColor: Color
-): AnnotatedString = buildAnnotatedString {
-    val regex = Regex("""(\*[^*\n]+\*|«[^»\n]+»)""")
-    var cursor = 0
-    for (match in regex.findAll(raw)) {
-        if (match.range.first > cursor) {
-            append(raw.substring(cursor, match.range.first))
-        }
-        val token = match.value
-        if (token.startsWith("*") && token.endsWith("*") && token.length >= 2) {
-            withStyle(SpanStyle(fontStyle = FontStyle.Italic, color = actionColor)) {
-                append(token.substring(1, token.length - 1))
+private fun findMatchingThoughtEnd(text: String, openIdx: Int): Int {
+    val len = text.length
+    var j = openIdx + 2
+    var thoughtDepth = 1
+    var singleDepth = 0
+    while (j < len) {
+        val ch = text[j]
+        if (ch == '(' && j + 1 < len && text[j + 1] == '(') {
+            thoughtDepth += 1
+            j += 2
+        } else if (ch == '(') {
+            singleDepth += 1
+            j += 1
+        } else if (ch == ')') {
+            if (singleDepth > 0) {
+                singleDepth -= 1
+                j += 1
+            } else if (j + 1 < len && text[j + 1] == ')') {
+                thoughtDepth -= 1
+                j += 2
+                if (thoughtDepth == 0) return j
+            } else {
+                j += 1
             }
         } else {
-            withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = dialogueColor)) {
-                append(token)
+            j += 1
+        }
+    }
+    return -1
+}
+
+internal fun formatLiteraryText(
+    raw: String,
+    actionColor: Color,
+    dialogueColor: Color,
+    thoughtColor: Color = actionColor,
+    thoughtBackground: Color = Color.Transparent
+): AnnotatedString = buildAnnotatedString {
+    val len = raw.length
+    var lastThoughtClose = raw.lastIndexOf("))")
+    val lastGuillemetClose = raw.lastIndexOf('»')
+    val lastAsterisk = raw.lastIndexOf('*')
+    var cachedCloseG = -1
+    var cachedNl = -1
+    var plainStart = 0
+    var i = 0
+
+    fun nextNewlineAfter(pos: Int): Int {
+        if (cachedNl <= pos) {
+            val found = raw.indexOf('\n', pos + 1)
+            cachedNl = if (found == -1) len else found
+        }
+        return cachedNl
+    }
+
+    fun flushPlain(endIdx: Int) {
+        if (endIdx > plainStart) {
+            append(raw.substring(plainStart, endIdx))
+        }
+    }
+
+    while (i < len) {
+        val ch = raw[i]
+        if (ch == '(' && i + 1 < len && raw[i + 1] == '(' && i + 2 < lastThoughtClose) {
+            val thoughtEnd = findMatchingThoughtEnd(raw, i)
+            if (thoughtEnd > i + 4) {
+                flushPlain(i)
+                val inner = raw.substring(i + 2, thoughtEnd - 2)
+                withStyle(
+                    SpanStyle(
+                        fontStyle = FontStyle.Italic,
+                        color = thoughtColor,
+                        background = thoughtBackground
+                    )
+                ) {
+                    append(" ◦ $inner ")
+                }
+                i = thoughtEnd
+                plainStart = i
+                continue
+            }
+            if (thoughtEnd == i + 4) {
+                i = thoughtEnd
+                continue
+            }
+            lastThoughtClose = -1
+        } else if (ch == '«' && i < lastGuillemetClose) {
+            if (cachedCloseG <= i) {
+                cachedCloseG = raw.indexOf('»', i + 1)
+            }
+            val closeG = cachedCloseG
+            val nextOpenG = raw.indexOf('«', i + 1)
+            if (closeG != -1 && (nextOpenG == -1 || closeG < nextOpenG) && closeG < nextNewlineAfter(i)) {
+                flushPlain(i)
+                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = dialogueColor)) {
+                    append(raw.substring(i, closeG + 1))
+                }
+                i = closeG + 1
+                plainStart = i
+                continue
+            }
+        } else if (
+            ch == '*' &&
+            (i + 1 >= len || raw[i + 1] != '*') &&
+            (i == 0 || raw[i - 1] != '*') &&
+            i < lastAsterisk
+        ) {
+            val closeA = raw.indexOf('*', i + 1)
+            if (closeA > i + 1 && (closeA + 1 >= len || raw[closeA + 1] != '*') && closeA < nextNewlineAfter(i)) {
+                flushPlain(i)
+                withStyle(SpanStyle(fontStyle = FontStyle.Italic, color = actionColor)) {
+                    append(raw.substring(i + 1, closeA))
+                }
+                i = closeA + 1
+                plainStart = i
+                continue
             }
         }
-        cursor = match.range.last + 1
+        i += 1
     }
-    if (cursor < raw.length) {
-        append(raw.substring(cursor))
-    }
+    flushPlain(len)
 }
 
 /** Inserisce una coppia di simboli (*...* o «...») posizionando il cursore al centro se non c'è testo selezionato. */
@@ -892,6 +1008,31 @@ private fun DirectorBottomSheet(
                             )
                         }
 
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Coerenza Massima (Regia Pre-Turno)", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "Prima che l'Attore risponda, la Regista controlla posizioni, oggetti, vestiti e genere (~1–2s).",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = story.settings.preTurnDirector,
+                                enabled = state.directorEnabled,
+                                onCheckedChange = { enabled ->
+                                    onPatchSettings(
+                                        StorySettingsPatch(preTurnDirector = enabled),
+                                        if (enabled) "Coerenza Massima attivata" else "Coerenza Massima disattivata"
+                                    )
+                                }
+                            )
+                        }
+
                         if (state.dualAi.actorStatus != "ready") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -923,10 +1064,15 @@ private fun DirectorBottomSheet(
                         }
 
                         Text("Memoria Lunga della Storia", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Dopo ogni turno l'AI Regista aggiorna i fatti osservabili e lo Stato Fisico di Scena, escludendo sempre i tuoi pensieri privati tra ((...)).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         OutlinedTextField(
                             value = summaryDraft,
                             onValueChange = { summaryDraft = it },
-                            label = { Text("Riassunto eventi") },
+                            label = { Text("Riassunto eventi (fatti osservabili)") },
                             shape = MaterialTheme.shapes.medium,
                             colors = salottoTextFieldColors(),
                             minLines = 4,
@@ -936,7 +1082,8 @@ private fun DirectorBottomSheet(
                         OutlinedTextField(
                             value = notesDraft,
                             onValueChange = { notesDraft = it },
-                            label = { Text("Appunti della Regia") },
+                            label = { Text("Stato fisico di scena & appunti Regia") },
+                            placeholder = { Text("Luoghi, porte, abbigliamento, azioni in corso e limiti di percezione…") },
                             shape = MaterialTheme.shapes.medium,
                             colors = salottoTextFieldColors(),
                             minLines = 3,

@@ -83,5 +83,8 @@ class CompanionUiTest {
         composeRule.onNodeWithText("«Dialogo»").performClick()
         composeRule.onNodeWithText("«»").performTextInput("Eccomi")
         composeRule.onNodeWithText("«Eccomi»").assertIsDisplayed()
+
+        composeRule.onNodeWithText("((Pensiero))").performClick()
+        composeRule.onNodeWithText("«Eccomi» (())").assertIsDisplayed()
     }
 }

@@ -898,6 +898,23 @@ body[data-theme="light"] .btn-danger {
   font-weight: 500;
 }
 
+.narrative-thought {
+  font-style: italic;
+  color: var(--text-secondary);
+  background: var(--accent-soft);
+  border: 1px dashed var(--accent-border);
+  border-radius: 6px;
+  padding: 1px 7px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.narrative-thought::before {
+  content: "◦ ";
+  opacity: 0.72;
+  font-style: normal;
+}
+
 .msg-footer-note {
   margin-top: 12px;
   padding-top: 9px;

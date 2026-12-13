@@ -6,9 +6,13 @@ use crate::db::{
 use rusqlite::params;
 
 fn strip_asterisks_for_snippet(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+    let visible = crate::prompt_builder::strip_private_thoughts(input);
+    if visible.is_empty() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(visible.len());
     let mut in_action = false;
-    for ch in input.chars() {
+    for ch in visible.chars() {
         if ch == '*' {
             in_action = !in_action;
             continue;
@@ -19,7 +23,7 @@ fn strip_asterisks_for_snippet(input: &str) -> String {
     }
     let cleaned = out.split_whitespace().collect::<Vec<_>>().join(" ");
     if cleaned.is_empty() {
-        input.replace('*', "").split_whitespace().collect::<Vec<_>>().join(" ")
+        visible.replace('*', "").split_whitespace().collect::<Vec<_>>().join(" ")
     } else {
         cleaned
     }
@@ -635,5 +639,46 @@ mod tests {
             .expect("start sfw story");
         assert!(!sfw_msg.variants[0].contains("non appena varcasti la soglia"));
         assert!(sfw_msg.variants[0].contains("Marco Neri"));
+    }
+
+    #[test]
+    fn simulated_reply_and_memory_never_leak_private_thoughts() {
+        let db = seeded_db();
+        let stories = db.list_stories().unwrap();
+        let story_id = stories[0].id.clone();
+
+        // 1. Messaggio misto: pensiero privato nascosto, dialogo visibile preservato
+        let after_mixed = send_simulated_message(
+            &db,
+            &story_id,
+            SendMessageInput {
+                content: "((Segreto inconfessabile nel cassetto.)) «Tutto bene, grazie.»".to_string(),
+                user_persona_id: None,
+                target_character_id: None,
+                use_simulation: Some(true),
+            },
+        )
+        .expect("mixed simulated turn");
+        let last_mixed_reply = after_mixed.messages.last().unwrap().variants[0].as_str();
+        assert!(!last_mixed_reply.contains("Segreto inconfessabile"));
+        assert!(!after_mixed.memory.summary.contains("Segreto inconfessabile"));
+
+        // 2. Messaggio di solo pensiero privato: non deve inquinare né la risposta né il riassunto
+        let summary_before = after_mixed.memory.summary.clone();
+        let after_only_thought = send_simulated_message(
+            &db,
+            &story_id,
+            SendMessageInput {
+                content: "((Spera soltanto che nessuno apra quel cassetto.))".to_string(),
+                user_persona_id: None,
+                target_character_id: None,
+                use_simulation: Some(true),
+            },
+        )
+        .expect("thought-only simulated turn");
+        let last_only_reply = after_only_thought.messages.last().unwrap().variants[0].as_str();
+        assert!(!last_only_reply.contains("quel cassetto"));
+        assert!(!last_only_reply.contains("un breve silenzio"));
+        assert_eq!(after_only_thought.memory.summary, summary_before);
     }
 }
