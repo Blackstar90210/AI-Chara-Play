@@ -115,12 +115,27 @@ try {
         }
     }
 
-    # 3. Sovrascrittura pulita dei soli file validati dallo staging
+    # 3. Sovrascrittura pulita dei soli file validati dallo staging (con breve retry per eventuali lock WebView2/AV)
     foreach ($fileName in $allowFiles) {
         if (-not $fileName) { continue }
         $staged = Join-Path $stageDir $fileName
+        $dest = Join-Path $appRoot $fileName
         if (Test-Path -LiteralPath $staged) {
-            Copy-Item -LiteralPath $staged -Destination (Join-Path $appRoot $fileName) -Force
+            $copied = $false
+            for ($attempt = 1; $attempt -le 10; $attempt++) {
+                try {
+                    Copy-Item -LiteralPath $staged -Destination $dest -Force
+                    $copied = $true
+                    break
+                }
+                catch {
+                    if ($attempt -ge 10) { throw }
+                    Start-Sleep -Milliseconds 300
+                }
+            }
+            if (-not $copied) {
+                throw "Impossibile sostituire $fileName dopo 10 tentativi."
+            }
         }
     }
 
@@ -1785,10 +1800,27 @@ impl UpdateManager {
             return Ok(self.get_status());
         }
 
-        // Preferisce le release stabili; se esistono solo pre-release usa la più recente
-        let stable: Vec<&ReleaseInfo> = releases.iter().filter(|r| !r.is_prerelease).collect();
-        let pool: Vec<&ReleaseInfo> = if stable.is_empty() {
+        // Filtra prioritariamente le release che offrono un pacchetto ZIP + SHA-256 scaricabile
+        let downloadable: Vec<&ReleaseInfo> = releases
+            .iter()
+            .filter(|r| !r.download_url.is_empty() && !r.sha256_url.is_empty())
+            .collect();
+        let candidates: Vec<&ReleaseInfo> = if downloadable.is_empty() {
             releases.iter().collect()
+        } else {
+            downloadable
+        };
+
+        // Se l'app installata è una pre-release (es. alpha/rc), confronta anche le pre-release più recenti.
+        // Se l'app è stabile, preferisce le release stabili se presenti.
+        let current_is_prerelease = self.current_version.contains('-');
+        let stable: Vec<&ReleaseInfo> = candidates
+            .iter()
+            .copied()
+            .filter(|r| !r.is_prerelease)
+            .collect();
+        let pool: Vec<&ReleaseInfo> = if current_is_prerelease || stable.is_empty() {
+            candidates
         } else {
             stable
         };
@@ -1866,6 +1898,25 @@ impl UpdateManager {
         };
 
         let code = resp.status().as_u16();
+        let rate_remaining = resp
+            .headers()
+            .get("x-ratelimit-remaining")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .unwrap_or("");
+        if code == 403 && rate_remaining == "0" {
+            let state = StoredUpdateState {
+                status: "rate_limited".to_string(),
+                checked_at: Some(checked_at),
+                message: "Limite temporaneo delle richieste API GitHub raggiunto (60 richieste/ora). Riprova tra qualche minuto oppure usa un pacchetto .zip locale.".to_string(),
+                update_available: false,
+                latest_version: self.current_version.clone(),
+                latest_release: None,
+                remote_releases: Vec::new(),
+            };
+            self.save_state(&state)?;
+            return Ok(self.get_status());
+        }
         if matches!(code, 401 | 403 | 404) {
             let state = StoredUpdateState {
                 status: "private_or_unavailable".to_string(),
@@ -2011,7 +2062,7 @@ impl UpdateManager {
         let current_version = self.current_version.clone();
         let jid = job_id.clone();
 
-        tokio::spawn(async move {
+        tauri::async_runtime::spawn(async move {
             run_github_download_worker(
                 app_handle,
                 jobs,
@@ -2768,5 +2819,131 @@ mod tests {
             assert!(resolved.is_absolute());
             assert!(resolved.is_file());
         }
+    }
+
+    #[test]
+    fn apply_github_payload_detects_prerelease_upgrade_when_on_prerelease() {
+        use crate::portable::PortablePaths;
+        let tmp = TempUpdaterDir::new("gh_pre");
+        let paths = PortablePaths::from_root(tmp.root.join("app"));
+        paths.ensure_directories().unwrap();
+        let (db, _) = DatabaseManager::open_and_migrate(&paths).unwrap();
+        let mgr = UpdateManager::with_config(
+            paths.root_dir.clone(),
+            Arc::new(db),
+            "2.1.0-alpha.1".to_string(),
+            GITHUB_REPO.to_string(),
+        );
+
+        let payload = vec![
+            json!({
+                "tag_name": "v2.0.0",
+                "name": "v2.0.0",
+                "prerelease": false,
+                "draft": false,
+                "assets": [
+                    {
+                        "name": "AI-Chara-Play-v2.0.0-win64-portable.zip",
+                        "browser_download_url": "https://github.com/Blackstar90210/AI-Chara-Play/releases/download/v2.0.0/AI-Chara-Play-v2.0.0-win64-portable.zip",
+                        "size": 3500000
+                    },
+                    {
+                        "name": "AI-Chara-Play-v2.0.0-win64-portable.zip.sha256",
+                        "browser_download_url": "https://github.com/Blackstar90210/AI-Chara-Play/releases/download/v2.0.0/AI-Chara-Play-v2.0.0-win64-portable.zip.sha256",
+                        "size": 106
+                    }
+                ]
+            }),
+            json!({
+                "tag_name": "v2.1.0-rc.1",
+                "name": "v2.1.0-rc.1",
+                "prerelease": true,
+                "draft": false,
+                "assets": [
+                    {
+                        "name": "AI-Chara-Play-v2.1.0-rc.1-win64-portable.zip",
+                        "browser_download_url": "https://github.com/Blackstar90210/AI-Chara-Play/releases/download/v2.1.0-rc.1/AI-Chara-Play-v2.1.0-rc.1-win64-portable.zip",
+                        "size": 3700000
+                    },
+                    {
+                        "name": "AI-Chara-Play-v2.1.0-rc.1-win64-portable.zip.sha256",
+                        "browser_download_url": "https://github.com/Blackstar90210/AI-Chara-Play/releases/download/v2.1.0-rc.1/AI-Chara-Play-v2.1.0-rc.1-win64-portable.zip.sha256",
+                        "size": 110
+                    }
+                ]
+            }),
+            json!({
+                "tag_name": "v9.0.0",
+                "name": "v9.0.0 senza asset",
+                "prerelease": false,
+                "draft": false,
+                "assets": []
+            }),
+        ];
+
+        let status = mgr
+            .apply_github_payload(&payload, "2026-12-13T16:45:00Z".to_string())
+            .expect("apply payload");
+        assert_eq!(status.status, "update_available");
+        assert!(status.update_available);
+        assert_eq!(status.latest_version, "2.1.0-rc.1");
+        assert_eq!(
+            status.latest_release.as_ref().unwrap().tag,
+            "v2.1.0-rc.1"
+        );
+    }
+
+    #[test]
+    fn async_runtime_spawn_works_outside_tokio_context() {
+        // Verifica che spawn su thread sincrono (come i comandi Tauri non-async) non vada in panic.
+        let handle = std::thread::spawn(|| {
+            tauri::async_runtime::spawn(async { 42u32 })
+        })
+        .join()
+        .expect("thread join");
+        let val = tauri::async_runtime::block_on(handle).expect("task join");
+        assert_eq!(val, 42);
+    }
+
+    #[test]
+    fn stage_local_zip_and_dry_run_helper_succeeds_without_panic() {
+        use crate::portable::PortablePaths;
+        use zip::write::SimpleFileOptions;
+
+        let tmp = TempUpdaterDir::new("local_stage_dry");
+        let paths = PortablePaths::from_root(tmp.root.join("app"));
+        paths.ensure_directories().unwrap();
+        let (db, _) = DatabaseManager::open_and_migrate(&paths).unwrap();
+        let mgr = UpdateManager::with_config(
+            paths.root_dir.clone(),
+            Arc::new(db),
+            "2.0.0".to_string(),
+            GITHUB_REPO.to_string(),
+        );
+
+        let zip_path = tmp.root.join("AI-Chara-Play-v2.1.0-rc.4-win64-portable.zip");
+        {
+            let file = File::create(&zip_path).expect("zip create");
+            let mut zw = zip::ZipWriter::new(file);
+            zw.start_file("AI-Chara-Play.exe", SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(b"MZ_TEST_EXE").unwrap();
+            zw.start_file("version.txt", SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(b"2.1.0-rc.4\n").unwrap();
+            zw.finish().unwrap();
+        }
+
+        let (work_dir, stage_dir, inspection) = mgr
+            .stage_local_zip(&zip_path.to_string_lossy())
+            .expect("stage local zip");
+        assert_eq!(inspection.version, "2.1.0-rc.4");
+        assert_eq!(inspection.comparison, "newer");
+
+        let helper = launch_staged_update(&paths.root_dir, &work_dir, &stage_dir, true, true)
+            .expect("dry run helper");
+        assert!(helper.script_path.is_file());
+        assert!(helper.manifest_path.is_file());
+        let _ = fs::remove_dir_all(&work_dir);
     }
 }

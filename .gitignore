@@ -29,6 +29,7 @@ android/local.properties
 *.aab
 *.keystore
 *.jks
+keystore.properties
 
 # File interni del team AI (esclusi dal repository pubblico/privato del codice sorgente)
 .agents/

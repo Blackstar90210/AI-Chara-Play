@@ -182,6 +182,40 @@ body[data-theme="light"] .btn-danger {
   box-shadow: 0 0 0 3px var(--status-warn-soft);
 }
 
+.dot-starting {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  animation: pulseDot 1.1s ease-in-out infinite;
+}
+
+@keyframes pulseDot {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+  50% {
+    transform: scale(1.18);
+    box-shadow: 0 0 0 6px var(--accent-soft);
+  }
+}
+
+.btn-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  flex-shrink: 0;
+  animation: spin360 0.75s linear infinite;
+}
+
+@keyframes spin360 {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .dot-explicit {
   background: var(--accent-explicit);
   box-shadow: 0 0 0 3px var(--accent-explicit-soft);
@@ -485,6 +519,42 @@ body[data-theme="light"] .btn-danger {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.ai-slot.is-starting {
+  border-color: var(--accent-border);
+  background: linear-gradient(180deg, var(--accent-soft), var(--bg-input));
+}
+
+.ai-loading-bar {
+  position: relative;
+  width: 100%;
+  height: 3px;
+  margin-top: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.ai-loading-bar > span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -40%;
+  width: 42%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  animation: indeterminateSlide 1.15s ease-in-out infinite;
+}
+
+@keyframes indeterminateSlide {
+  0% {
+    left: -42%;
+  }
+  100% {
+    left: 102%;
+  }
 }
 
 .ai-slot-top {
@@ -1871,4 +1941,137 @@ body[data-theme="light"] .update-error-note {
   line-height: 1.48;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* ==========================================================================
+   Fase 5 — Modale Collega Smartphone (QR + PIN + Porta Automatica/Manuale)
+   ========================================================================== */
+
+.lan-hero-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-medium);
+  background: var(--bg-elevated);
+}
+
+.lan-hero-card.lan-hero-active {
+  border-color: var(--status-ok-border);
+  background: var(--status-ok-soft);
+}
+
+.lan-grid {
+  display: grid;
+  grid-template-columns: 230px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 720px) {
+  .lan-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lan-qr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-medium);
+  background: var(--bg-input);
+}
+
+.lan-qr-frame {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lan-qr-img {
+  width: 184px;
+  height: 184px;
+  display: block;
+}
+
+.lan-pin-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.lan-pin-digits {
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--text-primary);
+}
+
+.lan-port-toggle-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.lan-port-btn {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-medium);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.lan-port-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.lan-port-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.lan-url-mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.lan-device-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
 }

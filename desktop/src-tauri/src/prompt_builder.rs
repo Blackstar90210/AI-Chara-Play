@@ -430,20 +430,32 @@ pub fn build_actor_prompt(
     let mut used_tokens = 0usize;
 
     for msg in story.messages.iter().rev() {
-        let text = msg
+        let raw_text = msg
             .variants
             .get(msg.active_variant)
             .map(String::as_str)
             .unwrap_or("");
-        if text.is_empty() {
+        if raw_text.is_empty() {
             continue;
         }
-        let speaker_prefix = if msg.speaker_name.trim().is_empty() {
-            "[Personaggio]: ".to_string()
+        let formatted = if msg.role == "assistant" {
+            let cleaned = strip_leading_speaker_prefix(raw_text, &msg.speaker_name);
+            if cleaned.is_empty() {
+                continue;
+            }
+            if active_characters.len() > 1 && !msg.speaker_name.trim().is_empty() {
+                format!("[{}]: {cleaned}", msg.speaker_name.trim())
+            } else {
+                cleaned
+            }
         } else {
-            format!("[{}]: ", msg.speaker_name)
+            let speaker_prefix = if msg.speaker_name.trim().is_empty() {
+                "[Utente]: ".to_string()
+            } else {
+                format!("[{}]: ", msg.speaker_name.trim())
+            };
+            format!("{speaker_prefix}{raw_text}")
         };
-        let formatted = format!("{speaker_prefix}{text}");
         let tok = estimate_tokens(&formatted) + 6;
         if used_tokens + tok > available_for_history && !history_msgs.is_empty() {
             break;
@@ -874,5 +886,237 @@ mod tests {
         assert_eq!(capped.len(), 16);
         let unique: BTreeSet<&String> = capped.iter().collect();
         assert_eq!(unique.len(), capped.len());
+    }
+
+    #[test]
+    fn strip_leading_speaker_prefix_removes_brackets_colon_and_markdown_wrappers() {
+        assert_eq!(
+            strip_leading_speaker_prefix("[Clara Moretti]: *Clara sorride.*", "Clara Moretti"),
+            "*Clara sorride.*"
+        );
+        assert_eq!(
+            strip_leading_speaker_prefix("  [Clara]: «Ciao.»", "Clara Moretti"),
+            "«Ciao.»"
+        );
+        assert_eq!(
+            strip_leading_speaker_prefix("Clara Moretti: *si avvicina*", "Clara Moretti"),
+            "*si avvicina*"
+        );
+        assert_eq!(
+            strip_leading_speaker_prefix("**[Clara Moretti]:** *annuisce*", "Clara Moretti"),
+            "*annuisce*"
+        );
+        assert_eq!(
+            strip_leading_speaker_prefix("*Clara osserva la stanza.*", "Clara Moretti"),
+            "*Clara osserva la stanza.*"
+        );
+        assert_eq!(
+            strip_leading_speaker_prefix("Clara si volta verso Jeanne.", "Clara Moretti"),
+            "Clara si volta verso Jeanne."
+        );
+    }
+
+    #[test]
+    fn single_character_actor_prompt_omits_and_cleans_assistant_speaker_prefix() {
+        let mut story = sample_story();
+        story.active_character_ids = vec!["c1".to_string()];
+        story.messages = vec![
+            sample_msg(
+                "m1",
+                "assistant",
+                "Clara Moretti",
+                "[Clara Moretti]: *Clara osserva la pioggia.*",
+            ),
+            sample_msg("m2", "user", "Jeanne", "Ciao Clara."),
+        ];
+        let p1 = sample_persona("p1", "Jeanne");
+        let c1 = sample_character("c1", "Clara Moretti");
+
+        let built = build_actor_prompt(&story, &c1, &[c1.clone()], &p1, &[p1.clone()], None, 8192);
+        let assistant_hist = built
+            .messages
+            .iter()
+            .find(|m| m.role == "assistant")
+            .expect("assistant message in history");
+        assert_eq!(assistant_hist.content, "*Clara osserva la pioggia.*");
+        assert!(!assistant_hist.content.contains("[Clara Moretti]:"));
+    }
+
+    #[test]
+    fn speaker_prefix_stream_filter_suppresses_prefix_without_lagging_normal_text() {
+        let mut filter = SpeakerPrefixStreamFilter::new("Clara Moretti");
+        assert_eq!(filter.push("["), None);
+        assert_eq!(filter.push("Clara"), None);
+        assert_eq!(filter.push(" Moretti]:"), None);
+        assert_eq!(filter.push(" *Clara "), Some("*Clara ".to_string()));
+        assert_eq!(filter.push("sorride.*"), Some("sorride.*".to_string()));
+        assert_eq!(filter.finish(), None);
+
+        let mut clean_filter = SpeakerPrefixStreamFilter::new("Clara Moretti");
+        assert_eq!(
+            clean_filter.push("*Clara si avvicina.*"),
+            Some("*Clara si avvicina.*".to_string())
+        );
+        assert_eq!(clean_filter.finish(), None);
+    }
+}
+
+fn collect_speaker_prefix_names(speaker_name: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let trimmed = speaker_name.trim();
+    if !trimmed.is_empty() {
+        names.push(trimmed.to_string());
+        if let Some(first) = trimmed.split_whitespace().next() {
+            if first.chars().count() >= 3 && !first.eq_ignore_ascii_case(trimmed) {
+                names.push(first.to_string());
+            }
+        }
+    }
+    for fallback in ["Personaggio", "Assistant", "AI"] {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(fallback)) {
+            names.push(fallback.to_string());
+        }
+    }
+    names
+}
+
+fn collect_speaker_prefix_candidates_lower(speaker_name: &str) -> Vec<String> {
+    let mut forms = Vec::new();
+    for name in collect_speaker_prefix_names(speaker_name) {
+        let lower = name.to_lowercase();
+        forms.push(format!("**[{lower}]:**"));
+        forms.push(format!("*[{lower}]:*"));
+        forms.push(format!("**{lower}:**"));
+        forms.push(format!("**{lower}**:"));
+        forms.push(format!("[{lower}] :"));
+        forms.push(format!("[{lower}]:"));
+        forms.push(format!("{lower}:"));
+    }
+    forms.sort_by(|a, b| b.len().cmp(&a.len()));
+    forms.dedup();
+    forms
+}
+
+/// Rimuove eventuali prefissi ridondanti `[Nome]:` / `Nome:` all'inizio della risposta dell'AI.
+pub fn strip_leading_speaker_prefix(raw: &str, speaker_name: &str) -> String {
+    let candidates = collect_speaker_prefix_candidates_lower(speaker_name);
+    let mut current = raw.trim_start();
+    for _ in 0..2 {
+        let lower = current.to_lowercase();
+        let mut matched_len: Option<usize> = None;
+        for cand in &candidates {
+            if lower.starts_with(cand.as_str()) {
+                // Assicura che dopo il nome ci sia una boundary sicura (fine cand è già ':' o '*')
+                matched_len = Some(cand.len());
+                break;
+            }
+        }
+        let Some(len) = matched_len else {
+            break;
+        };
+        if !current.is_char_boundary(len) {
+            break;
+        }
+        current = current[len..].trim_start();
+    }
+    current.to_string()
+}
+
+/// Filtro streaming che intercetta in tempo reale eventuali prefissi `[Nome]: ` in apertura turno.
+#[derive(Debug, Clone)]
+pub struct SpeakerPrefixStreamFilter {
+    speaker_name: String,
+    candidates_lower: Vec<String>,
+    buffer: String,
+    passthrough: bool,
+    trim_initial_space: bool,
+}
+
+impl SpeakerPrefixStreamFilter {
+    pub fn new(speaker_name: &str) -> Self {
+        Self {
+            speaker_name: speaker_name.to_string(),
+            candidates_lower: collect_speaker_prefix_candidates_lower(speaker_name),
+            buffer: String::new(),
+            passthrough: false,
+            trim_initial_space: false,
+        }
+    }
+
+    pub fn push(&mut self, delta: &str) -> Option<String> {
+        if delta.is_empty() {
+            return None;
+        }
+        if self.passthrough {
+            return self.emit_passthrough(delta);
+        }
+
+        self.buffer.push_str(delta);
+        let trimmed = self.buffer.trim_start();
+        if trimmed.is_empty() {
+            if self.buffer.len() >= 16 {
+                self.passthrough = true;
+                let out = std::mem::take(&mut self.buffer);
+                return Some(out);
+            }
+            return None;
+        }
+
+        let trimmed_lower = trimmed.to_lowercase();
+        // Se la forma è già completa (es. `[Clara Moretti]:`), rimuovi subito il prefisso.
+        for cand in &self.candidates_lower {
+            if trimmed_lower.starts_with(cand.as_str()) && trimmed.is_char_boundary(cand.len()) {
+                let remainder = trimmed[cand.len()..].trim_start().to_string();
+                self.buffer.clear();
+                self.passthrough = true;
+                self.trim_initial_space = remainder.is_empty();
+                return if remainder.is_empty() {
+                    None
+                } else {
+                    Some(remainder)
+                };
+            }
+        }
+
+        // Controlla se l'inizio attuale può ancora evolvere in un prefisso valido (fino a 72 byte).
+        let still_possible = self.buffer.len() <= 72
+            && self
+                .candidates_lower
+                .iter()
+                .any(|cand| cand.starts_with(&trimmed_lower));
+
+        if still_possible {
+            return None;
+        }
+
+        self.passthrough = true;
+        let flushed = std::mem::take(&mut self.buffer);
+        Some(flushed)
+    }
+
+    pub fn finish(&mut self) -> Option<String> {
+        if self.passthrough || self.buffer.is_empty() {
+            return None;
+        }
+        self.passthrough = true;
+        let raw = std::mem::take(&mut self.buffer);
+        let cleaned = strip_leading_speaker_prefix(&raw, &self.speaker_name);
+        if cleaned.is_empty() {
+            None
+        } else {
+            Some(cleaned)
+        }
+    }
+
+    fn emit_passthrough(&mut self, delta: &str) -> Option<String> {
+        if !self.trim_initial_space {
+            return Some(delta.to_string());
+        }
+        let trimmed = delta.trim_start();
+        if trimmed.is_empty() {
+            return None;
+        }
+        self.trim_initial_space = false;
+        Some(trimmed.to_string())
     }
 }

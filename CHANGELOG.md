@@ -2,6 +2,61 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.1.0-rc.4] - 13.12.2026
+### Risolto & Migliorato (Aggiornamento da `.zip` Windows & Feedback Visivo Avvio Modelli AI)
+- **Stabilità aggiornamento offline tramite pacchetto `.zip` e selettore file Windows (`commands.rs`, `portable.rs`):**
+  - Eseguita l'inizializzazione COM STA dedicata (`CoInitializeEx(COINIT_APARTMENTTHREADED)` su thread OS dedicato) per la finestra nativa Windows `GetOpenFileNameW` (`browse_update_zip`, `browse_gguf_file`, `browse_chat_import_file`).
+  - Resi asincroni con `spawn_blocking` i comandi `inspect_local_update_zip`, `apply_local_update_zip` e `apply_github_update` e spostata la chiusura pulita (`app_handle.exit(0)`) sul thread grafico principale (`run_on_main_thread`), evitando blocchi e crash WebView2 durante lo staging o il riavvio per aggiornamento da `.zip`.
+- **Feedback visivo immediato all'avvio/attivazione dei modelli AI (`desktop/ui/js/app.js`, `desktop/ui/css/components.css`):**
+  - Premendo **▶ Avvia Attore**, **▶ Avvia Regista**, **↻ Riavvia** nel Pannello Regia oppure **Attiva come Attore / Regista** in *Modelli AI*, l'interfaccia mostra subito lo stato attivo di preparazione: pulsante con **spinner animato** («Avvio in corso…»), badge luminoso pulsante, **barra di caricamento** nella scheda del modello, aggiornamento del pulsante `Modelli AI` nella barra in alto e messaggio di conferma/errore preciso al termine del caricamento.
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla **`v2.1.0-rc.4`** (`versionCode = 5` su Android).
+
+## [2.1.0-rc.3] - 13.12.2026
+### Risolto (Pulizia risposte AI senza prefisso `[Nome personaggio]:`)
+- **Rimozione automatica del prefisso `[Nome]:` nelle risposte dell'AI (`prompt_builder.rs`, `chat_service.rs`):**
+  - Eliminato l'inserimento del prefisso `[Nome personaggio]: ` davanti ai precedenti messaggi `assistant` nella cronologia inviata al modello quando il personaggio AI attivo è uno solo, evitando che il modello locale imiti il formato ripetendo `[Clara Moretti]:` all'inizio del testo (già mostrato nell'intestazione della scheda).
+  - Ripuliti automaticamente anche eventuali messaggi storici precedenti e aggiunto un filtro in tempo reale sullo streaming (`SpeakerPrefixStreamFilter` + `strip_leading_speaker_prefix`) sia su Desktop sia su Companion Android.
+  - Allineate le versioni di PC Windows e Companion Android a **`v2.1.0-rc.3`** (`versionCode = 4`).
+
+## [2.1.0-rc.2] - 13.12.2026
+### Risolto e Allineato (Feedback CEO — UI Android Salotto Letterario, Simboli Diretti & Versioni Allineate)
+- **Allineamento versioni Desktop Windows e Companion Android (`v2.1.0-rc.2`):**
+  - Versioni di `AI-Chara-Play.exe` (`Cargo.toml`, `tauri.conf.json`, topbar e modale Diagnostica/Aggiornamenti) e della Companion Android (`build.gradle.kts` `versionCode = 3`, `versionName = "2.1.0-rc.2"`, badge versione nell'intestazione) portate entrambe a `2.1.0-rc.2`.
+- **Simboli `*Azione*` e `«Dialogo»` con cursore al centro su PC e Android (`desktop/ui/js/app.js`, `ChatScreen.kt`):**
+  - Toccando o cliccando `*Azione*` e `«Dialogo»` senza testo selezionato vengono ora inseriti esclusivamente i simboli `**` o `«»` (senza parole segnaposto come `*azioni*` o testo fittizio) posizionando il cursore direttamente al centro (`*|*` e `«|»`) per scrivere subito; se è presente una selezione di testo, questa viene avvolta dai rispettivi delimitatori.
+- **Schermata di abbinamento & tastiera PIN su Android (`MainActivity.kt`, `PairingScreen.kt`):**
+  - Rimosso il doppio padding delle barre di sistema (`WindowInsets` gestiti un'unica volta per ciascuna schermata), eliminando lo spazio vuoto nella parte superiore dell'applicazione.
+  - Aggiunti `imePadding()` + scorrimento automatico (`BringIntoViewRequester`) sul riquadro del PIN a 6 cifre così il campo e il pulsante rimangono visibili sopra la tastiera durante la digitazione.
+- **Design unificato «Salotto Letterario» (`SalottoComponents.kt`, `Theme.kt`, `StoriesScreen.kt`, `ChatScreen.kt`):**
+  - Ridisegnato il box di scrittura della chat Android sul modello esatto del programma PC: barra superiore con bordo sottile, pulsanti compatti `*Azione*` / `«Dialogo»` e contenitore unificato `--bg-input` (`#17151B` / `#FFFFFF`) con bordo che si illumina in oro (o bordeaux con *Esplicito ON*) al focus e pulsante **Invia** integrato all'interno del box.
+  - Allineati colori degli input, raggi di curvatura (`8dp`/`12dp`/`14dp`) e bordi sottili su tutte le schede Android.
+
+## [2.1.0-rc.1] - 13.12.2026
+### Risolto (Fix critico aggiornamento online tramite GitHub)
+- **Risolto crash all'avvio del download / applicazione aggiornamento da GitHub (`updater.rs`, `commands.rs`):**
+  - I comandi `download_github_update` e `apply_github_update` / `apply_local_update_zip` usavano `tokio::spawn` su un thread sincrono Tauri privo di reactor Tokio attivo (`panic = "abort"` nella build `.exe`), causando la chiusura immediata del programma appena partiva il download da GitHub. Sostituito ovunque con `tauri::async_runtime::spawn` (inclusa chiusura pulita del server LAN prima del riavvio).
+- **Rilevamento corretto delle pre-release (`v2.1.0-rc.1`) e dei messaggi di stato (`updater.rs`, `app.js`):**
+  - Chi usa una pre-release (`alpha` / `rc`) ora rileva correttamente le nuove pre-release successive anche in presenza di una release stabile precedente (`v2.0.0`), filtrando le release con pacchetto `.zip` + `.sha256` valido; inoltre nella UI Desktop è mostrato chiaramente anche un eventuale aggiornamento di anteprima disponibile.
+  - Distinto l'errore `403` per limite temporaneo API GitHub (`rate_limited`) rispetto alla repository privata, preservato lo stato avanzamento in `handleDownloadGithubUpdate` e aggiunto un breve retry automatico in PowerShell se un file resta temporaneamente bloccato alla chiusura.
+
+## [2.1.0-alpha.1] - 13.12.2026
+### Aggiunto (Fase 5 — Server Wi-Fi LAN & App Companion Android 15+)
+- **Server Wi-Fi locale integrato nel programma Windows (`lan_auth.rs`, `lan_server.rs`, `events_hub.rs`, `chat_service.rs`):**
+  - Spento di default all'avvio del programma; attivabile e disattivabile in diretta dalla finestra **Collega Smartphone** senza riavviare l'app.
+  - Abbinamento **QR Code + PIN a 6 cifre** separato (il QR contiene solo `aicp://pair?host=<IP>&port=<PORT>&v=2`, mai il PIN).
+  - Scelta diretta tramite due pulsanti dedicati: **Porta Automatica** (preferisce `8780` con fallback su porta libera) e **Porta Manuale** (`1024..65535`).
+  - Selettore scheda di rete (privilegiando Wi-Fi/Ethernet reali rispetto ad adattatori virtuali), RIGENERA PIN o PIN personalizzato, elenco dispositivi collegati e disconnessione istantanea singola o totale.
+  - Sincronizzazione bidirezionale in tempo reale via **SSE (`GET /api/v2/lan/events`)** e bus eventi condiviso: le storie, i messaggi, la modalità Esplicita e le risposte in streaming si aggiornano dal vivo su entrambi gli schermi.
+- **App Companion Android nativa (`android/`, Kotlin + Jetpack Compose, Android 15 / API 35+):**
+  - Progetto Android nativo esclusivo per Android 15+, compilato in `.apk` firmato (`AI-Chara-Play-Companion-v2.1.0-alpha.1.apk`).
+  - Scansione QR Code **100% offline** (CameraX + ZXing, zero servizi cloud/Google) oppure inserimento manuale `IP:Porta`, oltre al collegamento rapido su emulatore Android.
+  - Interfaccia "Salotto Letterario" a una mano con Archivio Storie, creazione di nuove storie vuote, scelta prima mossa (*Cedi la prima mossa all'AI*), streaming token dal vivo con pulsante **Interrompi**, varianti, modifica, *rewind*, **Cassetto Regia** (Esplicito ON/OFF, 7 Stili Letterari, stato Attore/Regista, Memoria Lunga, Lorebook) e preferenze di lettura locali.
+
+### Sicurezza e Hardening
+- **Solo reti private locali (RFC 1918 / IPv6 ULA):** sia il server `axum` su PC sia l'interceptor `OkHttp` su Android rifiutano qualsiasi indirizzo pubblico o dominio esterno; il server LAN espone solo API JSON/SSE per l'app Android (nessuna UI web HTML/PWA).
+- **Nessun bypass sul loopback & anti brute-force:** ogni endpoint protetto richiede sempre un token `Bearer` valido ottenuto con il PIN (incluso loopback); 5 PIN errati bloccano l'IP per 60 secondi (`429 PIN_RATE_LIMITED`).
+- **Android Keystore AES-256-GCM:** il token di sessione sul telefono viene cifrato con chiave hardware-backed non esportabile e escluso da backup cloud/USB; zero segreti nei log.
+
 ## [2.0.0] - 13.12.2026
 ### Rilascio Stabile Desktop (`AI-Chara-Play.exe` Portatile Windows)
 - **Prima release stabile della V2 nativa in Rust + Tauri v2:** programma portatile a singolo eseguibile (`AI-Chara-Play.exe` + `WebView2Loader.dll`), senza installazione, senza file `.bat` e senza Python, con finestra Windows nativa e interfaccia "Salotto Letterario" in italiano 100% offline.

@@ -1,6 +1,6 @@
 # AI Chara-Play v2.0 — Contratto API & Architettura Nativa
 
-**Versione contratto:** `2.0.0` (Release Desktop Completa — Fasi 1–4c)  
+**Versione contratto:** `2.1.0-rc.4` (Fase 5 — Server LAN `axum` + Companion Android 15 `.apk`)  
 **Responsabile Backend:** Dario (`dario-motore-ai_locale`)  
 **Destinatari:** Viola (`desktop/ui/`), Divisione Android (`android/`), Pietro (QA), Maria Grazia (Sicurezza)
 
@@ -391,6 +391,66 @@ Salva in `data/exports/<slug>.json` (`media_type`: `"application/json; charset=u
 
 ---
 
-## 10. Evoluzione Contrattuale Prevista (Fase 5)
+## 10. Contratto Server LAN `axum` & Companion Android 15+ (Fase 5 — `v2.1.0-alpha.1` → `v2.1.0-rc.4`)
 
-- **Fase 5 — Server LAN `axum` + Companion Android `.apk`:** endpoint REST/SSE autenticati via QR + PIN sulla sola rete Wi-Fi privata (RFC 1918 / ULA), sincronizzazione in tempo reale con il desktop.
+Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente le API JSON/SSE per l'applicazione companion nativa Android (`.apk`, Android 15 / API 35+)** sulla rete Wi-Fi privata locale. Non espone alcuna interfaccia web HTML/PWA.
+
+### 10.1 Sicurezza di Rete & Abbinamento QR + PIN
+- **Spento di default:** all'avvio di `AI-Chara-Play.exe` il server LAN non apre alcuna porta finché l'utente non attiva l'interruttore nella modale *Collega Smartphone*.
+- **Filtro IP privato obbligatorio:** sono consentite solo connessioni da reti private RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), IPv6 ULA (`fc00::/7`) e loopback (`127.0.0.1` / `::1`, usata anche dal ponte emulatore `10.0.2.2`). Qualsiasi altro indirizzo riceve `403 Forbidden` (`LAN_FORBIDDEN_ORIGIN`).
+- **Autenticazione obbligatoria su tutti gli endpoint protetti (incluso loopback):** ogni chiamata alle API dati/chat richiede `Authorization: Bearer <session_token>` ottenuto via `/api/v2/lan/pair`.
+- **PIN a 6 cifre + Anti brute-force:** il QR Code contiene **solo** `aicp://pair?host=<LAN_IP>&port=<PORT>&v=2` (mai il PIN). Dopo **5 tentativi errati** dallo stesso IP, l'accesso viene bloccato per **60 secondi** (`429 PIN_RATE_LIMITED`).
+- **Gestione porta:** modalità selezionabile **Porta Automatica** (preferisce `8780` con fallback su porta libera `8780..8799` o OS ephemeral) oppure **Porta Manuale** (`1024..65535`).
+- **Zero segreti nei log:** PIN, hash, salt, token Bearer e trascrizioni reali non vengono mai stampati nei log.
+
+### 10.2 Comandi & Eventi Tauri per la UI Desktop ("Collega Smartphone")
+
+| Comando (`invoke(...)`) | Parametri | Risposta |
+|---|---|---|
+| `get_lan_status` | nessuno | `LanStatus`: stato server, porta (`port_mode`, `manual_port`, `active_port`), interfacce di rete (`interfaces`, `selected_interface_ip`), `lan_url`, `qr_payload`, `qr_svg`, `pin_display`, `pin_mode`, `active_devices`, `active_sessions`, `last_error` |
+| `set_lan_enabled` | `{ enabled: bool }` | `LanStatus` — avvia o arresta in tempo reale il listener `axum`; alla disattivazione revoca tutte le sessioni |
+| `set_lan_port_config` | `{ portMode: "auto" \| "manual", manualPort?: number }` | `LanStatus` — salva preferenza porta su SQLite e riavvia il server LAN se acceso |
+| `set_lan_interface` | `{ ip: string }` | `LanStatus` — seleziona l'indirizzo IP LAN esposto nel QR Code (utile con più schede/VPN) |
+| `regenerate_lan_pin` | `{ customPin?: string \| null }` | `LanStatus` — rigenera PIN casuale o imposta PIN a 6 cifre personalizzato revocando le sessioni esistenti |
+| `disconnect_lan_device` | `{ deviceId: string }` | `LanStatus` — revoca immediatamente il token del singolo dispositivo connesso |
+| `disconnect_all_lan_devices` | nessuno | `LanStatus` — revoca tutti i dispositivi connessi |
+
+- **Evento Tauri `"lan_state_changed"`:** emesso ad ogni cambio stato server, pairing, disconnessione o aggiornamento sessioni (`LanStatus`).
+- **Evento Tauri `"stories_changed"`:** `{ story_id?: string, reason: string }` — notifica la UI desktop quando una storia/messaggio/impostazione viene creata o modificata dall'app Android (e alimenta anche il canale SSE verso Android quando le modifiche arrivano dal Desktop).
+
+### 10.3 Endpoint HTTP & SSE LAN (`/api/v2/lan/...`)
+
+#### Endpoint di abbinamento (senza Bearer token, solo IP privato + server acceso)
+- `GET /` → `404 Not Found` JSON `{"error":"ANDROID_COMPANION_ONLY","message":"..."}` (nessuna UI web).
+- `GET /api/v2/lan/ping` → `{ app_name, version, protocol: "aicp-lan-v2", min_android_sdk: 35, requires_pin: true, pin_mode }`.
+- `POST /api/v2/lan/pair` (`{ pin, device_name?, android_sdk? }`) → `200 OK` `{ session_token, device_id, expires_in_seconds: 43200, server_version, app_name }` | `401 PIN_REQUIRED` | `429 PIN_RATE_LIMITED`.
+
+#### Endpoint protetti (`Authorization: Bearer <session_token>`)
+- `POST /api/v2/lan/logout` → revoca la sessione corrente.
+- `GET /api/v2/lan/bootstrap` → `{ server_version, dual_ai, director_enabled, personas, characters, scenarios, stories, active_story_id }`.
+- `GET /api/v2/lan/ai/status` → `{ dual_ai, director_enabled }`.
+- `POST /api/v2/lan/ai/director` (`{ enabled: bool }`) → `{ director_enabled, dual_ai }`.
+- `GET /api/v2/lan/stories` → `StorySummary[]`.
+- `POST /api/v2/lan/stories` (`StoryCreateInput`) → `Story` (vuota, `messages: []`).
+- `GET /api/v2/lan/stories/{id}` → `Story`.
+- `PATCH /api/v2/lan/stories/{id}/settings` (`StorySettingsPatch`) → `Story`.
+- `DELETE /api/v2/lan/stories/{id}` → `DeleteResult`.
+- `POST /api/v2/lan/stories/{id}/start` (`{ target_character_id?, use_simulation? }`) → `ChatStartResult`.
+- `POST /api/v2/lan/stories/{id}/messages` (`SendMessageInput`) → `ChatStartResult`.
+- `POST /api/v2/lan/stories/{id}/messages/{msg_id}/regenerate` (`{ use_simulation? }`) → `ChatStartResult`.
+- `PATCH /api/v2/lan/stories/{id}/messages/{msg_id}` (`{ content }`) → `Message`.
+- `POST /api/v2/lan/stories/{id}/messages/{msg_id}/variant` (`{ variant_index }`) → `Message`.
+- `POST /api/v2/lan/stories/{id}/rewind` (`{ message_id }`) → `Story`.
+- `POST /api/v2/lan/stories/{id}/stop` → `{ stopped: bool }`.
+- `PUT /api/v2/lan/stories/{id}/memory` (`MemoryUpdateInput`) → `StoryMemory`.
+- `GET /api/v2/lan/stories/{id}/lorebook` → `LorebookEntry[]`.
+- `POST /api/v2/lan/stories/{id}/lorebook` (`LorebookInput`) → `LorebookEntry`.
+- `PATCH /api/v2/lan/stories/{id}/lorebook/{entry_id}` (`LorebookInput`) → `LorebookEntry`.
+- `DELETE /api/v2/lan/stories/{id}/lorebook/{entry_id}` → `DeleteResult`.
+- `GET /api/v2/lan/events` → Stream SSE (`text/event-stream`) con eventi tipizzati:
+  - `event: chat_stream` (`ChatStreamEvent`)
+  - `event: story_updated` (`{ story_id, reason }`)
+  - `event: stories_changed` (`{ reason }`)
+  - `event: ai_status` (`DualAiInfo`)
+  - `event: session_revoked` (`{ reason }`)
+  - `event: ping` (`{ ts }`, heartbeat periodico ogni 15s)

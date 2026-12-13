@@ -102,17 +102,61 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.0.0",
+        current_version: "2.1.0-rc.4",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.0.0",
+        latest_version: "2.1.0-rc.4",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         local_history: [
+          {
+            version: "2.1.0-rc.4",
+            name: "v2.1.0-rc.4 — Fix Aggiornamento ZIP Windows & Feedback Visivo Avvio AI",
+            published_at: "13.12.2026",
+            highlights: [
+              "Risolti possibili crash nell'aggiornamento da .zip locale (COM STA nei dialoghi Windows, comandi ZIP asincroni ed exit sul thread UI principale).",
+              "Aggiunti spinner animati, barra di caricamento, stati immediati e toast durante l'avvio/attivazione dei modelli AI Attore e Regista."
+            ]
+          },
+          {
+            version: "2.1.0-rc.3",
+            name: "v2.1.0-rc.3 — Fix Prefisso [Nome]: dell'AI nelle Chat",
+            published_at: "13.12.2026",
+            highlights: [
+              "Rimosso l'eco del prefisso [Nome personaggio]: nei turni assistant del prompt a personaggio singolo e ripuliti in tempo reale eventuali prefissi residui in streaming e salvataggio."
+            ]
+          },
+          {
+            version: "2.1.0-rc.2",
+            name: "v2.1.0-rc.2 — Fix UI Android, Simboli Diretti *...* / «...» & Allineamento Versioni",
+            published_at: "13.12.2026",
+            highlights: [
+              "Simboli *Azione* e «Dialogo» su PC e Android senza segnaposto superflui e con cursore già posizionato al centro.",
+              "Design Android unificato allo stile «Salotto Letterario», rimozione spazio superiore e campo PIN sempre visibile sopra la tastiera."
+            ]
+          },
+          {
+            version: "2.1.0-rc.1",
+            name: "v2.1.0-rc.1 — Fix Aggiornamenti GitHub & Fase 5 Android 15",
+            published_at: "13.12.2026",
+            highlights: [
+              "Risolto il crash all'avvio del download o dell'installazione degli aggiornamenti da GitHub (`tauri::async_runtime::spawn`).",
+              "Rilevamento corretto delle pre-release più recenti e retry automatico in PowerShell su eventuali lock momentanei."
+            ]
+          },
+          {
+            version: "2.1.0-alpha.1",
+            name: "v2.1.0-alpha.1 — Fase 5: Server Wi-Fi LAN QR+PIN & Companion Android 15",
+            published_at: "13.12.2026",
+            highlights: [
+              "Server Wi-Fi locale integrato (spento di default) con QR Code + PIN a 6 cifre e scelta Porta Automatica / Porta Manuale.",
+              "App companion nativa Android 15+ (.apk) in Kotlin + Jetpack Compose con streaming in tempo reale."
+            ]
+          },
           {
             version: "2.0.0",
             name: "v2.0.0 — AI Chara-Play v2.0.0 Desktop Nativo",
@@ -781,8 +825,8 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.0.0",
-      phase: "Fase 4c — Importazione Chat & Esportazione JSON Completa",
+      version: "2.1.0-rc.4",
+      phase: "Fase 5 — Server LAN QR+PIN & Companion Android 15",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",
       paths: {
@@ -3296,6 +3340,117 @@
     };
   }
 
+  var fallbackLanState = {
+    enabled: false,
+    running: false,
+    port_mode: "auto",
+    manual_port: 8780,
+    active_port: 8780,
+    selected_interface_ip: "192.168.1.42",
+    interfaces: [
+      { name: "Wi-Fi", ip: "192.168.1.42", kind: "wifi", is_preferred: true }
+    ],
+    lan_url: "http://192.168.1.42:8780",
+    qr_payload: "aicp://pair?host=192.168.1.42&port=8780&v=2",
+    qr_svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21' width='184' height='184'><rect width='21' height='21' fill='#ffffff'/><rect x='2' y='2' width='5' height='5' fill='#121114'/><rect x='14' y='2' width='5' height='5' fill='#121114'/><rect x='2' y='14' width='5' height='5' fill='#121114'/><rect x='9' y='9' width='3' height='3' fill='#121114'/></svg>",
+    pin_display: "482-915",
+    pin_mode: "temporary",
+    active_devices: [],
+    active_sessions: 0,
+    last_error: null
+  };
+
+  async function getLanStatus() {
+    if (isTauriRuntime()) {
+      return invokeRequired("get_lan_status");
+    }
+    return clone(fallbackLanState);
+  }
+
+  async function setLanEnabled(enabled) {
+    if (isTauriRuntime()) {
+      return invokeRequired("set_lan_enabled", { enabled: Boolean(enabled) });
+    }
+    fallbackLanState.enabled = Boolean(enabled);
+    fallbackLanState.running = Boolean(enabled);
+    if (!enabled) {
+      fallbackLanState.active_devices = [];
+      fallbackLanState.active_sessions = 0;
+    }
+    emitFallbackEvent("lan_state_changed", clone(fallbackLanState));
+    return clone(fallbackLanState);
+  }
+
+  async function setLanPortConfig(portMode, manualPort) {
+    if (isTauriRuntime()) {
+      return invokeRequired("set_lan_port_config", {
+        portMode: portMode,
+        manualPort: manualPort != null ? Number(manualPort) : null
+      });
+    }
+    fallbackLanState.port_mode = portMode === "manual" ? "manual" : "auto";
+    if (manualPort != null) {
+      fallbackLanState.manual_port = Number(manualPort);
+    }
+    fallbackLanState.active_port = fallbackLanState.port_mode === "manual"
+      ? fallbackLanState.manual_port
+      : 8780;
+    fallbackLanState.lan_url = "http://" + fallbackLanState.selected_interface_ip + ":" + fallbackLanState.active_port;
+    fallbackLanState.qr_payload = "aicp://pair?host=" + fallbackLanState.selected_interface_ip + "&port=" + fallbackLanState.active_port + "&v=2";
+    emitFallbackEvent("lan_state_changed", clone(fallbackLanState));
+    return clone(fallbackLanState);
+  }
+
+  async function setLanInterface(ip) {
+    if (isTauriRuntime()) {
+      return invokeRequired("set_lan_interface", { ip: ip });
+    }
+    fallbackLanState.selected_interface_ip = String(ip || "192.168.1.42");
+    fallbackLanState.lan_url = "http://" + fallbackLanState.selected_interface_ip + ":" + fallbackLanState.active_port;
+    fallbackLanState.qr_payload = "aicp://pair?host=" + fallbackLanState.selected_interface_ip + "&port=" + fallbackLanState.active_port + "&v=2";
+    emitFallbackEvent("lan_state_changed", clone(fallbackLanState));
+    return clone(fallbackLanState);
+  }
+
+  async function regenerateLanPin(customPin) {
+    if (isTauriRuntime()) {
+      return invokeRequired("regenerate_lan_pin", { customPin: customPin || null });
+    }
+    var digits = customPin ? String(customPin).replace(/\D/g, "") : "";
+    if (digits.length === 6) {
+      fallbackLanState.pin_display = digits.slice(0, 3) + "-" + digits.slice(3);
+      fallbackLanState.pin_mode = "custom";
+    } else {
+      var rnd = String(Math.floor(100000 + Math.random() * 900000));
+      fallbackLanState.pin_display = rnd.slice(0, 3) + "-" + rnd.slice(3);
+      fallbackLanState.pin_mode = "temporary";
+    }
+    fallbackLanState.active_devices = [];
+    fallbackLanState.active_sessions = 0;
+    emitFallbackEvent("lan_state_changed", clone(fallbackLanState));
+    return clone(fallbackLanState);
+  }
+
+  async function disconnectLanDevice(deviceId) {
+    if (isTauriRuntime()) {
+      return invokeRequired("disconnect_lan_device", { deviceId: deviceId });
+    }
+    fallbackLanState.active_devices = fallbackLanState.active_devices.filter(function (d) { return d.id !== deviceId; });
+    fallbackLanState.active_sessions = fallbackLanState.active_devices.length;
+    emitFallbackEvent("lan_state_changed", clone(fallbackLanState));
+    return clone(fallbackLanState);
+  }
+
+  async function disconnectAllLanDevices() {
+    if (isTauriRuntime()) {
+      return invokeRequired("disconnect_all_lan_devices");
+    }
+    fallbackLanState.active_devices = [];
+    fallbackLanState.active_sessions = 0;
+    emitFallbackEvent("lan_state_changed", clone(fallbackLanState));
+    return clone(fallbackLanState);
+  }
+
   global.CharaTauri = {
     isTauriRuntime: isTauriRuntime,
     getAppInfo: getAppInfo,
@@ -3377,6 +3532,14 @@
     applyLocalUpdateZip: applyLocalUpdateZip,
     downloadGithubUpdate: downloadGithubUpdate,
     cancelGithubUpdate: cancelGithubUpdate,
-    applyGithubUpdate: applyGithubUpdate
+    applyGithubUpdate: applyGithubUpdate,
+
+    getLanStatus: getLanStatus,
+    setLanEnabled: setLanEnabled,
+    setLanPortConfig: setLanPortConfig,
+    setLanInterface: setLanInterface,
+    regenerateLanPin: regenerateLanPin,
+    disconnectLanDevice: disconnectLanDevice,
+    disconnectAllLanDevices: disconnectAllLanDevices
   };
 })(window);

@@ -1,0 +1,1185 @@
+use crate::chat_service::{
+    regenerate_chat_variant_shared, send_chat_message_shared, start_story_with_ai_shared,
+};
+use crate::commands::{build_dual_ai_info, DualAiInfo};
+use crate::db::{
+    Character, DatabaseManager, DeleteResult, LorebookEntry, LorebookInput, MemoryUpdateInput,
+    Message, Persona, Scenario, SendMessageInput, Story, StoryCreateInput, StoryMemory,
+    StorySettingsPatch,
+};
+use crate::events_hub::{HubEvent, SharedEventHub};
+use crate::lan_auth::{
+    build_qr_payload, build_qr_svg, detect_private_interfaces, is_private_lan_ip, normalize_ip,
+    AuthorizedSession, LanAuthError, LanAuthManager, LanInterfaceInfo, PairedDeviceView,
+    DEFAULT_LAN_PORT, MIN_ANDROID_SDK, MIN_MANUAL_PORT,
+};
+use crate::llama_orchestrator::DualAIOrchestrator;
+use axum::extract::{ConnectInfo, Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post, put};
+use axum::{Json, Router};
+use futures_util::stream;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+
+const LAN_CONFIG_PREF_KEY: &str = "lan_config";
+const LAN_PROTOCOL: &str = "aicp-lan-v2";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredLanConfig {
+    #[serde(default = "default_port_mode")]
+    pub port_mode: String,
+    #[serde(default = "default_manual_port")]
+    pub manual_port: u16,
+    #[serde(default)]
+    pub preferred_ip: Option<String>,
+}
+
+fn default_port_mode() -> String {
+    "auto".to_string()
+}
+
+fn default_manual_port() -> u16 {
+    DEFAULT_LAN_PORT
+}
+
+impl Default for StoredLanConfig {
+    fn default() -> Self {
+        Self {
+            port_mode: default_port_mode(),
+            manual_port: default_manual_port(),
+            preferred_ip: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LanStatus {
+    pub enabled: bool,
+    pub running: bool,
+    pub port_mode: String,
+    pub manual_port: u16,
+    pub active_port: u16,
+    pub selected_interface_ip: String,
+    pub interfaces: Vec<LanInterfaceInfo>,
+    pub lan_url: String,
+    pub qr_payload: String,
+    pub qr_svg: String,
+    pub pin_display: String,
+    pub pin_mode: String,
+    pub active_devices: Vec<PairedDeviceView>,
+    pub active_sessions: usize,
+    pub last_error: Option<String>,
+}
+
+struct RunningServerHandle {
+    bound_port: u16,
+    shutdown_tx: Option<oneshot::Sender<()>>,
+}
+
+struct LanRuntimeState {
+    config: StoredLanConfig,
+    running: Option<RunningServerHandle>,
+    last_error: Option<String>,
+}
+
+pub struct LanServerManager {
+    db: Arc<DatabaseManager>,
+    orchestrator: Arc<DualAIOrchestrator>,
+    events: Arc<SharedEventHub>,
+    auth: Arc<LanAuthManager>,
+    runtime: Mutex<LanRuntimeState>,
+}
+
+#[derive(Clone)]
+struct HttpContext {
+    db: Arc<DatabaseManager>,
+    orchestrator: Arc<DualAIOrchestrator>,
+    events: Arc<SharedEventHub>,
+    auth: Arc<LanAuthManager>,
+    server: Arc<LanServerManager>,
+}
+
+impl LanServerManager {
+    pub fn new(
+        db: Arc<DatabaseManager>,
+        orchestrator: Arc<DualAIOrchestrator>,
+        events: Arc<SharedEventHub>,
+    ) -> Arc<Self> {
+        let config = load_stored_lan_config(&db);
+        Arc::new(Self {
+            db,
+            orchestrator,
+            events,
+            auth: Arc::new(LanAuthManager::new()),
+            runtime: Mutex::new(LanRuntimeState {
+                config,
+                running: None,
+                last_error: None,
+            }),
+        })
+    }
+
+    pub fn status(&self) -> LanStatus {
+        let interfaces = detect_private_interfaces();
+        let (config, running_port, last_error) = {
+            let g = self.runtime.lock().expect("lan runtime lock");
+            (
+                g.config.clone(),
+                g.running.as_ref().map(|r| r.bound_port),
+                g.last_error.clone(),
+            )
+        };
+
+        let selected_ip = choose_interface_ip(&interfaces, config.preferred_ip.as_deref());
+        let effective_port = running_port.unwrap_or_else(|| {
+            if config.port_mode == "manual" {
+                config.manual_port
+            } else {
+                DEFAULT_LAN_PORT
+            }
+        });
+        let lan_url = format!("http://{selected_ip}:{effective_port}");
+        let qr_payload = build_qr_payload(&selected_ip, effective_port);
+        let qr_svg = build_qr_svg(&selected_ip, effective_port).unwrap_or_default();
+        let (pin_display, pin_mode, active_devices, active_sessions) =
+            self.auth.snapshot_for_desktop();
+
+        LanStatus {
+            enabled: self.auth.is_enabled(),
+            running: running_port.is_some(),
+            port_mode: config.port_mode,
+            manual_port: config.manual_port,
+            active_port: effective_port,
+            selected_interface_ip: selected_ip,
+            interfaces,
+            lan_url,
+            qr_payload,
+            qr_svg,
+            pin_display,
+            pin_mode,
+            active_devices,
+            active_sessions,
+            last_error,
+        }
+    }
+
+    pub fn notify_desktop_status(&self) {
+        let snap = self.status();
+        self.events.emit_lan_state_to_desktop(&snap);
+    }
+
+    pub async fn set_enabled(self: &Arc<Self>, enabled: bool) -> Result<LanStatus, String> {
+        if enabled {
+            self.start_internal().await?;
+        } else {
+            self.stop_sync();
+        }
+        let snap = self.status();
+        self.events.emit_lan_state_to_desktop(&snap);
+        Ok(snap)
+    }
+
+    pub async fn set_port_config(
+        self: &Arc<Self>,
+        port_mode: &str,
+        manual_port: Option<u16>,
+    ) -> Result<LanStatus, String> {
+        let mode = port_mode.trim().to_ascii_lowercase();
+        if mode != "auto" && mode != "manual" {
+            return Err("Modalità porta non valida (usa 'auto' o 'manual').".to_string());
+        }
+
+        let validated_port = match manual_port {
+            Some(p) => {
+                if p < MIN_MANUAL_PORT {
+                    return Err(format!(
+                        "La porta manuale deve essere compresa tra {MIN_MANUAL_PORT} e 65535."
+                    ));
+                }
+                p
+            }
+            None => {
+                let g = self.runtime.lock().map_err(|_| "Errore stato LAN.".to_string())?;
+                g.config.manual_port
+            }
+        };
+
+        let was_running = {
+            let mut g = self.runtime.lock().map_err(|_| "Errore stato LAN.".to_string())?;
+            g.config.port_mode = mode;
+            g.config.manual_port = validated_port;
+            g.last_error = None;
+            save_stored_lan_config(&self.db, &g.config)?;
+            g.running.is_some()
+        };
+
+        if was_running {
+            self.stop_listener_only();
+            if let Err(err) = self.start_internal().await {
+                if let Ok(mut g) = self.runtime.lock() {
+                    g.last_error = Some(err.clone());
+                }
+                self.notify_desktop_status();
+                return Err(err);
+            }
+        }
+
+        let snap = self.status();
+        self.events.emit_lan_state_to_desktop(&snap);
+        Ok(snap)
+    }
+
+    pub fn set_interface(&self, ip: &str) -> Result<LanStatus, String> {
+        let trimmed = ip.trim();
+        let parsed: std::net::IpAddr = trimmed
+            .parse()
+            .map_err(|_| "Indirizzo IP interfaccia non valido.".to_string())?;
+        if !is_private_lan_ip(parsed) || parsed.is_loopback() {
+            return Err(
+                "È possibile selezionare solo un indirizzo privato della rete Wi-Fi/LAN."
+                    .to_string(),
+            );
+        }
+
+        {
+            let mut g = self.runtime.lock().map_err(|_| "Errore stato LAN.".to_string())?;
+            g.config.preferred_ip = Some(trimmed.to_string());
+            save_stored_lan_config(&self.db, &g.config)?;
+        }
+        let snap = self.status();
+        self.events.emit_lan_state_to_desktop(&snap);
+        Ok(snap)
+    }
+
+    pub fn regenerate_pin(&self, custom_pin: Option<&str>) -> Result<LanStatus, String> {
+        self.auth.regenerate_pin(custom_pin)?;
+        self.events
+            .emit_session_revoked(None, "Il PIN di abbinamento è stato rigenerato dal PC.");
+        let snap = self.status();
+        self.events.emit_lan_state_to_desktop(&snap);
+        Ok(snap)
+    }
+
+    pub fn disconnect_device(&self, device_id: &str) -> LanStatus {
+        if self.auth.disconnect_device(device_id) {
+            self.events.emit_session_revoked(
+                Some(device_id.to_string()),
+                "Dispositivo scollegato dal PC.",
+            );
+        }
+        let snap = self.status();
+        self.events.emit_lan_state_to_desktop(&snap);
+        snap
+    }
+
+    pub fn disconnect_all_devices(&self) -> LanStatus {
+        if self.auth.disconnect_all() > 0 {
+            self.events
+                .emit_session_revoked(None, "Tutti i dispositivi sono stati scollegati dal PC.");
+        }
+        let snap = self.status();
+        self.events.emit_lan_state_to_desktop(&snap);
+        snap
+    }
+
+    pub fn stop_sync(&self) {
+        self.auth.set_enabled(false);
+        self.events
+            .emit_session_revoked(None, "Collegamento Smartphone spento dal PC.");
+        self.stop_listener_only();
+        if let Ok(mut g) = self.runtime.lock() {
+            g.last_error = None;
+        }
+    }
+
+    fn stop_listener_only(&self) {
+        if let Ok(mut g) = self.runtime.lock() {
+            if let Some(mut handle) = g.running.take() {
+                if let Some(tx) = handle.shutdown_tx.take() {
+                    let _ = tx.send(());
+                }
+            }
+        }
+    }
+
+    async fn start_internal(self: &Arc<Self>) -> Result<(), String> {
+        let (already_running, config) = {
+            let g = self.runtime.lock().map_err(|_| "Errore stato LAN.".to_string())?;
+            (g.running.is_some(), g.config.clone())
+        };
+        if already_running {
+            self.auth.set_enabled(true);
+            return Ok(());
+        }
+
+        let listener = bind_lan_listener(&config).await.map_err(|err| {
+            if let Ok(mut g) = self.runtime.lock() {
+                g.last_error = Some(err.clone());
+            }
+            err
+        })?;
+        let bound_port = listener
+            .local_addr()
+            .map_err(|e| format!("Impossibile leggere la porta del server LAN: {e}"))?
+            .port();
+
+        self.auth.set_enabled(true);
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+
+        let ctx = HttpContext {
+            db: Arc::clone(&self.db),
+            orchestrator: Arc::clone(&self.orchestrator),
+            events: Arc::clone(&self.events),
+            auth: Arc::clone(&self.auth),
+            server: Arc::clone(self),
+        };
+        let router = build_lan_router(ctx);
+
+        {
+            let mut g = self.runtime.lock().map_err(|_| "Errore stato LAN.".to_string())?;
+            g.running = Some(RunningServerHandle {
+                bound_port,
+                shutdown_tx: Some(shutdown_tx),
+            });
+            g.last_error = None;
+        }
+
+        let spawn_handle = if let Ok(h) = tokio::runtime::Handle::try_current() {
+            h
+        } else {
+            return Err("Runtime asincrono non disponibile per avviare il server LAN.".to_string());
+        };
+
+        spawn_handle.spawn(async move {
+            let srv = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
+                let _ = shutdown_rx.await;
+            });
+            let _ = srv.await;
+        });
+
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn auth_for_test(&self) -> &Arc<LanAuthManager> {
+        &self.auth
+    }
+}
+
+async fn bind_lan_listener(config: &StoredLanConfig) -> Result<TcpListener, String> {
+    if config.port_mode == "manual" {
+        let port = config.manual_port.max(MIN_MANUAL_PORT);
+        return TcpListener::bind(("0.0.0.0", port)).await.map_err(|e| {
+            format!(
+                "La porta manuale {port} non è disponibile ({e}). Scegli un'altra porta oppure passa a «Porta Automatica»."
+            )
+        });
+    }
+
+    // Modalità Porta Automatica: prova 8780, poi 8781..=8799, poi porta libera assegnata da Windows.
+    for port in DEFAULT_LAN_PORT..=(DEFAULT_LAN_PORT + 19) {
+        if let Ok(listener) = TcpListener::bind(("0.0.0.0", port)).await {
+            return Ok(listener);
+        }
+    }
+    TcpListener::bind(("0.0.0.0", 0))
+        .await
+        .map_err(|e| format!("Impossibile aprire una porta Wi-Fi locale automatica: {e}"))
+}
+
+fn load_stored_lan_config(db: &DatabaseManager) -> StoredLanConfig {
+    let Ok(Some(val)) = db.get_json_preference(LAN_CONFIG_PREF_KEY) else {
+        return StoredLanConfig::default();
+    };
+    let mut cfg: StoredLanConfig = serde_json::from_value(val).unwrap_or_default();
+    if cfg.port_mode != "auto" && cfg.port_mode != "manual" {
+        cfg.port_mode = "auto".to_string();
+    }
+    if cfg.manual_port < MIN_MANUAL_PORT {
+        cfg.manual_port = DEFAULT_LAN_PORT;
+    }
+    cfg
+}
+
+fn save_stored_lan_config(db: &DatabaseManager, cfg: &StoredLanConfig) -> Result<(), String> {
+    let val = serde_json::to_value(cfg)
+        .map_err(|e| format!("Errore serializzazione configurazione LAN: {e}"))?;
+    db.set_json_preference(LAN_CONFIG_PREF_KEY, &val)
+}
+
+fn choose_interface_ip(interfaces: &[LanInterfaceInfo], preferred: Option<&str>) -> String {
+    if let Some(pref) = preferred {
+        if interfaces.iter().any(|i| i.ip == pref) {
+            return pref.to_string();
+        }
+    }
+    interfaces
+        .first()
+        .map(|i| i.ip.clone())
+        .unwrap_or_else(|| "127.0.0.1".to_string())
+}
+
+// ======================================================================
+// Router HTTP/SSE axum (solo API JSON + SSE per Android 15+)
+// ======================================================================
+
+pub fn build_lan_router_for_tests(
+    db: Arc<DatabaseManager>,
+    orchestrator: Arc<DualAIOrchestrator>,
+    events: Arc<SharedEventHub>,
+    server: Arc<LanServerManager>,
+) -> Router {
+    let ctx = HttpContext {
+        db,
+        orchestrator,
+        events,
+        auth: Arc::clone(&server.auth),
+        server,
+    };
+    build_lan_router(ctx)
+}
+
+fn build_lan_router(ctx: HttpContext) -> Router {
+    Router::new()
+        .route("/", get(handle_root_android_only))
+        .route("/api/v2/lan/ping", get(handle_ping))
+        .route("/api/v2/lan/pair", post(handle_pair))
+        .route("/api/v2/lan/logout", post(handle_logout))
+        .route("/api/v2/lan/bootstrap", get(handle_bootstrap))
+        .route("/api/v2/lan/ai/status", get(handle_ai_status))
+        .route("/api/v2/lan/ai/director", post(handle_set_director))
+        .route("/api/v2/lan/stories", get(handle_list_stories).post(handle_create_story))
+        .route(
+            "/api/v2/lan/stories/:id",
+            get(handle_get_story).delete(handle_delete_story),
+        )
+        .route("/api/v2/lan/stories/:id/settings", patch(handle_patch_story_settings))
+        .route("/api/v2/lan/stories/:id/start", post(handle_start_story))
+        .route("/api/v2/lan/stories/:id/messages", post(handle_send_message))
+        .route(
+            "/api/v2/lan/stories/:id/messages/:msg_id/regenerate",
+            post(handle_regenerate_message),
+        )
+        .route(
+            "/api/v2/lan/stories/:id/messages/:msg_id",
+            patch(handle_edit_message),
+        )
+        .route(
+            "/api/v2/lan/stories/:id/messages/:msg_id/variant",
+            post(handle_set_message_variant),
+        )
+        .route("/api/v2/lan/stories/:id/rewind", post(handle_rewind_story))
+        .route("/api/v2/lan/stories/:id/stop", post(handle_stop_story))
+        .route("/api/v2/lan/stories/:id/memory", put(handle_update_memory))
+        .route(
+            "/api/v2/lan/stories/:id/lorebook",
+            get(handle_list_lorebook).post(handle_create_lorebook),
+        )
+        .route(
+            "/api/v2/lan/stories/:id/lorebook/:entry_id",
+            patch(handle_update_lorebook).delete(handle_delete_lorebook),
+        )
+        .route("/api/v2/lan/events", get(handle_sse_events))
+        .with_state(ctx)
+}
+
+fn api_error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
+    (
+        status,
+        Json(json!({
+            "error": code,
+            "message": message.into(),
+        })),
+    )
+        .into_response()
+}
+
+fn auth_error_response(err: LanAuthError) -> Response {
+    let status = StatusCode::from_u16(err.http_status).unwrap_or(StatusCode::FORBIDDEN);
+    api_error(status, err.code, err.message)
+}
+
+fn domain_error_response(err: String) -> Response {
+    let status = if err.contains("non trovat") {
+        StatusCode::NOT_FOUND
+    } else if err.starts_with("ACTOR_NOT_READY:") {
+        StatusCode::CONFLICT
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    api_error(status, "REQUEST_ERROR", err)
+}
+
+fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("Bearer ") {
+        Some(rest.trim())
+    } else {
+        trimmed.strip_prefix("bearer ").map(str::trim)
+    }
+}
+
+fn require_private_and_enabled(ctx: &HttpContext, addr: SocketAddr) -> Result<(), Response> {
+    let ip = normalize_ip(addr.ip());
+    if !is_private_lan_ip(ip) {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "LAN_FORBIDDEN_ORIGIN",
+            "Connessione rifiutata: consentita solo sulla rete Wi-Fi privata locale.",
+        ));
+    }
+    if !ctx.auth.is_enabled() {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "LAN_DISABLED",
+            "Collegamento Smartphone spento sul PC.",
+        ));
+    }
+    Ok(())
+}
+
+fn require_auth(
+    ctx: &HttpContext,
+    addr: SocketAddr,
+    headers: &HeaderMap,
+) -> Result<AuthorizedSession, Response> {
+    let token = extract_bearer_token(headers);
+    ctx.auth
+        .authorize_bearer(addr.ip(), token)
+        .map_err(auth_error_response)
+}
+
+async fn handle_root_android_only(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+) -> Response {
+    if let Err(resp) = require_private_and_enabled(&ctx, addr) {
+        return resp;
+    }
+    api_error(
+        StatusCode::NOT_FOUND,
+        "ANDROID_COMPANION_ONLY",
+        "Questo indirizzo è riservato all'app companion Android AI Chara-Play (Android 15+).",
+    )
+}
+
+async fn handle_ping(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+) -> Response {
+    if let Err(resp) = require_private_and_enabled(&ctx, addr) {
+        return resp;
+    }
+    Json(json!({
+        "app_name": crate::commands::APP_NAME,
+        "version": env!("CARGO_PKG_VERSION"),
+        "protocol": LAN_PROTOCOL,
+        "min_android_sdk": MIN_ANDROID_SDK,
+        "requires_pin": true,
+        "pin_mode": ctx.auth.pin_mode(),
+        "android_only": true,
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct PairRequest {
+    pin: String,
+    #[serde(default)]
+    device_name: Option<String>,
+    #[serde(default)]
+    android_sdk: Option<u32>,
+}
+
+async fn handle_pair(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    Json(body): Json<PairRequest>,
+) -> Response {
+    match ctx.auth.verify_pin_and_pair(
+        addr.ip(),
+        &body.pin,
+        body.device_name.as_deref(),
+        body.android_sdk,
+    ) {
+        Ok(paired) => {
+            ctx.server.notify_desktop_status();
+            Json(json!({
+                "session_token": paired.session_token,
+                "device_id": paired.device_id,
+                "expires_in_seconds": paired.expires_in_seconds,
+                "server_version": env!("CARGO_PKG_VERSION"),
+                "app_name": crate::commands::APP_NAME,
+                "protocol": LAN_PROTOCOL,
+            }))
+            .into_response()
+        }
+        Err(err) => auth_error_response(err),
+    }
+}
+
+async fn handle_logout(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    if let Some(tok) = extract_bearer_token(&headers) {
+        if let Some(device_id) = ctx.auth.revoke_token(tok) {
+            ctx.events
+                .emit_session_revoked(Some(device_id), "Disconnessione richiesta dallo smartphone.");
+            ctx.server.notify_desktop_status();
+        }
+    }
+    Json(json!({ "logged_out": true })).into_response()
+}
+
+#[derive(Debug, Serialize)]
+struct BootstrapPayload {
+    server_version: String,
+    dual_ai: DualAiInfo,
+    director_enabled: bool,
+    personas: Vec<Persona>,
+    characters: Vec<Character>,
+    scenarios: Vec<Scenario>,
+    stories: Vec<Story>,
+    active_story_id: Option<String>,
+}
+
+async fn handle_bootstrap(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    ctx.server.notify_desktop_status();
+
+    let director_enabled = ctx.db.get_director_enabled().unwrap_or(true);
+    let snap = ctx.orchestrator.status_snapshot();
+    let dual_ai = build_dual_ai_info(director_enabled, Some(&snap));
+    let prefs = ctx.db.get_preferences().unwrap_or_default();
+
+    let personas = match ctx.db.list_personas() {
+        Ok(v) => v,
+        Err(e) => return domain_error_response(e),
+    };
+    let characters = match ctx.db.list_characters() {
+        Ok(v) => v,
+        Err(e) => return domain_error_response(e),
+    };
+    let scenarios = match ctx.db.list_scenarios() {
+        Ok(v) => v,
+        Err(e) => return domain_error_response(e),
+    };
+    let stories = match ctx.db.list_stories() {
+        Ok(v) => v,
+        Err(e) => return domain_error_response(e),
+    };
+
+    Json(BootstrapPayload {
+        server_version: env!("CARGO_PKG_VERSION").to_string(),
+        dual_ai,
+        director_enabled,
+        personas,
+        characters,
+        scenarios,
+        stories,
+        active_story_id: prefs.active_story_id,
+    })
+    .into_response()
+}
+
+async fn handle_ai_status(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let director_enabled = ctx.db.get_director_enabled().unwrap_or(true);
+    let snap = ctx.orchestrator.status_snapshot();
+    let dual_ai = build_dual_ai_info(director_enabled, Some(&snap));
+    Json(json!({
+        "director_enabled": director_enabled,
+        "dual_ai": dual_ai,
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct SetDirectorBody {
+    enabled: bool,
+}
+
+async fn handle_set_director(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Json(body): Json<SetDirectorBody>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    if let Err(e) = ctx.db.set_director_enabled(body.enabled) {
+        return domain_error_response(e);
+    }
+    ctx.orchestrator.sync_metadata();
+    let snap = ctx.orchestrator.status_snapshot();
+    let dual_ai = build_dual_ai_info(body.enabled, Some(&snap));
+    ctx.events.emit_ai_status(dual_ai.clone());
+    ctx.events.emit_stories_changed("director_toggled");
+    Json(json!({
+        "director_enabled": body.enabled,
+        "dual_ai": dual_ai,
+    }))
+    .into_response()
+}
+
+async fn handle_list_stories(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    match ctx.db.list_stories() {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_create_story(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Json(input): Json<StoryCreateInput>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    match ctx.db.create_story(input) {
+        Ok(story) => {
+            ctx.events.emit_story_updated(&story.id, "story_created");
+            Json(story).into_response()
+        }
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_get_story(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    match ctx.db.get_story(&id) {
+        Ok(story) => Json(story).into_response(),
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_delete_story(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let res: Result<DeleteResult, String> = ctx.db.delete_story(&id);
+    match res {
+        Ok(del) => {
+            ctx.events.emit_stories_changed("story_deleted");
+            Json(del).into_response()
+        }
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_patch_story_settings(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(patch): Json<StorySettingsPatch>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    match ctx.db.update_story_settings(&id, patch) {
+        Ok(story) => {
+            ctx.events.emit_story_updated(&id, "settings_updated");
+            Json(story).into_response()
+        }
+        Err(e) => domain_error_response(e),
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct StartStoryLanBody {
+    #[serde(default)]
+    target_character_id: Option<String>,
+    #[serde(default)]
+    use_simulation: Option<bool>,
+}
+
+async fn handle_start_story(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<StartStoryLanBody>>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let req = body.map(|b| b.0).unwrap_or_default();
+    match start_story_with_ai_shared(
+        Arc::clone(&ctx.db),
+        Arc::clone(&ctx.orchestrator),
+        Arc::clone(&ctx.events),
+        &id,
+        req.target_character_id.as_deref(),
+        req.use_simulation,
+    ) {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_send_message(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<SendMessageInput>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    match send_chat_message_shared(
+        Arc::clone(&ctx.db),
+        Arc::clone(&ctx.orchestrator),
+        Arc::clone(&ctx.events),
+        &id,
+        input,
+    ) {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => domain_error_response(e),
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RegenerateLanBody {
+    #[serde(default)]
+    use_simulation: Option<bool>,
+}
+
+async fn handle_regenerate_message(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path((id, msg_id)): Path<(String, String)>,
+    body: Option<Json<RegenerateLanBody>>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let req = body.map(|b| b.0).unwrap_or_default();
+    match regenerate_chat_variant_shared(
+        Arc::clone(&ctx.db),
+        Arc::clone(&ctx.orchestrator),
+        Arc::clone(&ctx.events),
+        &id,
+        &msg_id,
+        req.use_simulation,
+    ) {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => domain_error_response(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct EditMessageBody {
+    content: String,
+}
+
+async fn handle_edit_message(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path((id, msg_id)): Path<(String, String)>,
+    Json(body): Json<EditMessageBody>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let res: Result<Message, String> = ctx.db.edit_message(&id, &msg_id, &body.content);
+    match res {
+        Ok(msg) => {
+            ctx.events.emit_story_updated(&id, "message_edited");
+            Json(msg).into_response()
+        }
+        Err(e) => domain_error_response(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SetVariantBody {
+    variant_index: usize,
+}
+
+async fn handle_set_message_variant(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path((id, msg_id)): Path<(String, String)>,
+    Json(body): Json<SetVariantBody>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    match ctx.db.set_message_variant(&id, &msg_id, body.variant_index) {
+        Ok(msg) => {
+            ctx.events.emit_story_updated(&id, "variant_switched");
+            Json(msg).into_response()
+        }
+        Err(e) => domain_error_response(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct RewindBody {
+    message_id: String,
+}
+
+async fn handle_rewind_story(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<RewindBody>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    match ctx.db.rewind_story(&id, &body.message_id) {
+        Ok(story) => {
+            ctx.events.emit_story_updated(&id, "story_rewound");
+            Json(story).into_response()
+        }
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_stop_story(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let stopped = ctx.orchestrator.request_stop_generation(&id);
+    Json(json!({ "stopped": stopped })).into_response()
+}
+
+async fn handle_update_memory(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<MemoryUpdateInput>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let res: Result<StoryMemory, String> = ctx.db.update_memory(&id, input);
+    match res {
+        Ok(mem) => {
+            ctx.events.emit_story_updated(&id, "memory_updated");
+            Json(mem).into_response()
+        }
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_list_lorebook(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let res: Result<Vec<LorebookEntry>, String> = ctx.db.list_lorebook(&id);
+    match res {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_create_lorebook(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<LorebookInput>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    match ctx.db.create_lorebook_entry(&id, input) {
+        Ok(entry) => {
+            ctx.events.emit_story_updated(&id, "lorebook_updated");
+            Json(entry).into_response()
+        }
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_update_lorebook(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path((id, entry_id)): Path<(String, String)>,
+    Json(input): Json<LorebookInput>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    match ctx.db.update_lorebook_entry(&id, &entry_id, input) {
+        Ok(entry) => {
+            ctx.events.emit_story_updated(&id, "lorebook_updated");
+            Json(entry).into_response()
+        }
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_delete_lorebook(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path((id, entry_id)): Path<(String, String)>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    match ctx.db.delete_lorebook_entry(&id, &entry_id) {
+        Ok(del) => {
+            ctx.events.emit_story_updated(&id, "lorebook_updated");
+            Json(del).into_response()
+        }
+        Err(e) => domain_error_response(e),
+    }
+}
+
+fn hub_event_to_sse(ev: HubEvent, my_device_id: &str) -> Option<(Event, bool)> {
+    match ev {
+        HubEvent::ChatStream(chat) => {
+            let data = serde_json::to_string(&chat).unwrap_or_else(|_| "{}".to_string());
+            Some((Event::default().event("chat_stream").data(data), false))
+        }
+        HubEvent::StoryUpdated { story_id, reason } => {
+            let data = json!({ "story_id": story_id, "reason": reason }).to_string();
+            Some((Event::default().event("story_updated").data(data), false))
+        }
+        HubEvent::StoriesChanged { reason } => {
+            let data = json!({ "reason": reason }).to_string();
+            Some((Event::default().event("stories_changed").data(data), false))
+        }
+        HubEvent::AiStatus(info) => {
+            let data = serde_json::to_string(&info).unwrap_or_else(|_| "{}".to_string());
+            Some((Event::default().event("ai_status").data(data), false))
+        }
+        HubEvent::SessionRevoked { device_id, reason } => {
+            let applies = device_id.as_deref().map(|d| d == my_device_id).unwrap_or(true);
+            if !applies {
+                return None;
+            }
+            let data = json!({ "reason": reason }).to_string();
+            Some((Event::default().event("session_revoked").data(data), true))
+        }
+    }
+}
+
+async fn handle_sse_events(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+) -> Response {
+    let session = match require_auth(&ctx, addr, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+
+    let rx = ctx.events.subscribe();
+    let device_id = session.device_id.clone();
+
+    let stream = stream::unfold(
+        (rx, device_id, false),
+        |(mut rx, dev_id, closed)| async move {
+            if closed {
+                return None;
+            }
+            loop {
+                match rx.recv().await {
+                    Ok(ev) => {
+                        if let Some((sse_ev, should_close)) = hub_event_to_sse(ev, &dev_id) {
+                            return Some((
+                                Ok::<Event, Infallible>(sse_ev),
+                                (rx, dev_id, should_close),
+                            ));
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        let resync = Event::default()
+                            .event("stories_changed")
+                            .data(json!({ "reason": "resync" }).to_string());
+                        return Some((Ok::<Event, Infallible>(resync), (rx, dev_id, false)));
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        },
+    );
+
+    Sse::new(stream)
+        .keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("ping"),
+        )
+        .into_response()
+}
+
+pub fn json_value_or_empty(v: Value) -> Value {
+    v
+}

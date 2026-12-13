@@ -1,6 +1,6 @@
 [package]
 name = "ai_chara_play"
-version = "2.0.0"
+version = "2.1.0-rc.4"
 description = "AI Chara-Play — Applicazione desktop nativa portatile per roleplay narrativo con Doppia AI locale"
 authors = ["Luca Maiolini"]
 edition = "2021"
@@ -28,12 +28,20 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 futures-util = "0.3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.11"
+axum = { version = "0.7", features = ["json"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+getrandom = "0.2"
+subtle = "2.6"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
     "Win32_System_JobObjects",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

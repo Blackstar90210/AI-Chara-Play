@@ -84,6 +84,11 @@
     modelsFilter: "all",
     modelDownloads: {},
     deletingModelIds: {},
+    startingRoles: {
+      actor: false,
+      director: false
+    },
+    activatingModelKey: null,
     importForm: {
       filePath: "",
       role: "actor",
@@ -119,6 +124,11 @@
       selectedCharIds: [],
       errorMsg: ""
     },
+    lanStatus: null,
+    lanBusy: false,
+    lanManualPortDraft: "8780",
+    lanCustomPinDraft: "",
+    lanErrorMsg: "",
     eventsBound: false,
     editorSubmitHandler: null,
     editorDeleteHandler: null,
@@ -321,7 +331,23 @@
   }
 
   function getDualAiState() {
-    return (state.appInfo && state.appInfo.dual_ai) || {};
+    var base = Object.assign({}, (state.appInfo && state.appInfo.dual_ai) || {});
+    if (state.startingRoles && state.startingRoles.actor && base.actor_status !== "ready") {
+      base.actor_status = "starting";
+      base.actor_status_message = "Caricamento modello in GPU VRAM in corso…";
+    }
+    if (state.startingRoles && state.startingRoles.director && base.director_status !== "ready") {
+      base.director_status = "starting";
+      base.director_status_message = "Caricamento modello in RAM/CPU in corso…";
+    }
+    return base;
+  }
+
+  function makeSpinnerNodes(label) {
+    return [
+      el("span", { className: "btn-spinner", attrs: { "aria-hidden": "true" } }),
+      doc.createTextNode(label)
+    ];
   }
 
   function isActorReady() {
@@ -437,6 +463,9 @@
     if (status === "ready") {
       return "dot dot-ok";
     }
+    if (status === "starting") {
+      return "dot dot-starting";
+    }
     if (status === "error") {
       return "dot dot-danger";
     }
@@ -449,6 +478,9 @@
   function statusPillClass(status) {
     if (status === "ready") {
       return "pill pill-sm pill-ok";
+    }
+    if (status === "starting") {
+      return "pill pill-sm pill-accent";
     }
     if (status === "error") {
       return "pill pill-sm pill-danger";
@@ -812,6 +844,25 @@
       return;
     }
 
+    var dualState = getDualAiState();
+    var anyStarting = Boolean(
+      dualState.actor_status === "starting" ||
+      dualState.director_status === "starting"
+    );
+
+    if (anyStarting) {
+      if (modelsDot) {
+        modelsDot.className = "dot dot-starting";
+      }
+      if (modelsLabel) {
+        modelsLabel.textContent = "Avvio AI…";
+      }
+      if (modelsBtn) {
+        modelsBtn.title = "Caricamento modello AI in corso…";
+      }
+      return;
+    }
+
     if (modelsDot) {
       modelsDot.className = actorReady ? "dot dot-ok" : "dot dot-warn";
     }
@@ -820,7 +871,7 @@
     }
     if (modelsBtn) {
       modelsBtn.title = actorReady
-        ? "AI Attore pronta: " + ((getDualAiState().actor_model_name) || (actorModel && actorModel.name) || "Modello attivo")
+        ? "AI Attore pronta: " + (dualState.actor_model_name || (actorModel && actorModel.name) || "Modello attivo")
         : "Apri Gestore Modelli AI (.gguf) e Motore Locale";
     }
   }
@@ -828,7 +879,7 @@
   function renderAppAndMigrationInfo() {
     var info = state.appInfo || {};
     var mig = state.migration || info.migration || {};
-    var version = info.version ? String(info.version) : "2.0.0";
+    var version = info.version ? String(info.version) : "2.1.0-rc.4";
     var versionLabel = version.charAt(0) === "v" ? version : "v" + version;
     var isNative = Boolean(!info._is_fallback && api() && api().isTauriRuntime());
 
@@ -842,6 +893,7 @@
 
     updateModelsButtonState();
     updateUpdatesButtonState();
+    updateLanTopbarButton();
 
     // Stato compatto migrazione / SQLite nella colonna Archivio
     var migStatus = mig.status || "ready_v2";
@@ -1815,10 +1867,9 @@
       } else if (actorStatus === "starting") {
         actorActionButtons.push(el("button", {
           type: "button",
-          className: "btn btn-xs",
-          text: "Avvio…",
+          className: "btn btn-xs btn-soft",
           disabled: true
-        }));
+        }, makeSpinnerNodes("Avvio in corso…")));
         actorActionButtons.push(el("button", {
           type: "button",
           className: "btn btn-xs btn-ghost",
@@ -1860,10 +1911,9 @@
         } else if (directorStatus === "starting") {
           directorActionButtons.push(el("button", {
             type: "button",
-            className: "btn btn-xs",
-            text: "Avvio…",
+            className: "btn btn-xs btn-soft",
             disabled: true
-          }));
+          }, makeSpinnerNodes("Avvio in corso…")));
           directorActionButtons.push(el("button", {
             type: "button",
             className: "btn btn-xs btn-ghost",
@@ -1896,7 +1946,7 @@
             text: actorStatus === "ready" ? "Attore Pronto" : formatAiStatusLabel(actorStatus)
           })
         ]),
-        el("div", { className: "ai-slot" }, [
+        el("div", { className: "ai-slot" + (actorStatus === "starting" ? " is-starting" : "") }, [
           el("div", { className: "ai-slot-top" }, [
             el("span", { className: "ai-slot-name", text: "AI Attore (GPU VRAM)" }),
             el("span", { className: statusDotClass(actorStatus), attrs: { "aria-hidden": "true" } })
@@ -1904,11 +1954,14 @@
           el("span", { className: "ai-slot-device", text: gpuSummary }),
           el("span", {
             className: "ai-slot-phase",
-            text: "Modello: " + actorModelLabel + (actorVramEst ? " (~" + actorVramEst + " VRAM)" : "")
+            text: actorStatus === "starting"
+              ? "Caricamento modello in GPU VRAM in corso… (attendi qualche secondo)"
+              : ("Modello: " + actorModelLabel + (actorVramEst ? " (~" + actorVramEst + " VRAM)" : ""))
           }),
+          actorStatus === "starting" ? el("div", { className: "ai-loading-bar" }, [el("span")]) : null,
           el("div", { className: "ai-slot-actions" }, actorActionButtons)
         ]),
-        el("div", { className: "ai-slot" }, [
+        el("div", { className: "ai-slot" + (directorStatus === "starting" ? " is-starting" : "") }, [
           el("div", { className: "switch-row" }, [
             el("div", { className: "stack-sm" }, [
               el("div", { className: "row-inline" }, [
@@ -1924,10 +1977,13 @@
           ]),
           el("span", {
             className: "ai-slot-phase",
-            text: state.directorEnabled
-              ? ("Modello: " + directorModelLabel + (directorRamEst ? " (~" + directorRamEst + " RAM)" : ""))
-              : "Disattivata nelle preferenze locali"
+            text: !state.directorEnabled
+              ? "Disattivata nelle preferenze locali"
+              : (directorStatus === "starting"
+                ? "Caricamento modello in RAM/CPU in corso… (attendi qualche secondo)"
+                : ("Modello: " + directorModelLabel + (directorRamEst ? " (~" + directorRamEst + " RAM)" : "")))
           }),
+          directorStatus === "starting" ? el("div", { className: "ai-loading-bar" }, [el("span")]) : null,
           directorActionButtons.length > 0 ? el("div", { className: "ai-slot-actions" }, directorActionButtons) : null
         ]),
         el("label", { className: "checkbox-row" }, [
@@ -2275,21 +2331,51 @@
     }
   }
 
-  async function handleStartAiRole(role) {
+  async function runRoleStartTransition(role, restartFirst) {
+    if (state.startingRoles[role]) {
+      return;
+    }
+    var roleLabel = role === "director" ? "AI Regista (RAM)" : "AI Attore (GPU VRAM)";
+    state.startingRoles[role] = true;
+    renderAll();
+    if (isModalOpen("modalModels")) {
+      renderModelsModalSections();
+    }
+    showToast((restartFirst ? "Riavvio " : "Avvio ") + roleLabel + " in corso… caricamento del modello.");
+
     try {
-      await api().startAiRole(role);
+      if (restartFirst) {
+        await api().stopAiRole(role);
+      }
+      var snap = await api().startAiRole(role);
+      state.startingRoles[role] = false;
       await refreshAiRuntimeAndCatalog();
       renderAll();
       if (isModalOpen("modalModels")) {
         renderModelsModalSections();
       }
-      showToast(role === "director" ? "AI Regista (RAM) avviata e pronta." : "AI Attore (GPU VRAM) avviata e pronta.");
+      if (snap && snap.status === "ready") {
+        showToast(roleLabel + (restartFirst ? " riavviata e pronta." : " avviata e pronta."));
+      } else {
+        showToast((snap && snap.status_message) || ("Impossibile avviare " + roleLabel + "."));
+      }
     } catch (err) {
+      state.startingRoles[role] = false;
+      await refreshAiRuntimeAndCatalog().catch(function () {});
+      renderAll();
+      if (isModalOpen("modalModels")) {
+        renderModelsModalSections();
+      }
       showToast(getErrorMessage(err));
     }
   }
 
+  async function handleStartAiRole(role) {
+    return runRoleStartTransition(role, false);
+  }
+
   async function handleStopAiRole(role) {
+    state.startingRoles[role] = false;
     try {
       await api().stopAiRole(role);
       await refreshAiRuntimeAndCatalog();
@@ -2304,18 +2390,7 @@
   }
 
   async function handleRestartAiRole(role) {
-    try {
-      await api().stopAiRole(role);
-      await api().startAiRole(role);
-      await refreshAiRuntimeAndCatalog();
-      renderAll();
-      if (isModalOpen("modalModels")) {
-        renderModelsModalSections();
-      }
-      showToast(role === "director" ? "AI Regista (RAM) riavviata." : "AI Attore (GPU VRAM) riavviata.");
-    } catch (err) {
-      showToast(getErrorMessage(err));
-    }
+    return runRoleStartTransition(role, true);
   }
 
   function scrollNarrativeToBottomIfNear(forceScroll) {
@@ -3988,24 +4063,38 @@
       var canDirector = m.role === "director" || m.role === "both";
 
       if (canActor) {
-        if (isActiveActor) {
+        if (state.activatingModelKey === m.id + ":actor" || (isActiveActor && dual.actor_status === "starting")) {
+          actions.push(el("button", {
+            type: "button",
+            className: "btn btn-sm btn-soft",
+            disabled: true
+          }, makeSpinnerNodes("Avvio Attore…")));
+        } else if (isActiveActor) {
           actions.push(el("span", { className: "pill pill-sm pill-ok", text: "✓ Attivo come Attore" }));
         } else {
           actions.push(el("button", {
             type: "button",
             className: "btn btn-sm btn-primary",
+            disabled: Boolean(state.startingRoles.actor || state.activatingModelKey),
             text: "Attiva come Attore",
             onClick: function () { handleActivateModel(m.id, "actor"); }
           }));
         }
       }
       if (canDirector) {
-        if (isActiveDirector) {
+        if (state.activatingModelKey === m.id + ":director" || (isActiveDirector && dual.director_status === "starting")) {
+          actions.push(el("button", {
+            type: "button",
+            className: "btn btn-sm btn-soft",
+            disabled: true
+          }, makeSpinnerNodes("Avvio Regista…")));
+        } else if (isActiveDirector) {
           actions.push(el("span", { className: "pill pill-sm pill-ok", text: "✓ Attivo come Regista" }));
         } else {
           actions.push(el("button", {
             type: "button",
             className: "btn btn-sm btn-primary",
+            disabled: Boolean(state.startingRoles.director || state.activatingModelKey),
             text: "Attiva come Regista",
             onClick: function () { handleActivateModel(m.id, "director"); }
           }));
@@ -4349,16 +4438,41 @@
   }
 
   async function handleActivateModel(modelId, role) {
+    if (state.startingRoles[role] || state.activatingModelKey) {
+      return;
+    }
+    var roleLabel = role === "director" ? "AI Regista (RAM)" : "AI Attore (GPU VRAM)";
+    state.startingRoles[role] = true;
+    state.activatingModelKey = modelId + ":" + role;
+    renderAll();
+    if (isModalOpen("modalModels")) {
+      renderModelsModalSections();
+    }
+    showToast("Attivazione e caricamento " + roleLabel + " in corso…");
     try {
-      await api().activateModel(modelId, role);
+      var res = await api().activateModel(modelId, role);
+      state.startingRoles[role] = false;
+      state.activatingModelKey = null;
       await refreshAiRuntimeAndCatalog();
       renderAll();
       if (isModalOpen("modalModels")) {
-        renderModelsHardwareBanner();
-        renderModelsCatalogSection();
+        renderModelsModalSections();
       }
-      showToast(role === "director" ? "Modello attivato per l'AI Regista (RAM)." : "Modello attivato per l'AI Attore (GPU VRAM).");
+      if (res && res.instance_status === "ready") {
+        showToast(roleLabel + " attivata e pronta.");
+      } else if (res && res.status_message) {
+        showToast("Modello attivato · " + res.status_message);
+      } else {
+        showToast("Modello attivato per " + roleLabel + ".");
+      }
     } catch (err) {
+      state.startingRoles[role] = false;
+      state.activatingModelKey = null;
+      await refreshAiRuntimeAndCatalog().catch(function () {});
+      renderAll();
+      if (isModalOpen("modalModels")) {
+        renderModelsModalSections();
+      }
       showToast(getErrorMessage(err));
     }
   }
@@ -4560,6 +4674,9 @@
     if (st === "up_to_date") {
       return { pillClass: "pill pill-sm pill-ok", label: "Aggiornato" };
     }
+    if (st === "rate_limited") {
+      return { pillClass: "pill pill-sm pill-warn", label: "Limite richieste GitHub" };
+    }
     if (st === "private_or_unavailable" || st === "network_error" || st === "offline" || st === "unavailable" || st === "error") {
       return { pillClass: "pill pill-sm pill-warn", label: "Repository privata / non raggiungibile" };
     }
@@ -4650,8 +4767,14 @@
       var res = await api().downloadGithubUpdate(tag || null);
       if (res && typeof res === "object") {
         var existing = uState.githubJob || {};
-        uState.githubJob = Object.assign({}, existing, res, {
-          status: res.status || existing.status || "downloading"
+        var alreadyProgressed = existing.status === "ready" ||
+          existing.status === "verifying" ||
+          Number(existing.percent || 0) > 0;
+        uState.githubJob = Object.assign({}, res, existing, {
+          job_id: res.job_id || existing.job_id || null,
+          tag: res.tag || existing.tag || null,
+          version: res.version || existing.version || "",
+          status: alreadyProgressed ? existing.status : (res.status || existing.status || "downloading")
         });
       }
       updateUpdatesButtonState();
@@ -4901,7 +5024,7 @@
     clearNode(body);
 
     var uState = state.updateState;
-    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.0.0");
+    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.1.0-rc.4");
     var upd = uState.updatesInfo || {
       app_name: "AI Chara-Play",
       current_version: currentVer,
@@ -4999,17 +5122,29 @@
         ]));
       }
       onlineChildren.push(el("div", { className: "update-detail-box update-detail-box-ok" }, relBoxChildren));
-    } else if (remoteReleases.length > 0 && !ghJob) {
-      var downloadableRel = remoteReleases.find(function (r) { return Boolean(r && (r.download_url || r.tag)); });
-      if (downloadableRel && upd.status !== "up_to_date") {
-        onlineChildren.push(el("div", { className: "row-wrap" }, [
-          el("button", {
-            type: "button",
-            className: "btn btn-sm btn-soft",
-            disabled: Boolean(uState.isApplying),
-            text: "Scarica e verifica (SHA-256)",
-            onClick: function () { handleDownloadGithubUpdate(downloadableRel.tag || downloadableRel.version || null); }
-          })
+    } else if (remoteReleases.length > 0 && (!ghJob || (!isGithubJobActive(ghJob) && ghJob.status !== "ready"))) {
+      var newerPreview = remoteReleases.find(function (r) {
+        if (!r || !r.download_url) { return false; }
+        var rv = stripVersionPrefix(r.version || r.tag || "");
+        return rv && compareVersions(rv, installedVer) === 1;
+      });
+      if (newerPreview) {
+        var prevVer = stripVersionPrefix(newerPreview.version || newerPreview.tag || "");
+        var prevSize = newerPreview.download_size_mb || newerPreview.size_mb;
+        onlineChildren.push(el("div", { className: "update-detail-box" }, [
+          el("div", { className: "row-between" }, [
+            el("strong", { text: "Versione di anteprima disponibile: v" + prevVer }),
+            newerPreview.published_at ? el("span", { className: "help-note", text: newerPreview.published_at }) : null
+          ]),
+          el("div", { className: "row-wrap" }, [
+            el("button", {
+              type: "button",
+              className: "btn btn-sm btn-soft",
+              disabled: Boolean(uState.isApplying),
+              text: "Scarica e verifica (SHA-256)" + (prevSize ? " (" + prevSize + " MB)" : ""),
+              onClick: function () { handleDownloadGithubUpdate(newerPreview.tag || ("v" + prevVer)); }
+            })
+          ])
         ]));
       }
     }
@@ -5232,6 +5367,441 @@
     if (btnPickFooter) {
       btnPickFooter.disabled = Boolean(uState.isApplying || uState.isInspectingZip);
     }
+  }
+
+  /* ========================================================================
+     Fase 5 — Finestra Collega Smartphone Android (QR + PIN + Porta Auto/Manuale)
+     ======================================================================== */
+  function updateLanTopbarButton() {
+    var lan = state.lanStatus;
+    var dot = byId("lanBtnDot");
+    var label = byId("lanBtnLabel");
+    var btn = byId("btnOpenLan");
+    var enabled = Boolean(lan && lan.enabled && lan.running);
+    var sessions = lan && Number(lan.active_sessions || 0);
+
+    if (dot) {
+      dot.className = enabled ? "dot dot-ok" : "dot";
+    }
+    if (label) {
+      if (enabled && sessions > 0) {
+        label.textContent = "Smartphone (" + sessions + ")";
+      } else if (enabled) {
+        label.textContent = "Smartphone ON";
+      } else {
+        label.textContent = "Smartphone";
+      }
+    }
+    if (btn) {
+      btn.title = enabled
+        ? "Wi-Fi locale attivo su porta " + lan.active_port + " (" + sessions + " collegati)"
+        : "Collega Smartphone Android 15+ sulla rete Wi-Fi locale (QR + PIN)";
+    }
+  }
+
+  async function refreshLanStatus() {
+    if (!api() || typeof api().getLanStatus !== "function") {
+      return null;
+    }
+    var status = await api().getLanStatus();
+    state.lanStatus = status;
+    if (status && status.manual_port) {
+      state.lanManualPortDraft = String(status.manual_port);
+    }
+    updateLanTopbarButton();
+    if (isModalOpen("modalLan")) {
+      renderLanModalBody();
+    }
+    return status;
+  }
+
+  async function openLanModal() {
+    state.lanErrorMsg = "";
+    openModal("modalLan");
+    try {
+      await refreshLanStatus();
+    } catch (err) {
+      state.lanErrorMsg = getErrorMessage(err);
+      renderLanModalBody();
+    }
+  }
+
+  async function handleToggleLanEnabled(nextEnabled) {
+    if (!api() || state.lanBusy) {
+      return;
+    }
+    state.lanBusy = true;
+    state.lanErrorMsg = "";
+    renderLanModalBody();
+    try {
+      state.lanStatus = await api().setLanEnabled(Boolean(nextEnabled));
+      updateLanTopbarButton();
+      showToast(nextEnabled
+        ? "Collegamento Wi-Fi locale attivato su porta " + state.lanStatus.active_port + "."
+        : "Collegamento Wi-Fi locale spento.");
+    } catch (err) {
+      state.lanErrorMsg = getErrorMessage(err);
+      showToast(state.lanErrorMsg);
+    } finally {
+      state.lanBusy = false;
+      renderLanModalBody();
+    }
+  }
+
+  async function handleSetLanPortMode(mode, manualPortVal) {
+    if (!api() || state.lanBusy) {
+      return;
+    }
+    var parsedPort = null;
+    if (mode === "manual") {
+      var raw = String(manualPortVal != null ? manualPortVal : state.lanManualPortDraft || "").trim();
+      var num = parseInt(raw, 10);
+      if (isNaN(num) || num < 1024 || num > 65535) {
+        state.lanErrorMsg = "Inserisci una porta valida compresa tra 1024 e 65535 (es. 8780).";
+        renderLanModalBody();
+        return;
+      }
+      parsedPort = num;
+      state.lanManualPortDraft = String(num);
+    }
+
+    state.lanBusy = true;
+    state.lanErrorMsg = "";
+    renderLanModalBody();
+    try {
+      state.lanStatus = await api().setLanPortConfig(mode, parsedPort);
+      updateLanTopbarButton();
+      showToast(mode === "auto"
+        ? "Impostata Porta Automatica."
+        : "Impostata Porta Manuale: " + state.lanStatus.manual_port + ".");
+    } catch (err) {
+      state.lanErrorMsg = getErrorMessage(err);
+      showToast(state.lanErrorMsg);
+    } finally {
+      state.lanBusy = false;
+      renderLanModalBody();
+    }
+  }
+
+  async function handleRegenerateLanPin(customPin) {
+    if (!api() || state.lanBusy) {
+      return;
+    }
+    state.lanBusy = true;
+    state.lanErrorMsg = "";
+    renderLanModalBody();
+    try {
+      state.lanStatus = await api().regenerateLanPin(customPin || null);
+      if (customPin) {
+        state.lanCustomPinDraft = "";
+      }
+      updateLanTopbarButton();
+      showToast("PIN aggiornato: le vecchie sessioni smartphone sono state scollegate.");
+    } catch (err) {
+      state.lanErrorMsg = getErrorMessage(err);
+      showToast(state.lanErrorMsg);
+    } finally {
+      state.lanBusy = false;
+      renderLanModalBody();
+    }
+  }
+
+  function renderLanModalBody() {
+    var body = byId("modalLanBody");
+    if (!body) {
+      return;
+    }
+    clearNode(body);
+
+    var lan = state.lanStatus;
+    if (!lan) {
+      body.appendChild(el("p", { className: "help-note", text: "Caricamento stato rete locale…" }));
+      return;
+    }
+
+    var isOn = Boolean(lan.enabled && lan.running);
+    setText(
+      "lanFooterSummary",
+      isOn
+        ? "Attivo su " + lan.lan_url + " · " + (lan.active_sessions || 0) + " smartphone collegati"
+        : "Collegamento Wi-Fi spento (nessuna porta aperta)"
+    );
+
+    if (state.lanErrorMsg || lan.last_error) {
+      body.appendChild(el("div", { className: "update-detail-box update-detail-box-warn" }, [
+        el("p", { className: "help-note", text: state.lanErrorMsg || lan.last_error })
+      ]));
+    }
+
+    // 1. Interruttore principale ON / OFF
+    body.appendChild(el("section", {
+      className: "lan-hero-card" + (isOn ? " lan-hero-active" : "")
+    }, [
+      el("div", { className: "col-grow stack-sm" }, [
+        el("div", { className: "row-wrap" }, [
+          el("span", { className: "list-item-title", text: isOn ? "Collegamento Wi-Fi ATTIVO" : "Collegamento Wi-Fi SPENTO" }),
+          el("span", {
+            className: "pill pill-sm " + (isOn ? "pill-ok" : ""),
+            text: isOn ? "Porta " + lan.active_port : "Sicuro offline"
+          })
+        ]),
+        el("p", {
+          className: "help-note",
+          text: isOn
+            ? "Solo l'app companion Android (Android 15+) sulla tua rete Wi-Fi privata può collegarsi con QR + PIN."
+            : "All'avvio del PC il collegamento è sempre spento. Attivalo solo quando vuoi usare AI Chara-Play dal telefono."
+        })
+      ]),
+      el("button", {
+        id: "btnToggleLanServer",
+        type: "button",
+        className: isOn ? "btn btn-danger" : "btn btn-primary",
+        disabled: state.lanBusy,
+        text: isOn ? "Spegni collegamento" : "Attiva collegamento",
+        onClick: function () {
+          handleToggleLanEnabled(!isOn);
+        }
+      })
+    ]));
+
+    // 2. Scelta Porta Automatica / Porta Manuale + Scheda di rete
+    var isManualPort = lan.port_mode === "manual";
+    var portChildren = [
+      el("div", { className: "panel-heading" }, [
+        el("h3", { className: "panel-title", text: "Porta di rete Wi-Fi locale" }),
+        el("span", {
+          className: "pill pill-sm",
+          text: isManualPort ? "Manuale: " + lan.manual_port : "Automatica (" + lan.active_port + ")"
+        })
+      ]),
+      el("div", { className: "lan-port-toggle-group" }, [
+        el("button", {
+          id: "btnLanPortAuto",
+          type: "button",
+          className: "lan-port-btn" + (!isManualPort ? " active" : ""),
+          disabled: state.lanBusy,
+          text: "Porta Automatica",
+          onClick: function () {
+            handleSetLanPortMode("auto", null);
+          }
+        }),
+        el("button", {
+          id: "btnLanPortManual",
+          type: "button",
+          className: "lan-port-btn" + (isManualPort ? " active" : ""),
+          disabled: state.lanBusy,
+          text: "Porta Manuale",
+          onClick: function () {
+            if (!isManualPort) {
+              handleSetLanPortMode("manual", state.lanManualPortDraft || lan.manual_port || 8780);
+            }
+          }
+        })
+      ])
+    ];
+
+    if (isManualPort) {
+      var portInput = el("input", {
+        id: "inputLanManualPort",
+        type: "number",
+        className: "input col-grow",
+        value: state.lanManualPortDraft || String(lan.manual_port || 8780),
+        placeholder: "8780",
+        attrs: { min: "1024", max: "65535" }
+      });
+      portInput.addEventListener("input", function (ev) {
+        state.lanManualPortDraft = ev.target.value;
+      });
+      portChildren.push(el("div", { className: "row-inline mt-sm" }, [
+        portInput,
+        el("button", {
+          id: "btnApplyLanManualPort",
+          type: "button",
+          className: "btn btn-soft",
+          disabled: state.lanBusy,
+          text: "Applica porta",
+          onClick: function () {
+            handleSetLanPortMode("manual", state.lanManualPortDraft);
+          }
+        })
+      ]));
+    } else {
+      portChildren.push(el("p", {
+        className: "help-note",
+        text: "In modalità automatica AI Chara-Play sceglie la porta 8780 (o la prima porta libera disponibile se occupata)."
+      }));
+    }
+
+    if (Array.isArray(lan.interfaces) && lan.interfaces.length > 0) {
+      var ifaceSelect = el("select", { id: "selectLanInterface", className: "select", disabled: state.lanBusy });
+      lan.interfaces.forEach(function (iface) {
+        var opt = el("option", {
+          value: iface.ip,
+          selected: iface.ip === lan.selected_interface_ip,
+          text: iface.name + " (" + iface.ip + ")" + (iface.kind === "virtual" ? " — virtuale" : "")
+        });
+        ifaceSelect.appendChild(opt);
+      });
+      ifaceSelect.addEventListener("change", async function (ev) {
+        try {
+          state.lanStatus = await api().setLanInterface(ev.target.value);
+          renderLanModalBody();
+        } catch (err) {
+          showToast(getErrorMessage(err));
+        }
+      });
+      portChildren.push(el("div", { className: "field mt-sm" }, [
+        el("label", { className: "field-label", htmlFor: "selectLanInterface", text: "Scheda di rete per il QR Code" }),
+        ifaceSelect
+      ]));
+    }
+
+    body.appendChild(el("section", { className: "panel-card" }, portChildren));
+
+    // 3. QR Code e PIN
+    var qrImgSrc = lan.qr_svg
+      ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(lan.qr_svg)
+      : "";
+    var customPinInput = el("input", {
+      id: "inputLanCustomPin",
+      type: "text",
+      className: "input col-grow",
+      value: state.lanCustomPinDraft,
+      placeholder: "PIN fisso a 6 cifre (opzionale)",
+      attrs: { maxlength: "6", inputmode: "numeric" }
+    });
+    customPinInput.addEventListener("input", function (ev) {
+      state.lanCustomPinDraft = ev.target.value;
+    });
+
+    body.appendChild(el("section", { className: "panel-card" }, [
+      el("div", { className: "panel-heading" }, [
+        el("h3", { className: "panel-title", text: "Abbinamento Smartphone (QR Code + PIN)" }),
+        el("span", { className: "pill pill-sm", text: "Solo Android 15+" })
+      ]),
+      el("div", { className: "lan-grid" }, [
+        el("div", { className: "lan-qr-card" }, [
+          qrImgSrc
+            ? el("div", { className: "lan-qr-frame" }, [
+                el("img", {
+                  className: "lan-qr-img",
+                  attrs: { src: qrImgSrc, alt: "QR Code collegamento AI Chara-Play" }
+                })
+              ])
+            : el("p", { className: "help-note", text: "QR non disponibile" }),
+          el("p", { className: "help-note", text: "Inquadra dall'app Android (non contiene il PIN)." })
+        ]),
+        el("div", { className: "stack-md" }, [
+          el("div", { className: "lan-pin-box" }, [
+            el("div", { className: "stack-sm" }, [
+              el("span", {
+                className: "help-note",
+                text: lan.pin_mode === "custom" ? "PIN personalizzato" : "PIN temporaneo di accesso"
+              }),
+              el("span", { id: "lanPinDisplay", className: "lan-pin-digits", text: lan.pin_display || "---" })
+            ]),
+            el("button", {
+              id: "btnRegenerateLanPin",
+              type: "button",
+              className: "btn btn-sm",
+              disabled: state.lanBusy,
+              text: "Rigenera PIN",
+              onClick: function () {
+                handleRegenerateLanPin(null);
+              }
+            })
+          ]),
+          el("div", { className: "stack-sm" }, [
+            el("span", { className: "field-label", text: "Indirizzo manuale (se non usi la fotocamera)" }),
+            el("div", { className: "row-inline" }, [
+              el("div", { className: "lan-url-mono col-grow", text: lan.lan_url }),
+              el("button", {
+                type: "button",
+                className: "btn btn-sm",
+                text: "Copia",
+                onClick: function () {
+                  if (global.navigator && global.navigator.clipboard) {
+                    global.navigator.clipboard.writeText(lan.lan_url).then(function () {
+                      showToast("Indirizzo copiato: " + lan.lan_url);
+                    }).catch(function () {});
+                  }
+                }
+              })
+            ])
+          ]),
+          el("div", { className: "row-inline" }, [
+            customPinInput,
+            el("button", {
+              type: "button",
+              className: "btn btn-sm",
+              disabled: state.lanBusy,
+              text: "Imposta PIN",
+              onClick: function () {
+                handleRegenerateLanPin(state.lanCustomPinDraft);
+              }
+            })
+          ]),
+          el("p", {
+            className: "help-note",
+            text: "Nota Windows Firewall: alla prima attivazione consenti l'accesso esclusivamente su «Reti private» (Wi-Fi di casa)."
+          })
+        ])
+      ])
+    ]));
+
+    // 4. Dispositivi collegati
+    var devices = Array.isArray(lan.active_devices) ? lan.active_devices : [];
+    var devChildren = [
+      el("div", { className: "panel-heading" }, [
+        el("h3", { className: "panel-title", text: "Smartphone collegati (" + devices.length + ")" }),
+        devices.length > 0
+          ? el("button", {
+              type: "button",
+              className: "btn btn-xs btn-danger",
+              disabled: state.lanBusy,
+              text: "Disconnetti tutti",
+              onClick: async function () {
+                state.lanStatus = await api().disconnectAllLanDevices();
+                updateLanTopbarButton();
+                renderLanModalBody();
+                showToast("Tutti gli smartphone sono stati scollegati.");
+              }
+            })
+          : null
+      ])
+    ];
+
+    if (devices.length === 0) {
+      devChildren.push(el("p", {
+        className: "help-note",
+        text: "Nessuno smartphone collegato in questo momento."
+      }));
+    } else {
+      var devList = el("div", { className: "list-stack" });
+      devices.forEach(function (dev) {
+        devList.appendChild(el("div", { className: "lan-device-row" }, [
+          el("div", { className: "col-grow stack-sm" }, [
+            el("span", { className: "list-item-title", text: dev.device_name || "Smartphone Android" }),
+            el("span", { className: "help-note", text: "IP: " + dev.client_ip + " · Ultima attività: " + dev.last_seen_at })
+          ]),
+          el("button", {
+            type: "button",
+            className: "btn btn-xs btn-danger",
+            disabled: state.lanBusy,
+            text: "Disconnetti",
+            onClick: async function () {
+              state.lanStatus = await api().disconnectLanDevice(dev.id);
+              updateLanTopbarButton();
+              renderLanModalBody();
+              showToast("Smartphone scollegato.");
+            }
+          })
+        ]));
+      });
+      devChildren.push(devList);
+    }
+
+    body.appendChild(el("section", { className: "panel-card" }, devChildren));
   }
 
   /* ========================================================================
@@ -5612,6 +6182,44 @@
         showToast(payload.message || payload.error || "Errore durante la generazione.");
       }
     });
+
+    await api().onEvent("lan_state_changed", function (payload) {
+      if (!payload || typeof payload !== "object") {
+        return;
+      }
+      state.lanStatus = payload;
+      if (payload.manual_port) {
+        state.lanManualPortDraft = String(payload.manual_port);
+      }
+      updateLanTopbarButton();
+      if (isModalOpen("modalLan")) {
+        renderLanModalBody();
+      }
+    });
+
+    await api().onEvent("stories_changed", function (payload) {
+      if (state.streaming) {
+        return;
+      }
+      var changedId = payload && payload.story_id;
+      api().listStories().then(function (list) {
+        if (Array.isArray(list)) {
+          state.stories = list;
+        }
+        if (changedId && state.activeStoryId === changedId) {
+          return api().getStory(changedId).then(function (fresh) {
+            if (fresh) {
+              replaceStoryInList(fresh);
+            }
+            renderLeftPanel();
+            renderCenterStage();
+            renderRightPanel();
+          });
+        }
+        renderLeftPanel();
+        return null;
+      }).catch(function () {});
+    });
   }
 
   /* ========================================================================
@@ -5785,6 +6393,11 @@
       btnOpenModels.addEventListener("click", openModelsModal);
     }
 
+    var btnOpenLan = byId("btnOpenLan");
+    if (btnOpenLan) {
+      btnOpenLan.addEventListener("click", openLanModal);
+    }
+
     var btnOpenUpdates = byId("btnOpenUpdates");
     if (btnOpenUpdates) {
       btnOpenUpdates.addEventListener("click", openUpdatesModal);
@@ -5883,25 +6496,39 @@
       btnStopGeneration.addEventListener("click", handleStopGeneration);
     }
 
+    function insertFormattingPair(inputEl, openToken, closeToken) {
+      if (!inputEl) {
+        return;
+      }
+      var value = inputEl.value || "";
+      var start = typeof inputEl.selectionStart === "number" ? inputEl.selectionStart : value.length;
+      var end = typeof inputEl.selectionEnd === "number" ? inputEl.selectionEnd : start;
+      if (end > start) {
+        var selected = value.slice(start, end);
+        inputEl.setRangeText(openToken + selected + closeToken, start, end, "end");
+      } else {
+        var before = value.slice(0, start);
+        var needsSpace = before.length > 0 && !/[\s(\[\n]$/.test(before);
+        var prefix = (needsSpace ? " " : "") + openToken;
+        inputEl.setRangeText(prefix + closeToken, start, end, "end");
+        var caret = start + prefix.length;
+        inputEl.setSelectionRange(caret, caret);
+      }
+      inputEl.focus();
+      inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
     var btnInsertAction = byId("btnInsertAction");
     if (btnInsertAction && composer) {
       btnInsertAction.addEventListener("click", function () {
-        var start = composer.selectionStart || 0;
-        var end = composer.selectionEnd || 0;
-        var sel = composer.value.slice(start, end) || "descrivi un gesto o un'azione";
-        composer.setRangeText("*" + sel + "* ", start, end, "end");
-        composer.focus();
+        insertFormattingPair(composer, "*", "*");
       });
     }
 
     var btnInsertDialogue = byId("btnInsertDialogue");
     if (btnInsertDialogue && composer) {
       btnInsertDialogue.addEventListener("click", function () {
-        var start = composer.selectionStart || 0;
-        var end = composer.selectionEnd || 0;
-        var sel = composer.value.slice(start, end) || "scrivi la tua battuta";
-        composer.setRangeText("«" + sel + "» ", start, end, "end");
-        composer.focus();
+        insertFormattingPair(composer, "«", "»");
       });
     }
 
@@ -6046,6 +6673,7 @@
 
       renderAll();
       await syncMaximizedState();
+      refreshLanStatus().catch(function () {});
       refreshUpdatesStatus(true).catch(function () {});
     } catch (err) {
       showToast(getErrorMessage(err));

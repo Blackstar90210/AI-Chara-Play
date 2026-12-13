@@ -170,7 +170,7 @@ async fn acceptance_runtime_orchestrator_metadata_and_app_info() {
 
     let app_info = build_app_info(&ws.paths, &rep, false, Some(&orch.status_snapshot()));
     let json = serde_json::to_value(&app_info).unwrap();
-    assert_eq!(json["version"], "2.0.0");
+    assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(json["dual_ai"]["actor_status"], "missing_model");
     assert_eq!(json["dual_ai"]["director_status"], "disabled");
 

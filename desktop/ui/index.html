@@ -37,7 +37,7 @@
           <div class="brand-text" data-tauri-drag-region>
             <div class="brand-title-row" data-tauri-drag-region>
               <span class="brand-title" data-tauri-drag-region>AI Chara-Play</span>
-              <span id="versionBadge" class="version-badge" data-tauri-drag-region>v2.0.0</span>
+              <span id="versionBadge" class="version-badge" data-tauri-drag-region>v2.1.0-rc.4</span>
             </div>
             <span class="brand-sub" data-tauri-drag-region>Salotto Letterario · Edizione Portatile</span>
           </div>
@@ -72,6 +72,21 @@
             <path d="M20 6.5L12 12 4 6.5"/>
           </svg>
           <span id="modelsBtnLabel" class="desktop-only-label">Modelli AI</span>
+        </button>
+
+        <button
+          type="button"
+          id="btnOpenLan"
+          class="btn btn-sm"
+          title="Collega Smartphone Android 15+ sulla rete Wi-Fi locale (QR + PIN)"
+          aria-label="Collega Smartphone Android"
+        >
+          <span id="lanBtnDot" class="dot" aria-hidden="true"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="7" y="2" width="10" height="20" rx="2"/>
+            <line x1="12" y1="18" x2="12.01" y2="18"/>
+          </svg>
+          <span id="lanBtnLabel" class="desktop-only-label">Smartphone</span>
         </button>
 
         <button
@@ -272,8 +287,8 @@
 
             <div class="composer-toolbar">
               <div class="composer-helpers">
-                <button type="button" id="btnInsertAction" class="btn btn-xs btn-ghost" title="Inserisce un'azione in corsivo">*Azione*</button>
-                <button type="button" id="btnInsertDialogue" class="btn btn-xs btn-ghost" title="Inserisce una battuta di dialogo">«Dialogo»</button>
+                <button type="button" id="btnInsertAction" class="btn btn-xs btn-ghost" title="Inserisce ** con cursore al centro per un'azione in corsivo">*Azione*</button>
+                <button type="button" id="btnInsertDialogue" class="btn btn-xs btn-ghost" title="Inserisce «» con cursore al centro per un dialogo">«Dialogo»</button>
                 <label class="composer-sim-toggle" title="Usa risposte simulate al posto del modello locale quando non è pronto">
                   <input type="checkbox" id="chkSimulationMode">
                   <span>Prova simulata</span>
@@ -517,7 +532,7 @@
         <div class="diag-grid">
           <div class="diag-tile">
             <span class="diag-label">Versione e Fase</span>
-            <span id="diagVersion" class="diag-value">v2.0.0 · Desktop Nativo</span>
+            <span id="diagVersion" class="diag-value">v2.1.0-rc.4 · Desktop Nativo</span>
           </div>
           <div class="diag-tile">
             <span class="diag-label">Risorse Hardware Rilevate</span>
@@ -617,6 +632,25 @@
         <button type="button" id="btnPickLocalUpdateZip" class="btn btn-soft">Scegli pacchetto .zip</button>
         <div class="col-grow"></div>
         <button type="button" class="btn btn-primary" data-close-modal="modalUpdates">Chiudi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALE: Collega Smartphone Android (Wi-Fi Locale QR + PIN) -->
+  <div id="modalLan" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalLanTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="modalLanTitle" class="modal-title">Collega Smartphone Android (Wi-Fi Locale)</h2>
+          <p class="help-note">Usa l'app companion Android (Android 15+) sulla tua rete Wi-Fi di casa, sfruttando la Doppia AI del PC senza passare da Internet.</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="modalLan" aria-label="Chiudi">✕</button>
+      </div>
+      <div id="modalLanBody" class="modal-body"></div>
+      <div class="modal-footer">
+        <span id="lanFooterSummary" class="help-note">Collegamento Wi-Fi spento</span>
+        <div class="col-grow"></div>
+        <button type="button" class="btn btn-primary" data-close-modal="modalLan">Chiudi</button>
       </div>
     </div>
   </div>

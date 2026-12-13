@@ -1,10 +1,10 @@
-# AI Chara-Play v2.0.0 — Edizione Nativa Portatile
+# AI Chara-Play v2.1.0-rc.4 — Edizione Nativa Portatile
 
-Applicazione desktop **100% portatile e gratuita per Windows** (zero installazione, zero file `.bat`, zero Python) per roleplay narrativo in italiano con **Doppia AI locale** (**Attore in VRAM GPU** + **Regista in RAM/CPU** via `llama.cpp`), database locale privato e interfaccia letteraria curata (**Salotto Letterario**).
+Applicazione desktop **100% portatile e gratuita per Windows** (zero installazione, zero file `.bat`, zero Python) per roleplay narrativo in italiano con **Doppia AI locale** (**Attore in VRAM GPU** + **Regista in RAM/CPU** via `llama.cpp`), database locale privato, interfaccia letteraria curata (**Salotto Letterario**) e **App Companion Android 15+ (`.apk`)** sulla sola rete Wi-Fi di casa.
 
-> **Stato del progetto (`v2.0.0`):**
-> - **Desktop Windows (`AI-Chara-Play.exe`):** **Rilasciata la `v2.0.0` stabile** (Fasi 1–4c completate).
-> - **Companion Android (`android/`):** in arrivo nella prossima fase (Fase 5: app `.apk` Kotlin + Jetpack Compose collegata esclusivamente sulla rete Wi-Fi locale via QR Code + PIN).
+> **Stato del progetto (`v2.1.0-rc.4`):**
+> - **Desktop Windows (`AI-Chara-Play.exe`):** `v2.0.0` stabile pubblicata su GitHub; in Release Candidate **`v2.1.0-rc.4`** (allineata alla Companion Android) con fix aggiornamento da `.zip`, feedback visivo avvio modelli AI (spinner + barra caricamento), fix prefisso `[Nome]:`, inserimento diretto `*...*` / `«...»`, fix aggiornamento GitHub, server Wi-Fi LAN integrato e finestra **Collega Smartphone**.
+> - **Companion Android (`android/`):** Release Candidate **`v2.1.0-rc.4`** (`.apk` nativo Kotlin + Jetpack Compose per Android 15+ / API 35+, stile unificato *Salotto Letterario*, campo PIN sempre visibile sopra la tastiera, zero spazio superiore superfluo, verificato su emulatore Android).
 
 ---
 
@@ -43,6 +43,11 @@ Applicazione desktop **100% portatile e gratuita per Windows** (zero installazio
 - **Pulsante unificato `Importa / Esporta`:**
   - **Esporta** la storia attiva in **JSON completo (`.json`)** (conserva stile, memoria lunga, Lorebook e tutte le varianti), **Markdown (`.md`)**, **Testo semplice (`.txt`)** o **HTML stampabile (`.html`)** dentro `data/exports/`.
   - **Importa** chat salvate in `.json`, `.jsonl` (SillyTavern), `.md`, `.txt` o `.html` (scegliendole dal PC o con un clic da `data/exports/`) con anteprima turni, scelta titolo e mappatura parlanti Utente/AI.
+
+### Collegamento Smartphone Android (Wi-Fi Locale QR + PIN)
+- **Spento di default e solo rete privata:** attiva l'interruttore dalla finestra **Smartphone** in alto solo quando vuoi collegare il telefono (solo Android 15+); il traffico resta confinato sulla tua rete Wi-Fi privata.
+- **QR Code + PIN separati e Porta Automatica / Manuale:** inquadra il QR dal telefono (che contiene solo l'indirizzo locale), inserisci il PIN a 6 cifre mostrato sul PC e scegli con un clic tra **Porta Automatica** e **Porta Manuale**.
+- **Controllo e sincronizzazione live:** vedi in tempo reale i messaggi su PC e smartphone, cambia Modalità Esplicita/Stile/Lorebook dal cassetto mobile e scollega qualsiasi dispositivo con un clic.
 
 ### Aggiornamenti integrati (Offline `.zip` & Online GitHub)
 - Dalla finestra **Aggiornamenti** nella barra superiore puoi:

@@ -1,9 +1,15 @@
+use crate::chat_service::{
+    regenerate_chat_variant_shared, send_chat_message_shared, start_story_with_ai_shared,
+};
+#[cfg(test)]
+use crate::chat_service::{prepare_real_start_story_with_ai, start_story_with_ai_sim_core};
 use crate::db::{
     Character, CharacterInput, DatabaseManager, DeleteResult, InstalledModel, LorebookEntry,
     LorebookInput, MemoryUpdateInput, Message, MigrationReport, Persona, PersonaInput, Scenario,
     ScenarioInput, SendMessageInput, Story, StoryCreateInput, StoryMemory, StorySettingsPatch,
     UiPreferences, UiPreferencesPatch,
 };
+use crate::events_hub::SharedEventHub;
 use crate::exporters::{
     build_export_participants, export_story_to_disk, export_story_to_disk_with_participants,
     ExportFormat, ExportResult,
@@ -12,9 +18,9 @@ use crate::importers::{
     import_chat_file, inspect_chat_file, list_export_files_on_disk, ChatImportOptions,
     ChatImportPreview, ExportFileEntry,
 };
+use crate::lan_server::{LanServerManager, LanStatus};
 use crate::llama_orchestrator::{
     query_nvidia_gpu, query_ram_mb, DualAIOrchestrator, DualAiStatusSnapshot, RoleInstanceSnapshot,
-    ACTOR_CONTEXT_TOKENS,
 };
 use crate::model_manager::{
     open_gguf_file_dialog, BrowseFileResult, CancelDownloadResult, CatalogModelView,
@@ -23,7 +29,6 @@ use crate::model_manager::{
 use crate::portable::{
     browse_win32_file_with_owner, path_to_display_string, PortableFolderKind, PortablePaths,
 };
-use crate::prompt_builder;
 use crate::runtime_manager::{
     RuntimeInstallStartResult, RuntimeManager, RuntimeStatus, RuntimeUninstallResult,
 };
@@ -37,15 +42,13 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Instant;
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, State, WebviewWindow};
 
 pub const APP_NAME: &str = "AI Chara-Play";
-pub const APP_PHASE: &str = "Fase 3+4 — Orchestratore Doppia AI & Gestore Modelli";
+pub const APP_PHASE: &str = "Fase 5 — Server LAN QR+PIN & Companion Android 15";
 pub const RUNTIME_MODE: &str = "tauri-native-portable";
-pub const EVENT_CHAT_STREAM: &str = "chat_stream_event";
 
-/// Stato applicativo condiviso tra i comandi IPC Tauri.
+/// Stato applicativo condiviso tra i comandi IPC Tauri e il server LAN axum.
 pub struct AppState {
     pub portable: PortablePaths,
     pub db: Arc<DatabaseManager>,
@@ -54,6 +57,8 @@ pub struct AppState {
     pub runtime: Arc<RuntimeManager>,
     pub orchestrator: Arc<DualAIOrchestrator>,
     pub updater: Arc<UpdateManager>,
+    pub events: Arc<SharedEventHub>,
+    pub lan: Arc<LanServerManager>,
 }
 
 impl AppState {
@@ -73,6 +78,12 @@ impl AppState {
             portable.root_dir.clone(),
             Arc::clone(&db),
         ));
+        let events = Arc::new(SharedEventHub::new());
+        let lan = LanServerManager::new(
+            Arc::clone(&db),
+            Arc::clone(&orchestrator),
+            Arc::clone(&events),
+        );
         Self {
             portable,
             db,
@@ -81,6 +92,8 @@ impl AppState {
             runtime,
             orchestrator,
             updater,
+            events,
+            lan,
         }
     }
 }
@@ -225,14 +238,11 @@ pub fn detect_hardware_info() -> HardwareInfo {
     }
 }
 
-pub fn build_app_info(
-    portable: &PortablePaths,
-    migration: &MigrationReport,
+pub fn build_dual_ai_info(
     director_enabled: bool,
     dual_ai_snapshot: Option<&DualAiStatusSnapshot>,
-) -> AppInfo {
-    let is_migrated = migration.status == "migrated_v1";
-    let dual_ai = match dual_ai_snapshot {
+) -> DualAiInfo {
+    match dual_ai_snapshot {
         Some(snap) => DualAiInfo {
             actor_status: snap.actor.status.clone(),
             actor_device: "GPU CUDA (16 GB VRAM)".to_string(),
@@ -269,7 +279,17 @@ pub fn build_app_info(
             director_status_message: String::new(),
             director_last_update_ms: 0,
         },
-    };
+    }
+}
+
+pub fn build_app_info(
+    portable: &PortablePaths,
+    migration: &MigrationReport,
+    director_enabled: bool,
+    dual_ai_snapshot: Option<&DualAiStatusSnapshot>,
+) -> AppInfo {
+    let is_migrated = migration.status == "migrated_v1";
+    let dual_ai = build_dual_ai_info(director_enabled, dual_ai_snapshot);
 
     AppInfo {
         app_name: APP_NAME.to_string(),
@@ -441,6 +461,11 @@ pub async fn set_director_enabled(
         state.orchestrator.stop_role("director");
         state.orchestrator.sync_metadata();
     }
+    let snap = state.orchestrator.status_snapshot();
+    state
+        .events
+        .emit_ai_status(build_dual_ai_info(saved, Some(&snap)));
+    state.events.emit_stories_changed("director_toggled");
     Ok(saved)
 }
 
@@ -573,7 +598,9 @@ pub fn create_story(
     input: StoryCreateInput,
     state: State<'_, AppState>,
 ) -> Result<Story, String> {
-    state.db.create_story(input)
+    let story = state.db.create_story(input)?;
+    state.events.emit_story_updated(&story.id, "story_created");
+    Ok(story)
 }
 
 #[tauri::command]
@@ -582,7 +609,9 @@ pub fn update_story_settings(
     patch: StorySettingsPatch,
     state: State<'_, AppState>,
 ) -> Result<Story, String> {
-    state.db.update_story_settings(&story_id, patch)
+    let story = state.db.update_story_settings(&story_id, patch)?;
+    state.events.emit_story_updated(&story_id, "settings_updated");
+    Ok(story)
 }
 
 #[tauri::command]
@@ -590,7 +619,9 @@ pub fn delete_story(
     story_id: String,
     state: State<'_, AppState>,
 ) -> Result<DeleteResult, String> {
-    state.db.delete_story(&story_id)
+    let res = state.db.delete_story(&story_id)?;
+    state.events.emit_stories_changed("story_deleted");
+    Ok(res)
 }
 
 #[tauri::command]
@@ -599,7 +630,9 @@ pub fn send_simulated_message(
     input: SendMessageInput,
     state: State<'_, AppState>,
 ) -> Result<Story, String> {
-    simulator::send_simulated_message(&state.db, &story_id, input)
+    let story = simulator::send_simulated_message(&state.db, &story_id, input)?;
+    state.events.emit_story_updated(&story_id, "message_sent");
+    Ok(story)
 }
 
 #[tauri::command]
@@ -608,7 +641,9 @@ pub fn regenerate_simulated_variant(
     message_id: String,
     state: State<'_, AppState>,
 ) -> Result<Message, String> {
-    simulator::regenerate_simulated_variant(&state.db, &story_id, &message_id)
+    let msg = simulator::regenerate_simulated_variant(&state.db, &story_id, &message_id)?;
+    state.events.emit_story_updated(&story_id, "variant_regenerated");
+    Ok(msg)
 }
 
 #[tauri::command]
@@ -618,7 +653,9 @@ pub fn edit_message(
     content: String,
     state: State<'_, AppState>,
 ) -> Result<Message, String> {
-    state.db.edit_message(&story_id, &message_id, &content)
+    let msg = state.db.edit_message(&story_id, &message_id, &content)?;
+    state.events.emit_story_updated(&story_id, "message_edited");
+    Ok(msg)
 }
 
 #[tauri::command]
@@ -628,9 +665,11 @@ pub fn set_message_variant(
     variant_index: usize,
     state: State<'_, AppState>,
 ) -> Result<Message, String> {
-    state
+    let msg = state
         .db
-        .set_message_variant(&story_id, &message_id, variant_index)
+        .set_message_variant(&story_id, &message_id, variant_index)?;
+    state.events.emit_story_updated(&story_id, "variant_switched");
+    Ok(msg)
 }
 
 #[tauri::command]
@@ -639,7 +678,9 @@ pub fn rewind_story(
     to_message_id: String,
     state: State<'_, AppState>,
 ) -> Result<Story, String> {
-    state.db.rewind_story(&story_id, &to_message_id)
+    let story = state.db.rewind_story(&story_id, &to_message_id)?;
+    state.events.emit_story_updated(&story_id, "story_rewound");
+    Ok(story)
 }
 
 // ======================================================================
@@ -652,7 +693,9 @@ pub fn update_memory(
     input: MemoryUpdateInput,
     state: State<'_, AppState>,
 ) -> Result<StoryMemory, String> {
-    state.db.update_memory(&story_id, input)
+    let mem = state.db.update_memory(&story_id, input)?;
+    state.events.emit_story_updated(&story_id, "memory_updated");
+    Ok(mem)
 }
 
 #[tauri::command]
@@ -669,7 +712,9 @@ pub fn create_lorebook_entry(
     input: LorebookInput,
     state: State<'_, AppState>,
 ) -> Result<LorebookEntry, String> {
-    state.db.create_lorebook_entry(&story_id, input)
+    let entry = state.db.create_lorebook_entry(&story_id, input)?;
+    state.events.emit_story_updated(&story_id, "lorebook_updated");
+    Ok(entry)
 }
 
 #[tauri::command]
@@ -679,7 +724,9 @@ pub fn update_lorebook_entry(
     input: LorebookInput,
     state: State<'_, AppState>,
 ) -> Result<LorebookEntry, String> {
-    state.db.update_lorebook_entry(&story_id, &entry_id, input)
+    let entry = state.db.update_lorebook_entry(&story_id, &entry_id, input)?;
+    state.events.emit_story_updated(&story_id, "lorebook_updated");
+    Ok(entry)
 }
 
 #[tauri::command]
@@ -688,7 +735,9 @@ pub fn delete_lorebook_entry(
     entry_id: String,
     state: State<'_, AppState>,
 ) -> Result<DeleteResult, String> {
-    state.db.delete_lorebook_entry(&story_id, &entry_id)
+    let del = state.db.delete_lorebook_entry(&story_id, &entry_id)?;
+    state.events.emit_story_updated(&story_id, "lorebook_updated");
+    Ok(del)
 }
 
 // ======================================================================
@@ -717,8 +766,13 @@ pub fn export_story(
 // Comandi Fase 4c — Importazione Chat (.json, .jsonl, .md, .txt, .html)
 // ======================================================================
 
-#[tauri::command]
-pub async fn browse_chat_import_file(window: WebviewWindow) -> Result<BrowseFileResult, String> {
+async fn run_win32_picker_in_sta_thread<F>(
+    window: WebviewWindow,
+    task: F,
+) -> Result<BrowseFileResult, String>
+where
+    F: FnOnce(isize) -> Result<BrowseFileResult, String> + Send + 'static,
+{
     #[cfg(windows)]
     let owner_hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
     #[cfg(not(windows))]
@@ -727,7 +781,22 @@ pub async fn browse_chat_import_file(window: WebviewWindow) -> Result<BrowseFile
         0
     };
 
-    tokio::task::spawn_blocking(move || {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("win32-file-picker".to_string())
+        .spawn(move || {
+            let res = task(owner_hwnd);
+            let _ = tx.send(res);
+        })
+        .map_err(|e| format!("Impossibile avviare la finestra di selezione file: {e}"))?;
+
+    rx.await
+        .map_err(|_| "Finestra di selezione file interrotta inattesamente.".to_string())?
+}
+
+#[tauri::command]
+pub async fn browse_chat_import_file(window: WebviewWindow) -> Result<BrowseFileResult, String> {
+    run_win32_picker_in_sta_thread(window, |owner_hwnd| {
         browse_win32_file_with_owner(
             owner_hwnd,
             "Seleziona chat da importare",
@@ -743,7 +812,6 @@ pub async fn browse_chat_import_file(window: WebviewWindow) -> Result<BrowseFile
         )
     })
     .await
-    .map_err(|e| format!("Errore finestra di selezione file chat: {e}"))?
 }
 
 #[tauri::command]
@@ -830,17 +898,7 @@ pub fn cancel_model_download(
 
 #[tauri::command]
 pub async fn browse_gguf_file(window: WebviewWindow) -> Result<BrowseFileResult, String> {
-    #[cfg(windows)]
-    let owner_hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
-    #[cfg(not(windows))]
-    let owner_hwnd: isize = {
-        let _ = window;
-        0
-    };
-
-    tokio::task::spawn_blocking(move || open_gguf_file_dialog(owner_hwnd))
-        .await
-        .map_err(|e| format!("Errore finestra di selezione file: {e}"))?
+    run_win32_picker_in_sta_thread(window, open_gguf_file_dialog).await
 }
 
 #[tauri::command]
@@ -925,259 +983,6 @@ pub fn stop_ai_role(
     Ok(state.orchestrator.stop_role(&role))
 }
 
-fn emit_chat_event(app_handle: &AppHandle, event: ChatStreamEvent) {
-    let _ = app_handle.emit(EVENT_CHAT_STREAM, event);
-}
-
-fn make_chat_event(story_id: &str, event_name: &str) -> ChatStreamEvent {
-    ChatStreamEvent {
-        story_id: story_id.to_string(),
-        event: event_name.to_string(),
-        message_id: None,
-        speaker_id: None,
-        speaker_name: None,
-        variant_index: None,
-        variants_total: None,
-        delta: None,
-        full_text: None,
-        tokens_generated: None,
-        tokens_per_sec: None,
-        status: None,
-        memory_updated: None,
-        activated_lore_ids: None,
-        code: None,
-        message: None,
-        is_regeneration: None,
-    }
-}
-
-fn emit_simulated_chat_sequence<F>(
-    story_id: &str,
-    ai_msg: &Message,
-    is_regeneration: bool,
-    mut emit: F,
-) where
-    F: FnMut(ChatStreamEvent),
-{
-    let text = ai_msg
-        .variants
-        .get(ai_msg.active_variant)
-        .cloned()
-        .unwrap_or_default();
-
-    let mut start_ev = make_chat_event(story_id, "message_start");
-    start_ev.message_id = Some(ai_msg.id.clone());
-    start_ev.speaker_id = Some(ai_msg.speaker_id.clone());
-    start_ev.speaker_name = Some(ai_msg.speaker_name.clone());
-    start_ev.variant_index = Some(ai_msg.active_variant);
-    start_ev.variants_total = Some(ai_msg.variants.len());
-    start_ev.is_regeneration = Some(is_regeneration);
-    emit(start_ev);
-
-    let mut tok_ev = make_chat_event(story_id, "token");
-    tok_ev.message_id = Some(ai_msg.id.clone());
-    tok_ev.delta = Some(text.clone());
-    emit(tok_ev);
-
-    let approx_tokens = (text.chars().count() / 4).max(1);
-    let mut done_ev = make_chat_event(story_id, "message_done");
-    done_ev.message_id = Some(ai_msg.id.clone());
-    done_ev.full_text = Some(text);
-    done_ev.variant_index = Some(ai_msg.active_variant);
-    done_ev.tokens_generated = Some(approx_tokens);
-    done_ev.tokens_per_sec = Some(0.0);
-    done_ev.is_regeneration = Some(is_regeneration);
-    emit(done_ev);
-}
-
-fn build_prompt_for_story(
-    db: &DatabaseManager,
-    story: &Story,
-    speaker: &Character,
-    user_persona: &Persona,
-    all_personas: &[Persona],
-) -> Result<prompt_builder::BuiltPrompt, String> {
-    let all_chars = db.list_characters()?;
-    let active_chars: Vec<Character> = story
-        .active_character_ids
-        .iter()
-        .filter_map(|cid| all_chars.iter().find(|c| &c.id == cid).cloned())
-        .collect();
-    let scenario = match story.scenario_id.as_deref() {
-        Some(sid) => db.list_scenarios()?.into_iter().find(|s| s.id == sid),
-        None => None,
-    };
-    Ok(prompt_builder::build_actor_prompt(
-        story,
-        speaker,
-        &active_chars,
-        user_persona,
-        all_personas,
-        scenario.as_ref(),
-        ACTOR_CONTEXT_TOKENS,
-    ))
-}
-
-fn spawn_actor_stream_and_director(
-    app_handle: AppHandle,
-    db: Arc<DatabaseManager>,
-    orch: Arc<DualAIOrchestrator>,
-    story_id: String,
-    msg_id: String,
-    speaker: &Character,
-    story_director_enabled: bool,
-    built: prompt_builder::BuiltPrompt,
-) {
-    let mut start_ev = make_chat_event(&story_id, "message_start");
-    start_ev.message_id = Some(msg_id.clone());
-    start_ev.speaker_id = Some(speaker.id.clone());
-    start_ev.speaker_name = Some(speaker.name.clone());
-    start_ev.variant_index = Some(0);
-    start_ev.variants_total = Some(1);
-    start_ev.is_regeneration = Some(false);
-
-    let activated_lore_ids = built.activated_lore_ids.clone();
-
-    tauri::async_runtime::spawn(async move {
-        emit_chat_event(&app_handle, start_ev);
-        let started = Instant::now();
-        let stream_res = orch
-            .stream_actor_completion(&story_id, &built, |delta| {
-                let mut ev = make_chat_event(&story_id, "token");
-                ev.message_id = Some(msg_id.clone());
-                ev.delta = Some(delta.to_string());
-                emit_chat_event(&app_handle, ev);
-            })
-            .await;
-
-        let full_text = match stream_res {
-            Ok(txt) => txt,
-            Err(err) => {
-                let mut err_ev = make_chat_event(&story_id, "error");
-                err_ev.message_id = Some(msg_id.clone());
-                err_ev.code = Some("STREAM_ERROR".to_string());
-                err_ev.message = Some(err);
-                emit_chat_event(&app_handle, err_ev);
-                String::new()
-            }
-        };
-
-        let _ = db.update_message_variant_text(&story_id, &msg_id, 0, &full_text);
-
-        let elapsed = started.elapsed().as_secs_f64().max(0.05);
-        let approx_tokens = (full_text.chars().count() / 4).max(1);
-        let tok_per_sec = ((approx_tokens as f64 / elapsed) * 10.0).round() / 10.0;
-
-        let mut done_ev = make_chat_event(&story_id, "message_done");
-        done_ev.message_id = Some(msg_id);
-        done_ev.full_text = Some(full_text);
-        done_ev.variant_index = Some(0);
-        done_ev.tokens_generated = Some(approx_tokens);
-        done_ev.tokens_per_sec = Some(tok_per_sec);
-        done_ev.is_regeneration = Some(false);
-        emit_chat_event(&app_handle, done_ev);
-
-        if db.get_director_enabled().unwrap_or(false)
-            && story_director_enabled
-            && orch.is_director_ready()
-        {
-            let mut dir_start = make_chat_event(&story_id, "director_status");
-            dir_start.status = Some("updating".to_string());
-            emit_chat_event(&app_handle, dir_start);
-
-            let memory_updated = orch.run_director_memory_update(&story_id).await;
-            let mut dir_done = make_chat_event(&story_id, "director_status");
-            dir_done.status = Some("ready".to_string());
-            dir_done.memory_updated = Some(memory_updated);
-            dir_done.activated_lore_ids = Some(activated_lore_ids);
-            emit_chat_event(&app_handle, dir_done);
-        }
-    });
-}
-
-fn validate_start_story_preconditions(
-    db: &DatabaseManager,
-    orchestrator: &DualAIOrchestrator,
-    story_id: &str,
-) -> Result<Story, String> {
-    let story = db.get_story(story_id)?;
-    if !story.messages.is_empty() {
-        return Err(
-            "La storia è già iniziata: scrivi il prossimo turno o rigenera l'ultima risposta."
-                .to_string(),
-        );
-    }
-    if orchestrator.is_generating(story_id) {
-        return Err("È già in corso una risposta per questa storia.".to_string());
-    }
-    Ok(story)
-}
-
-fn start_story_with_ai_sim_core<F>(
-    db: &DatabaseManager,
-    orchestrator: &DualAIOrchestrator,
-    story_id: &str,
-    target_character_id: Option<&str>,
-    emit: F,
-) -> Result<ChatStartResult, String>
-where
-    F: FnMut(ChatStreamEvent),
-{
-    validate_start_story_preconditions(db, orchestrator, story_id)?;
-    let (updated_story, ai_msg) =
-        simulator::start_simulated_story_with_ai(db, story_id, target_character_id)?;
-    emit_simulated_chat_sequence(story_id, &ai_msg, false, emit);
-
-    Ok(ChatStartResult {
-        story_id: story_id.to_string(),
-        message_id: ai_msg.id.clone(),
-        speaker_id: ai_msg.speaker_id.clone(),
-        speaker_name: ai_msg.speaker_name.clone(),
-        variant_index: ai_msg.active_variant,
-        variants_total: ai_msg.variants.len(),
-        simulated: true,
-        story: Some(updated_story),
-        message: Some(ai_msg),
-    })
-}
-
-fn prepare_real_start_story_with_ai(
-    db: &DatabaseManager,
-    orchestrator: &DualAIOrchestrator,
-    story_id: &str,
-    target_character_id: Option<&str>,
-) -> Result<(Story, Character, Message, prompt_builder::BuiltPrompt), String> {
-    let story = validate_start_story_preconditions(db, orchestrator, story_id)?;
-    if !orchestrator.is_actor_ready() {
-        return Err(
-            "ACTOR_NOT_READY: Il modello AI Attore non è ancora caricato. Seleziona o scarica un modello dalla schermata Modelli AI."
-                .to_string(),
-        );
-    }
-
-    let speaker = db.pick_speaker_for_story(story_id, target_character_id)?;
-    let all_personas = db.list_personas()?;
-    let user_persona = all_personas
-        .iter()
-        .find(|p| p.id == story.user_persona_id)
-        .cloned()
-        .or_else(|| all_personas.first().cloned())
-        .ok_or_else(|| "Personaggio utente della storia non trovato.".to_string())?;
-
-    let built = build_prompt_for_story(db, &story, &speaker, &user_persona, &all_personas)?;
-    let ai_msg = db.append_message(
-        story_id,
-        "assistant",
-        &speaker.id,
-        &speaker.name,
-        &speaker.avatar_initials,
-        &speaker.avatar_accent,
-        "",
-    )?;
-    let story_with_placeholder = db.get_story(story_id)?;
-    Ok((story_with_placeholder, speaker, ai_msg, built))
-}
-
 #[tauri::command]
 pub async fn start_story_with_ai(
     app_handle: AppHandle,
@@ -1186,45 +991,15 @@ pub async fn start_story_with_ai(
     use_simulation: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<ChatStartResult, String> {
-    if use_simulation == Some(true) {
-        return start_story_with_ai_sim_core(
-            &state.db,
-            &state.orchestrator,
-            &story_id,
-            target_character_id.as_deref(),
-            |ev| emit_chat_event(&app_handle, ev),
-        );
-    }
-
-    let (story_with_placeholder, speaker, ai_msg, built) = prepare_real_start_story_with_ai(
-        &state.db,
-        &state.orchestrator,
-        &story_id,
-        target_character_id.as_deref(),
-    )?;
-
-    spawn_actor_stream_and_director(
-        app_handle,
+    state.events.attach_app_handle(app_handle);
+    start_story_with_ai_shared(
         Arc::clone(&state.db),
         Arc::clone(&state.orchestrator),
-        story_id.clone(),
-        ai_msg.id.clone(),
-        &speaker,
-        story_with_placeholder.settings.director_enabled,
-        built,
-    );
-
-    Ok(ChatStartResult {
-        story_id,
-        message_id: ai_msg.id.clone(),
-        speaker_id: speaker.id,
-        speaker_name: speaker.name,
-        variant_index: 0,
-        variants_total: 1,
-        simulated: false,
-        story: Some(story_with_placeholder),
-        message: Some(ai_msg),
-    })
+        Arc::clone(&state.events),
+        &story_id,
+        target_character_id.as_deref(),
+        use_simulation,
+    )
 }
 
 #[tauri::command]
@@ -1234,117 +1009,14 @@ pub fn send_chat_message(
     app_handle: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ChatStartResult, String> {
-    if input.use_simulation == Some(true) {
-        let updated_story = simulator::send_simulated_message(&state.db, &story_id, input)?;
-        let last_ai = updated_story
-            .messages
-            .iter()
-            .rev()
-            .find(|m| m.role == "assistant")
-            .ok_or_else(|| "Risposta simulata non trovata.".to_string())?
-            .clone();
-        emit_simulated_chat_sequence(&story_id, &last_ai, false, |ev| {
-            emit_chat_event(&app_handle, ev)
-        });
-
-        return Ok(ChatStartResult {
-            story_id,
-            message_id: last_ai.id.clone(),
-            speaker_id: last_ai.speaker_id.clone(),
-            speaker_name: last_ai.speaker_name.clone(),
-            variant_index: last_ai.active_variant,
-            variants_total: last_ai.variants.len(),
-            simulated: true,
-            story: Some(updated_story),
-            message: None,
-        });
-    }
-
-    if state.orchestrator.is_generating(&story_id) {
-        return Err("È già in corso una risposta per questa storia.".to_string());
-    }
-    if !state.orchestrator.is_actor_ready() {
-        return Err(
-            "Il modello AI Attore non è ancora caricato. Seleziona o scarica un modello dalla schermata Modelli AI."
-                .to_string(),
-        );
-    }
-
-    let trimmed = input.content.trim().to_string();
-    if trimmed.is_empty() {
-        return Err("Il messaggio non può essere vuoto.".to_string());
-    }
-
-    let story = state.db.get_story(&story_id)?;
-    let all_personas = state.db.list_personas()?;
-    let target_persona_id = input
-        .user_persona_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&story.user_persona_id);
-    let user_persona = all_personas
-        .iter()
-        .find(|p| p.id == target_persona_id)
-        .cloned()
-        .ok_or_else(|| "Personaggio utente selezionato non trovato.".to_string())?;
-
-    let speaker = state
-        .db
-        .pick_speaker_for_story(&story_id, input.target_character_id.as_deref())?;
-
-    state.db.append_message(
-        &story_id,
-        "user",
-        &user_persona.id,
-        &user_persona.name,
-        &user_persona.avatar_initials,
-        &user_persona.avatar_accent,
-        &trimmed,
-    )?;
-
-    let updated_story = state.db.get_story(&story_id)?;
-    let built = build_prompt_for_story(
-        &state.db,
-        &updated_story,
-        &speaker,
-        &user_persona,
-        &all_personas,
-    )?;
-
-    let ai_msg = state.db.append_message(
-        &story_id,
-        "assistant",
-        &speaker.id,
-        &speaker.name,
-        &speaker.avatar_initials,
-        &speaker.avatar_accent,
-        "",
-    )?;
-    let story_with_placeholder = state.db.get_story(&story_id)?;
-
-    spawn_actor_stream_and_director(
-        app_handle,
+    state.events.attach_app_handle(app_handle);
+    send_chat_message_shared(
         Arc::clone(&state.db),
         Arc::clone(&state.orchestrator),
-        story_id.clone(),
-        ai_msg.id.clone(),
-        &speaker,
-        updated_story.settings.director_enabled,
-        built,
-    );
-
-    Ok(ChatStartResult {
-        story_id,
-        message_id: ai_msg.id,
-        speaker_id: speaker.id,
-        speaker_name: speaker.name,
-        variant_index: 0,
-        variants_total: 1,
-        simulated: false,
-        story: Some(story_with_placeholder),
-        message: None,
-    })
+        Arc::clone(&state.events),
+        &story_id,
+        input,
+    )
 }
 
 #[tauri::command]
@@ -1355,179 +1027,15 @@ pub fn regenerate_chat_variant(
     app_handle: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ChatStartResult, String> {
-    if use_simulation == Some(true) {
-        let msg = simulator::regenerate_simulated_variant(&state.db, &story_id, &message_id)?;
-        let text = msg
-            .variants
-            .get(msg.active_variant)
-            .cloned()
-            .unwrap_or_default();
-
-        let mut start_ev = make_chat_event(&story_id, "message_start");
-        start_ev.message_id = Some(msg.id.clone());
-        start_ev.speaker_id = Some(msg.speaker_id.clone());
-        start_ev.speaker_name = Some(msg.speaker_name.clone());
-        start_ev.variant_index = Some(msg.active_variant);
-        start_ev.variants_total = Some(msg.variants.len());
-        start_ev.is_regeneration = Some(true);
-        emit_chat_event(&app_handle, start_ev);
-
-        let mut tok_ev = make_chat_event(&story_id, "token");
-        tok_ev.message_id = Some(msg.id.clone());
-        tok_ev.delta = Some(text.clone());
-        emit_chat_event(&app_handle, tok_ev);
-
-        let approx_tokens = (text.chars().count() / 4).max(1);
-        let mut done_ev = make_chat_event(&story_id, "message_done");
-        done_ev.message_id = Some(msg.id.clone());
-        done_ev.full_text = Some(text);
-        done_ev.variant_index = Some(msg.active_variant);
-        done_ev.tokens_generated = Some(approx_tokens);
-        done_ev.tokens_per_sec = Some(0.0);
-        done_ev.is_regeneration = Some(true);
-        emit_chat_event(&app_handle, done_ev);
-
-        return Ok(ChatStartResult {
-            story_id,
-            message_id: msg.id.clone(),
-            speaker_id: msg.speaker_id.clone(),
-            speaker_name: msg.speaker_name.clone(),
-            variant_index: msg.active_variant,
-            variants_total: msg.variants.len(),
-            simulated: true,
-            story: None,
-            message: Some(msg),
-        });
-    }
-
-    if state.orchestrator.is_generating(&story_id) {
-        return Err("È già in corso una risposta per questa storia.".to_string());
-    }
-    if !state.orchestrator.is_actor_ready() {
-        return Err(
-            "Il modello AI Attore non è ancora caricato. Seleziona o scarica un modello dalla schermata Modelli AI."
-                .to_string(),
-        );
-    }
-
-    let story = state.db.get_story(&story_id)?;
-    let msg_idx = story
-        .messages
-        .iter()
-        .position(|m| m.id == message_id && m.role == "assistant")
-        .ok_or_else(|| "Messaggio AI da rigenerare non trovato.".to_string())?;
-
-    let target_msg = &story.messages[msg_idx];
-    let all_chars = state.db.list_characters()?;
-    let speaker = all_chars
-        .iter()
-        .find(|c| c.id == target_msg.speaker_id)
-        .cloned()
-        .or_else(|| state.db.pick_speaker_for_story(&story_id, None).ok())
-        .ok_or_else(|| "Impossibile rigenerare: nessun personaggio AI configurato.".to_string())?;
-
-    let all_personas = state.db.list_personas()?;
-    let user_persona = all_personas
-        .iter()
-        .find(|p| p.id == story.user_persona_id)
-        .cloned()
-        .ok_or_else(|| "Personaggio utente della storia non trovato.".to_string())?;
-
-    let active_chars: Vec<Character> = story
-        .active_character_ids
-        .iter()
-        .filter_map(|cid| all_chars.iter().find(|c| &c.id == cid).cloned())
-        .collect();
-    let scenario = match story.scenario_id.as_deref() {
-        Some(sid) => state
-            .db
-            .list_scenarios()?
-            .into_iter()
-            .find(|s| s.id == sid),
-        None => None,
-    };
-
-    let mut story_slice = story.clone();
-    story_slice.messages = story.messages[..msg_idx].to_vec();
-
-    let built = prompt_builder::build_actor_prompt(
-        &story_slice,
-        &speaker,
-        &active_chars,
-        &user_persona,
-        &all_personas,
-        scenario.as_ref(),
-        ACTOR_CONTEXT_TOKENS,
-    );
-
-    let updated_msg = state.db.add_message_variant(&story_id, &message_id, "")?;
-    let variant_idx = updated_msg.active_variant;
-    let variants_total = updated_msg.variants.len();
-
-    let mut start_ev = make_chat_event(&story_id, "message_start");
-    start_ev.message_id = Some(message_id.clone());
-    start_ev.speaker_id = Some(speaker.id.clone());
-    start_ev.speaker_name = Some(speaker.name.clone());
-    start_ev.variant_index = Some(variant_idx);
-    start_ev.variants_total = Some(variants_total);
-    start_ev.is_regeneration = Some(true);
-
-    let db = Arc::clone(&state.db);
-    let orch = Arc::clone(&state.orchestrator);
-    let story_id_bg = story_id.clone();
-    let msg_id_bg = message_id.clone();
-
-    tauri::async_runtime::spawn(async move {
-        emit_chat_event(&app_handle, start_ev);
-        let started = Instant::now();
-        let stream_res = orch
-            .stream_actor_completion(&story_id_bg, &built, |delta| {
-                let mut ev = make_chat_event(&story_id_bg, "token");
-                ev.message_id = Some(msg_id_bg.clone());
-                ev.delta = Some(delta.to_string());
-                emit_chat_event(&app_handle, ev);
-            })
-            .await;
-
-        let full_text = match stream_res {
-            Ok(txt) => txt,
-            Err(err) => {
-                let mut err_ev = make_chat_event(&story_id_bg, "error");
-                err_ev.message_id = Some(msg_id_bg.clone());
-                err_ev.code = Some("STREAM_ERROR".to_string());
-                err_ev.message = Some(err);
-                emit_chat_event(&app_handle, err_ev);
-                String::new()
-            }
-        };
-
-        let _ = db.update_message_variant_text(&story_id_bg, &msg_id_bg, variant_idx, &full_text);
-
-        let elapsed = started.elapsed().as_secs_f64().max(0.05);
-        let approx_tokens = (full_text.chars().count() / 4).max(1);
-        let tok_per_sec = ((approx_tokens as f64 / elapsed) * 10.0).round() / 10.0;
-
-        let mut done_ev = make_chat_event(&story_id_bg, "message_done");
-        done_ev.message_id = Some(msg_id_bg);
-        done_ev.full_text = Some(full_text);
-        done_ev.variant_index = Some(variant_idx);
-        done_ev.tokens_generated = Some(approx_tokens);
-        done_ev.tokens_per_sec = Some(tok_per_sec);
-        done_ev.is_regeneration = Some(true);
-        emit_chat_event(&app_handle, done_ev);
-    });
-
-    Ok(ChatStartResult {
-        story_id,
-        message_id: updated_msg.id.clone(),
-        speaker_id: speaker.id,
-        speaker_name: speaker.name,
-        variant_index: variant_idx,
-        variants_total,
-        simulated: false,
-        story: None,
-        message: Some(updated_msg),
-    })
+    state.events.attach_app_handle(app_handle);
+    regenerate_chat_variant_shared(
+        Arc::clone(&state.db),
+        Arc::clone(&state.orchestrator),
+        Arc::clone(&state.events),
+        &story_id,
+        &message_id,
+        use_simulation,
+    )
 }
 
 #[tauri::command]
@@ -1555,15 +1063,7 @@ pub async fn check_github_updates(state: State<'_, AppState>) -> Result<UpdatesS
 
 #[tauri::command]
 pub async fn browse_update_zip(window: WebviewWindow) -> Result<BrowseFileResult, String> {
-    #[cfg(windows)]
-    let owner_hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
-    #[cfg(not(windows))]
-    let owner_hwnd: isize = {
-        let _ = window;
-        0
-    };
-
-    tokio::task::spawn_blocking(move || {
+    run_win32_picker_in_sta_thread(window, |owner_hwnd| {
         browse_win32_file_with_owner(
             owner_hwnd,
             "Seleziona pacchetto di aggiornamento (.zip)",
@@ -1571,52 +1071,68 @@ pub async fn browse_update_zip(window: WebviewWindow) -> Result<BrowseFileResult
         )
     })
     .await
-    .map_err(|e| format!("Errore finestra di selezione pacchetto ZIP: {e}"))?
 }
 
 #[tauri::command]
-pub fn inspect_local_update_zip(
+pub async fn inspect_local_update_zip(
     file_path: String,
     state: State<'_, AppState>,
 ) -> Result<UpdateZipInspection, String> {
-    state.updater.inspect_local_zip(&file_path)
+    let updater = Arc::clone(&state.updater);
+    tokio::task::spawn_blocking(move || updater.inspect_local_zip(&file_path))
+        .await
+        .map_err(|e| format!("Errore analisi pacchetto ZIP: {e}"))?
 }
 
-fn execute_staged_update_and_exit(
+async fn execute_staged_update_and_exit(
     app_handle: AppHandle,
     state: &AppState,
-    work_dir: &Path,
-    stage_dir: &Path,
+    work_dir: PathBuf,
+    stage_dir: PathBuf,
     version: String,
     relaunch: bool,
     cleanup_work_on_error: bool,
 ) -> Result<ApplyUpdateResult, String> {
-    if let Err(err) = verify_app_root_writable(&state.portable.root_dir) {
+    let root_dir = state.portable.root_dir.clone();
+    if let Err(err) = tokio::task::spawn_blocking({
+        let root_dir = root_dir.clone();
+        move || verify_app_root_writable(&root_dir)
+    })
+    .await
+    .map_err(|e| format!("Errore verifica permessi cartella: {e}"))?
+    {
         if cleanup_work_on_error {
-            let _ = std::fs::remove_dir_all(work_dir);
+            let _ = std::fs::remove_dir_all(&work_dir);
         }
         return Err(err);
     }
 
+    state.lan.stop_sync();
     state.orchestrator.shutdown_sync();
     state.db.checkpoint_wal();
 
-    if let Err(err) = launch_staged_update(
-        &state.portable.root_dir,
-        work_dir,
-        stage_dir,
-        relaunch,
-        false,
-    ) {
+    let launch_res = tokio::task::spawn_blocking({
+        let work_dir = work_dir.clone();
+        let stage_dir = stage_dir.clone();
+        move || launch_staged_update(&root_dir, &work_dir, &stage_dir, relaunch, false)
+    })
+    .await
+    .map_err(|e| format!("Errore avvio procedura aggiornamento: {e}"))?;
+
+    if let Err(err) = launch_res {
         if cleanup_work_on_error {
-            let _ = std::fs::remove_dir_all(work_dir);
+            let _ = std::fs::remove_dir_all(&work_dir);
         }
         return Err(err);
     }
 
-    tokio::spawn(async move {
+    let handle_bg = app_handle.clone();
+    tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(350)).await;
-        app_handle.exit(0);
+        let handle_exit = handle_bg.clone();
+        let _ = handle_bg.run_on_main_thread(move || {
+            handle_exit.exit(0);
+        });
     });
 
     Ok(ApplyUpdateResult {
@@ -1629,22 +1145,27 @@ fn execute_staged_update_and_exit(
 }
 
 #[tauri::command]
-pub fn apply_local_update_zip(
+pub async fn apply_local_update_zip(
     file_path: String,
     relaunch: Option<bool>,
     app_handle: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ApplyUpdateResult, String> {
-    let (work_dir, stage_dir, inspection) = state.updater.stage_local_zip(&file_path)?;
+    let updater = Arc::clone(&state.updater);
+    let (work_dir, stage_dir, inspection) =
+        tokio::task::spawn_blocking(move || updater.stage_local_zip(&file_path))
+            .await
+            .map_err(|e| format!("Errore preparazione pacchetto ZIP: {e}"))??;
     execute_staged_update_and_exit(
         app_handle,
         &state,
-        &work_dir,
-        &stage_dir,
+        work_dir,
+        stage_dir,
         inspection.version,
         relaunch.unwrap_or(true),
         true,
     )
+    .await
 }
 
 #[tauri::command]
@@ -1665,7 +1186,7 @@ pub fn cancel_github_update(
 }
 
 #[tauri::command]
-pub fn apply_github_update(
+pub async fn apply_github_update(
     job_id: String,
     relaunch: Option<bool>,
     app_handle: AppHandle,
@@ -1675,12 +1196,69 @@ pub fn apply_github_update(
     execute_staged_update_and_exit(
         app_handle,
         &state,
-        &staged.work_dir,
-        &staged.stage_dir,
+        staged.work_dir,
+        staged.stage_dir,
         staged.inspection.version,
         relaunch.unwrap_or(true),
         false,
     )
+    .await
+}
+
+// ======================================================================
+// Comandi Fase 5 — Server LAN QR+PIN & Dispositivi Smartphone Android
+// ======================================================================
+
+#[tauri::command]
+pub fn get_lan_status(state: State<'_, AppState>) -> Result<LanStatus, String> {
+    Ok(state.lan.status())
+}
+
+#[tauri::command]
+pub async fn set_lan_enabled(
+    enabled: bool,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LanStatus, String> {
+    state.events.attach_app_handle(app_handle);
+    state.lan.set_enabled(enabled).await
+}
+
+#[tauri::command]
+pub async fn set_lan_port_config(
+    port_mode: String,
+    manual_port: Option<u16>,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LanStatus, String> {
+    state.events.attach_app_handle(app_handle);
+    state.lan.set_port_config(&port_mode, manual_port).await
+}
+
+#[tauri::command]
+pub fn set_lan_interface(ip: String, state: State<'_, AppState>) -> Result<LanStatus, String> {
+    state.lan.set_interface(&ip)
+}
+
+#[tauri::command]
+pub fn regenerate_lan_pin(
+    custom_pin: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<LanStatus, String> {
+    state.lan.regenerate_pin(custom_pin.as_deref())
+}
+
+#[tauri::command]
+pub fn disconnect_lan_device(
+    device_id: String,
+    state: State<'_, AppState>,
+) -> Result<LanStatus, String> {
+    Ok(state.lan.disconnect_device(&device_id))
+}
+
+#[tauri::command]
+pub fn disconnect_all_lan_devices(state: State<'_, AppState>) -> Result<LanStatus, String> {
+    Ok(state.lan.disconnect_all_devices())
 }
 
 #[cfg(test)]
@@ -1713,11 +1291,11 @@ mod tests {
 
         assert_eq!(json["app_name"], "AI Chara-Play");
         assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(json["version"], "2.0.0");
+        assert_eq!(json["version"], "2.1.0-rc.4");
         assert_eq!(json["runtime_mode"], "tauri-native-portable");
         assert_eq!(
             json["phase"],
-            "Fase 3+4 — Orchestratore Doppia AI & Gestore Modelli"
+            "Fase 5 — Server LAN QR+PIN & Companion Android 15"
         );
         assert_eq!(json["portable_root"], r"C:\AI-Chara-Play");
         assert_eq!(json["paths"]["data_dir"], r"C:\AI-Chara-Play\data");
@@ -1828,7 +1406,7 @@ mod tests {
 
     #[test]
     fn chat_stream_event_serializes_is_regeneration_only_when_present() {
-        let mut ev = make_chat_event("st1", "message_start");
+        let mut ev = crate::chat_service::make_chat_event("st1", "message_start");
         let json_none = serde_json::to_value(&ev).unwrap();
         assert!(json_none.get("is_regeneration").is_none());
 

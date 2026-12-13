@@ -205,7 +205,7 @@ pub fn encode_win32_filter(filter_pairs: &[(&str, &str)]) -> Vec<u16> {
     out
 }
 
-/// Apre una finestra nativa Win32 `GetOpenFileNameW` associata all'eventuale finestra proprietaria.
+/// Apre una finestra nativa Win32 `GetOpenFileNameW` in un thread con COM STA inizializzato.
 #[cfg(windows)]
 pub fn browse_win32_file_with_owner(
     owner_hwnd: isize,
@@ -215,9 +215,30 @@ pub fn browse_win32_file_with_owner(
     use std::ffi::OsStr;
     use std::mem;
     use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
     use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+    };
     use windows_sys::Win32::UI::Controls::Dialogs::{
-        GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+        GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
+        OPENFILENAMEW,
+    };
+
+    struct ComStaGuard {
+        should_uninit: bool,
+    }
+    impl Drop for ComStaGuard {
+        fn drop(&mut self) {
+            if self.should_uninit {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    let hr = unsafe { CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+    let _com_guard = ComStaGuard {
+        should_uninit: hr >= 0,
     };
 
     let filter = encode_win32_filter(filter_pairs);
@@ -236,7 +257,7 @@ pub fn browse_win32_file_with_owner(
     ofn.lpstrFile = file_buf.as_mut_ptr();
     ofn.nMaxFile = file_buf.len() as u32;
     ofn.lpstrTitle = title_wide.as_ptr();
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
     let ok = unsafe { GetOpenFileNameW(&mut ofn) };
     if ok == 0 {

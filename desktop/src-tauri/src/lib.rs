@@ -1,7 +1,11 @@
+pub mod chat_service;
 pub mod commands;
 pub mod db;
+pub mod events_hub;
 pub mod exporters;
 pub mod importers;
+pub mod lan_auth;
+pub mod lan_server;
 pub mod llama_orchestrator;
 pub mod migration;
 pub mod model_manager;
@@ -105,6 +109,9 @@ pub fn run() {
             }
 
             builder.build()?;
+            if let Some(state) = app.try_state::<AppState>() {
+                state.events.attach_app_handle(app.handle().clone());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -176,6 +183,13 @@ pub fn run() {
             commands::download_github_update,
             commands::cancel_github_update,
             commands::apply_github_update,
+            commands::get_lan_status,
+            commands::set_lan_enabled,
+            commands::set_lan_port_config,
+            commands::set_lan_interface,
+            commands::regenerate_lan_pin,
+            commands::disconnect_lan_device,
+            commands::disconnect_all_lan_devices,
         ])
         .build(tauri::generate_context!())
     {
@@ -183,6 +197,7 @@ pub fn run() {
             app.run(|app_handle, event| {
                 if matches!(event, RunEvent::Exit) {
                     if let Some(state) = app_handle.try_state::<AppState>() {
+                        state.lan.stop_sync();
                         state.orchestrator.shutdown_sync();
                         state.db.checkpoint_wal();
                     }
