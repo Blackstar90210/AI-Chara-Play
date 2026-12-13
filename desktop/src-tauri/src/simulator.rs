@@ -1,0 +1,639 @@
+use crate::db::{
+    get_character_by_id_conn, get_director_enabled_conn, get_message_by_id_conn,
+    get_persona_by_id_conn, get_story_by_id_conn, local_hhmm, new_id, pick_speaker_conn,
+    utc_now_iso, Character, DatabaseManager, Message, SendMessageInput, Story,
+};
+use rusqlite::params;
+
+fn strip_asterisks_for_snippet(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_action = false;
+    for ch in input.chars() {
+        if ch == '*' {
+            in_action = !in_action;
+            continue;
+        }
+        if !in_action {
+            out.push(ch);
+        }
+    }
+    let cleaned = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if cleaned.is_empty() {
+        input.replace('*', "").split_whitespace().collect::<Vec<_>>().join(" ")
+    } else {
+        cleaned
+    }
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> (String, bool) {
+    let mut count = 0usize;
+    let mut end_byte = text.len();
+    let mut truncated = false;
+    for (idx, _) in text.char_indices() {
+        if count == max_chars {
+            end_byte = idx;
+            truncated = true;
+            break;
+        }
+        count += 1;
+    }
+    (text[..end_byte].to_string(), truncated)
+}
+
+fn style_opener(style: &str, custom_prompt: &str, speaker_name: &str) -> String {
+    match style {
+        "classico" => format!(
+            "*{} indugiò un istante prima di parlare, lasciando che il silenzio della stanza conferisse peso a ogni parola.*",
+            speaker_name
+        ),
+        "noir" => format!(
+            "*{} inclinò appena il capo, lo sguardo fermo e privo di illusioni, mentre fuori la pioggia non accennava a calare.*",
+            speaker_name
+        ),
+        "fantasy_epico" => format!(
+            "*Come custode di un patto più antico delle mura stesse, {} sollevò lo sguardo con calma solenne.*",
+            speaker_name
+        ),
+        "intimista" => format!(
+            "*{} accorciò di un passo la distanza, lasciando che lo sguardo dicesse ciò che la voce ancora tratteneva.*",
+            speaker_name
+        ),
+        "contemporaneo" => format!(
+            "*{} espirò piano e si sporse in avanti, cercando i tuoi occhi con sincerità diretta.*",
+            speaker_name
+        ),
+        "personalizzato" => {
+            let trimmed = custom_prompt.trim();
+            if !trimmed.is_empty() {
+                let (hint, _) = truncate_chars(trimmed, 55);
+                format!(
+                    "*{} raccolse il filo del momento seguendo il registro scelto («{}»).*",
+                    speaker_name, hint
+                )
+            } else {
+                format!(
+                    "*{} raccolse il filo del momento seguendo il tono personale che hai impostato nella regia.*",
+                    speaker_name
+                )
+            }
+        }
+        _ => format!(
+            "*Un lampo remoto illuminò le vetrate umide, proiettando un'ombra lunga sul volto composto di {}.*",
+            speaker_name
+        ),
+    }
+}
+
+pub fn build_simulated_opening_reply(story: &Story, speaker: &Character) -> String {
+    let authored_opening = speaker.opening_message.trim();
+    if !authored_opening.is_empty() {
+        return authored_opening.to_string();
+    }
+
+    let opener = style_opener(
+        story.settings.literary_style.as_str(),
+        &story.settings.custom_style_prompt,
+        &speaker.name,
+    );
+    let pov_tail = if story.settings.pov == "first_person" {
+        " *Resto in attesa della tua prima mossa, lasciando a te l'iniziativa della scena.*"
+    } else {
+        ""
+    };
+
+    let base = if story.settings.explicit_mode {
+        format!(
+            "{opener} *Nella stanza regnavano soltanto la penombra e un'attesa carica di tensione complice, mentre {} si accomodava con calma al centro della scena senza fretta.* «La serata è finalmente nostra.» *Rimase in ascolto, lasciando interamente a te la prima parola o il primo gesto (Modalità Esplicita attiva).* «Da dove vuoi che cominci questa notte?»{pov_tail}",
+            speaker.name
+        )
+    } else {
+        format!(
+            "{opener} *{} raddrizzò appena le spalle e posò lo sguardo verso l'ingresso, lasciando cadere ogni formalità superflua.* «La scena è aperta e preferisco lasciare a te l'iniziativa di questo primo incontro.» *Attese in silenzio, cedendoti la prima vera mossa.* «Come scegli di iniziare?»{pov_tail}",
+            speaker.name
+        )
+    };
+
+    match story.settings.response_length.as_str() {
+        "long" => format!(
+            "{base} *L'ambiente attorno sembrava trattenere il respiro, pronto ad accogliere la direzione che avresti impresso al racconto.*"
+        ),
+        _ => base,
+    }
+}
+
+pub fn build_simulated_reply(
+    story: &Story,
+    speaker: &Character,
+    user_text: &str,
+    variant_seed: usize,
+) -> String {
+    let explicit_on = story.settings.explicit_mode;
+    let is_first_person = story.settings.pov == "first_person";
+
+    let clean_user = strip_asterisks_for_snippet(user_text);
+    let (short_snippet, _) = truncate_chars(&clean_user, 65);
+
+    let opener = style_opener(
+        story.settings.literary_style.as_str(),
+        &story.settings.custom_style_prompt,
+        &speaker.name,
+    );
+
+    let pov_tail = if is_first_person {
+        " *Resto in attesa di un tuo cenno, lasciando a te la scelta del passo successivo.*"
+    } else {
+        ""
+    };
+
+    let base = if explicit_on {
+        let explicit_variants = [
+            format!(
+                "{opener} «Adesso che abbiamo tolto di mezzo le mezze verità, non serve più restare così distanti.» *Con un gesto lento e sicuro ti sfiorò il polso, lasciando che la tensione trattenuta fino a quel momento prendesse finalmente spazio tra di voi (Modalità Esplicita attiva).* «Dimmi esattamente che cosa desideri da questa notte — senza più filtri.»{pov_tail}"
+            ),
+            format!(
+                "{opener} *La voce si abbassò di un tono, calda e vicinissima, mentre lo sguardo scendeva con calma deliberata prima di tornare nei tuoi occhi.* «Quando si chiude quella porta, le regole del salotto restano fuori.» *Ti lasciò il tempo di rispondere e di guidare il passo successivo, senza mai agire al tuo posto.* «Vuoi continuare a parlare... o preferisci mostrarmelo?»{pov_tail}"
+            ),
+        ];
+        explicit_variants[variant_seed % explicit_variants.len()].clone()
+    } else {
+        let snippet_clause = if short_snippet.is_empty() {
+            String::new()
+        } else {
+            format!(" — soprattutto quel dettaglio su «{short_snippet}»")
+        };
+        let sfw_variants = [
+            format!(
+                "{opener} «Ho ascoltato bene ogni parola{snippet_clause}. Se davvero qualcuno ci ha preceduto, significa che non possiamo più muoverci alla cieca.» *Poggiò le dita sul tavolo e ti osservò con attenzione misurata.* «Qual è la tua prossima mossa? Decidi tu da dove vogliamo ricominciare.»{pov_tail}"
+            ),
+            format!(
+                "{opener} «È un'ipotesi che non mi piace affatto, e proprio per questo temo sia vera.» *Si avvicinò quel tanto che bastava per parlare a voce più bassa, rispettando la tua iniziativa nella scena.* «Se hai notato qualcos'altro prima di arrivare qui, questo è il momento giusto per dirmelo.»{pov_tail}"
+            ),
+        ];
+        sfw_variants[variant_seed % sfw_variants.len()].clone()
+    };
+
+    match story.settings.response_length.as_str() {
+        "short" => base,
+        "long" => format!(
+            "{base} *Nell'aria rimase sospesa una quiete attenta, mentre ogni dettaglio dell'ambiente sembrava accordarsi al nuovo equilibrio della scena.*"
+        ),
+        _ => base,
+    }
+}
+
+pub fn update_simulated_director_summary(current_summary: &str, user_content: &str) -> Option<String> {
+    let clean = strip_asterisks_for_snippet(user_content);
+    if clean.is_empty() {
+        return None;
+    }
+    let (snippet, truncated) = truncate_chars(&clean, 90);
+    if current_summary.contains(&snippet) {
+        return None;
+    }
+    let ellipsis = if truncated { "…" } else { "" };
+    let base = current_summary.trim();
+    let updated = if base.is_empty() {
+        format!("Ultimo sviluppo: «{snippet}{ellipsis}».")
+    } else {
+        format!("{base} Ultimo sviluppo: «{snippet}{ellipsis}».")
+    };
+    Some(updated)
+}
+
+pub fn start_simulated_story_with_ai(
+    db: &DatabaseManager,
+    story_id: &str,
+    target_character_id: Option<&str>,
+) -> Result<(Story, Message), String> {
+    db.with_conn(|conn| {
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Errore transazione avvio storia con AI: {e}"))?;
+
+        let story = get_story_by_id_conn(&tx, story_id)?
+            .ok_or_else(|| "Storia non trovata.".to_string())?;
+
+        if !story.messages.is_empty() {
+            return Err(
+                "La storia è già iniziata: scrivi il prossimo turno o rigenera l'ultima risposta."
+                    .to_string(),
+            );
+        }
+
+        let speaker = pick_speaker_conn(&tx, &story, target_character_id)?;
+        let opening_text = build_simulated_opening_reply(&story, &speaker);
+        let msg_id = new_id("msg");
+        let hhmm = local_hhmm();
+        let variants_json = serde_json::to_string(&vec![opening_text])
+            .map_err(|e| format!("Errore serializzazione apertura simulata AI: {e}"))?;
+
+        tx.execute(
+            "INSERT INTO messages(id, story_id, position, role, speaker_id, speaker_name, avatar_initials, avatar_accent, active_variant, variants_json, timestamp_label)
+             VALUES (?1, ?2, 0, 'assistant', ?3, ?4, ?5, ?6, 0, ?7, ?8)",
+            params![
+                msg_id,
+                story_id,
+                speaker.id,
+                speaker.name,
+                speaker.avatar_initials,
+                speaker.avatar_accent,
+                variants_json,
+                hhmm
+            ],
+        )
+        .map_err(|e| format!("Impossibile salvare l'apertura simulata AI: {e}"))?;
+
+        tx.execute(
+            "UPDATE stories SET updated_at = ?1 WHERE id = ?2",
+            params![utc_now_iso(), story_id],
+        )
+        .map_err(|e| format!("Errore aggiornamento data storia: {e}"))?;
+
+        let updated_story = get_story_by_id_conn(&tx, story_id)?
+            .ok_or_else(|| "Storia non trovata dopo avvio simulato.".to_string())?;
+        let inserted_msg = get_message_by_id_conn(&tx, story_id, &msg_id)?
+            .ok_or_else(|| "Messaggio iniziale appena inserito non trovato.".to_string())?;
+
+        tx.commit()
+            .map_err(|e| format!("Errore commit avvio storia simulata: {e}"))?;
+        Ok((updated_story, inserted_msg))
+    })
+}
+
+pub fn send_simulated_message(
+    db: &DatabaseManager,
+    story_id: &str,
+    input: SendMessageInput,
+) -> Result<Story, String> {
+    let trimmed_content = input.content.trim().to_string();
+    if trimmed_content.is_empty() {
+        return Err("Il messaggio non può essere vuoto.".to_string());
+    }
+
+    db.with_conn(|conn| {
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Errore transazione invio messaggio: {e}"))?;
+
+        let story = get_story_by_id_conn(&tx, story_id)?
+            .ok_or_else(|| "Storia non trovata.".to_string())?;
+
+        let persona = match input
+            .user_persona_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(pid) => get_persona_by_id_conn(&tx, pid)?
+                .ok_or_else(|| "Personaggio utente selezionato non trovato.".to_string())?,
+            None => get_persona_by_id_conn(&tx, &story.user_persona_id)?
+                .ok_or_else(|| "Personaggio utente della storia non trovato.".to_string())?,
+        };
+
+        // Risolve lo speaker AI PRIMA di inserire il messaggio utente
+        let speaker = pick_speaker_conn(&tx, &story, input.target_character_id.as_deref())?;
+
+        let max_pos: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(position), -1) FROM messages WHERE story_id = ?1",
+                params![story_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("Errore lettura posizione messaggi: {e}"))?;
+
+        let hhmm = local_hhmm();
+        let user_variants_json = serde_json::to_string(&vec![trimmed_content.clone()])
+            .map_err(|e| format!("Errore serializzazione messaggio utente: {e}"))?;
+
+        tx.execute(
+            "INSERT INTO messages(id, story_id, position, role, speaker_id, speaker_name, avatar_initials, avatar_accent, active_variant, variants_json, timestamp_label)
+             VALUES (?1, ?2, ?3, 'user', ?4, ?5, ?6, ?7, 0, ?8, ?9)",
+            params![
+                new_id("msg"),
+                story_id,
+                max_pos + 1,
+                persona.id,
+                persona.name,
+                persona.avatar_initials,
+                persona.avatar_accent,
+                user_variants_json,
+                hhmm
+            ],
+        )
+        .map_err(|e| format!("Impossibile salvare il messaggio utente: {e}"))?;
+
+        let seed = story.messages.len() + 2;
+        let reply_text = build_simulated_reply(&story, &speaker, &trimmed_content, seed);
+        let ai_variants_json = serde_json::to_string(&vec![reply_text])
+            .map_err(|e| format!("Errore serializzazione risposta AI: {e}"))?;
+
+        tx.execute(
+            "INSERT INTO messages(id, story_id, position, role, speaker_id, speaker_name, avatar_initials, avatar_accent, active_variant, variants_json, timestamp_label)
+             VALUES (?1, ?2, ?3, 'assistant', ?4, ?5, ?6, ?7, 0, ?8, ?9)",
+            params![
+                new_id("msg"),
+                story_id,
+                max_pos + 2,
+                speaker.id,
+                speaker.name,
+                speaker.avatar_initials,
+                speaker.avatar_accent,
+                ai_variants_json,
+                hhmm
+            ],
+        )
+        .map_err(|e| format!("Impossibile salvare la risposta simulata AI: {e}"))?;
+
+        let now = utc_now_iso();
+        let global_director = get_director_enabled_conn(&tx)?;
+        if global_director && story.settings.director_enabled && !story.memory.locked_by_user {
+            if let Some(new_summary) =
+                update_simulated_director_summary(&story.memory.summary, &trimmed_content)
+            {
+                let mut next_mem = story.memory.clone();
+                next_mem.summary = new_summary;
+                next_mem.updated_at = now.clone();
+                let mem_json = serde_json::to_string(&next_mem)
+                    .map_err(|e| format!("Errore serializzazione memoria Regista: {e}"))?;
+                tx.execute(
+                    "UPDATE stories SET memory_json = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![mem_json, now, story_id],
+                )
+                .map_err(|e| format!("Errore aggiornamento memoria Regista: {e}"))?;
+            } else {
+                tx.execute(
+                    "UPDATE stories SET updated_at = ?1 WHERE id = ?2",
+                    params![now, story_id],
+                )
+                .map_err(|e| format!("Errore aggiornamento data storia: {e}"))?;
+            }
+        } else {
+            tx.execute(
+                "UPDATE stories SET updated_at = ?1 WHERE id = ?2",
+                params![now, story_id],
+            )
+            .map_err(|e| format!("Errore aggiornamento data storia: {e}"))?;
+        }
+
+        let updated = get_story_by_id_conn(&tx, story_id)?
+            .ok_or_else(|| "Storia non trovata dopo invio messaggio.".to_string())?;
+        tx.commit()
+            .map_err(|e| format!("Errore commit invio messaggio: {e}"))?;
+        Ok(updated)
+    })
+}
+
+pub fn regenerate_simulated_variant(
+    db: &DatabaseManager,
+    story_id: &str,
+    message_id: &str,
+) -> Result<Message, String> {
+    db.with_conn(|conn| {
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Errore transazione rigenerazione: {e}"))?;
+
+        let story = get_story_by_id_conn(&tx, story_id)?
+            .ok_or_else(|| "Storia non trovata.".to_string())?;
+
+        let mut msg = get_message_by_id_conn(&tx, story_id, message_id)?
+            .ok_or_else(|| "Messaggio non trovato in questa storia.".to_string())?;
+
+        if msg.role == "user" {
+            return Err("Puoi rigenerare solo le risposte dell'AI.".to_string());
+        }
+
+        let msg_idx = story
+            .messages
+            .iter()
+            .position(|m| m.id == message_id)
+            .unwrap_or(story.messages.len());
+
+        let prev_user_text = story.messages[..msg_idx]
+            .iter()
+            .rev()
+            .find(|m| m.role == "user")
+            .and_then(|m| m.variants.get(m.active_variant).or_else(|| m.variants.first()))
+            .map(String::as_str)
+            .unwrap_or("");
+
+        // Speaker originale con fallback a attivo -> primo in DB -> metadati del messaggio
+        let speaker = match get_character_by_id_conn(&tx, &msg.speaker_id)? {
+            Some(ch) => ch,
+            None => match pick_speaker_conn(&tx, &story, None) {
+                Ok(ch) => ch,
+                Err(_) => Character {
+                    id: msg.speaker_id.clone(),
+                    name: msg.speaker_name.clone(),
+                    subtitle: String::new(),
+                    avatar_initials: msg.avatar_initials.clone(),
+                    avatar_accent: msg.avatar_accent.clone(),
+                    appearance: String::new(),
+                    personality: String::new(),
+                    speech_style: String::new(),
+                    boundaries: String::new(),
+                    opening_message: String::new(),
+                    tags: Vec::new(),
+                },
+            },
+        };
+
+        let seed = msg.variants.len();
+        let new_variant = build_simulated_reply(&story, &speaker, prev_user_text, seed);
+        msg.variants.push(new_variant);
+        msg.active_variant = msg.variants.len() - 1;
+
+        let variants_json = serde_json::to_string(&msg.variants)
+            .map_err(|e| format!("Errore serializzazione varianti: {e}"))?;
+        tx.execute(
+            "UPDATE messages SET variants_json = ?1, active_variant = ?2 WHERE id = ?3 AND story_id = ?4",
+            params![variants_json, msg.active_variant as i64, message_id, story_id],
+        )
+        .map_err(|e| format!("Impossibile salvare la nuova variante: {e}"))?;
+
+        tx.execute(
+            "UPDATE stories SET updated_at = ?1 WHERE id = ?2",
+            params![utc_now_iso(), story_id],
+        )
+        .map_err(|e| format!("Errore aggiornamento data storia: {e}"))?;
+
+        tx.commit()
+            .map_err(|e| format!("Errore commit rigenerazione variante: {e}"))?;
+        Ok(msg)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{configure_connection, init_schema_conn, seed_if_empty_conn};
+    use rusqlite::Connection;
+
+    fn seeded_db() -> DatabaseManager {
+        let mut conn = Connection::open_in_memory().expect("in memory");
+        configure_connection(&conn).unwrap();
+        init_schema_conn(&conn).unwrap();
+        seed_if_empty_conn(&mut conn).unwrap();
+        DatabaseManager::from_connection(conn)
+    }
+
+    #[test]
+    fn send_simulated_message_alternates_speakers_and_updates_director() {
+        let db = seeded_db();
+        // In story_venezia_01, last message msg_03 is char_lorenzo -> next should be char_elena
+        let story = send_simulated_message(
+            &db,
+            "story_venezia_01",
+            SendMessageInput {
+                content: "Ho visto una barca attraccare sotto il ponte.".to_string(),
+                user_persona_id: None,
+                target_character_id: None,
+                use_simulation: None,
+            },
+        )
+        .expect("send message");
+
+        assert_eq!(story.messages.len(), 5);
+        assert_eq!(story.messages[3].role, "user");
+        assert_eq!(story.messages[4].role, "assistant");
+        assert_eq!(story.messages[4].speaker_id, "char_elena");
+        assert!(story
+            .memory
+            .summary
+            .contains("Ho visto una barca attraccare sotto il ponte."));
+
+        // Calling again with same snippet should not duplicate, and should alternate to lorenzo
+        let story2 = send_simulated_message(
+            &db,
+            "story_venezia_01",
+            SendMessageInput {
+                content: "Controlliamo la serratura.".to_string(),
+                user_persona_id: None,
+                target_character_id: None,
+                use_simulation: None,
+            },
+        )
+        .expect("send second");
+        assert_eq!(story2.messages[6].speaker_id, "char_lorenzo");
+    }
+
+    #[test]
+    fn regenerate_rejects_user_message_and_works_even_if_speaker_deleted() {
+        let db = seeded_db();
+        let err = regenerate_simulated_variant(&db, "story_venezia_01", "msg_02")
+            .expect_err("cannot regenerate user message");
+        assert!(err.contains("solo le risposte dell'AI"));
+
+        // Delete all characters, then regenerate msg_01 -> fallback to message metadata
+        db.delete_character("char_elena").unwrap();
+        db.delete_character("char_lorenzo").unwrap();
+        db.delete_character("char_clara").unwrap();
+
+        let regen = regenerate_simulated_variant(&db, "story_venezia_01", "msg_01")
+            .expect("regenerate fallback");
+        assert_eq!(regen.variants.len(), 2);
+        assert_eq!(regen.active_variant, 1);
+
+        // Sending new message when 0 characters exist must fail cleanly before inserting user message
+        let send_err = send_simulated_message(
+            &db,
+            "story_venezia_01",
+            SendMessageInput {
+                content: "C'è nessuno?".to_string(),
+                user_persona_id: None,
+                target_character_id: None,
+                use_simulation: None,
+            },
+        )
+        .expect_err("must reject when 0 characters");
+        assert!(send_err.contains("Nessun personaggio AI disponibile"));
+
+        let story_after = db.get_story("story_venezia_01").unwrap();
+        assert_eq!(story_after.messages.len(), 3); // no dangling user message
+    }
+
+    #[test]
+    fn start_simulated_story_with_ai_inserts_only_opening_assistant_and_guards_non_empty() {
+        use crate::db::{CharacterInput, StoryCreateInput, StorySettingsPatch};
+
+        let db = seeded_db();
+        let empty_story = db
+            .create_story(StoryCreateInput {
+                title: "Sera di Pioggia".to_string(),
+                scenario_id: None,
+                user_persona_id: None,
+                active_character_ids: vec!["char_elena".to_string()],
+            })
+            .expect("create empty story");
+        assert!(empty_story.messages.is_empty());
+
+        // char_elena ha un opening_message di seed
+        let (started, first_msg) = start_simulated_story_with_ai(&db, &empty_story.id, None)
+            .expect("start simulated story");
+        assert_eq!(started.messages.len(), 1);
+        assert_eq!(first_msg.role, "assistant");
+        assert_eq!(first_msg.speaker_id, "char_elena");
+        assert!(!first_msg.variants[0].trim().is_empty());
+
+        // Richiamarlo su una storia già iniziata deve fallire
+        let err = start_simulated_story_with_ai(&db, &empty_story.id, None)
+            .expect_err("must reject already started story");
+        assert_eq!(
+            err,
+            "La storia è già iniziata: scrivi il prossimo turno o rigenera l'ultima risposta."
+        );
+
+        // Personaggio senza opening_message usa generazione coerente con stile ed explicit_mode
+        let silent_char = db
+            .create_character(CharacterInput {
+                name: "Marco Neri".to_string(),
+                subtitle: "Ispettore".to_string(),
+                avatar_accent: Some("#7C9AA8".to_string()),
+                appearance: "Impermeabile scuro".to_string(),
+                personality: "Lucido e diretto".to_string(),
+                speech_style: "Asciutto".to_string(),
+                boundaries: "Nessuna forzatura".to_string(),
+                opening_message: String::new(),
+                tags: vec!["noir".to_string()],
+            })
+            .expect("create silent char");
+        let empty_noir = db
+            .create_story(StoryCreateInput {
+                title: "Vicolo Bui".to_string(),
+                scenario_id: None,
+                user_persona_id: None,
+                active_character_ids: vec![silent_char.id.clone()],
+            })
+            .expect("create noir story");
+        db.update_story_settings(
+            &empty_noir.id,
+            StorySettingsPatch {
+                literary_style: Some("noir".to_string()),
+                explicit_mode: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("set noir explicit");
+
+        let (started_noir, noir_msg) = start_simulated_story_with_ai(&db, &empty_noir.id, None)
+            .expect("start noir story");
+        assert_eq!(started_noir.messages.len(), 1);
+        assert_eq!(noir_msg.speaker_id, silent_char.id);
+        assert!(noir_msg.variants[0].contains("Modalità Esplicita attiva"));
+        assert!(!noir_msg.variants[0].contains("La porta si richiuse alle tue spalle"));
+
+        // Verifica anche apertura simulata SFW senza assumere movimenti fisici dell'utente
+        let empty_sfw = db
+            .create_story(StoryCreateInput {
+                title: "Salotto Calmo".to_string(),
+                scenario_id: None,
+                user_persona_id: None,
+                active_character_ids: vec![silent_char.id.clone()],
+            })
+            .expect("create sfw story");
+        let (_, sfw_msg) = start_simulated_story_with_ai(&db, &empty_sfw.id, None)
+            .expect("start sfw story");
+        assert!(!sfw_msg.variants[0].contains("non appena varcasti la soglia"));
+        assert!(sfw_msg.variants[0].contains("Marco Neri"));
+    }
+}

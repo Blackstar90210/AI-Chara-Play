@@ -1,27 +1,88 @@
 pub mod commands;
+pub mod db;
+pub mod exporters;
+pub mod importers;
+pub mod llama_orchestrator;
+pub mod migration;
+pub mod model_manager;
 pub mod portable;
+pub mod prompt_builder;
+pub mod runtime_manager;
+pub mod simulator;
 pub mod single_instance;
+pub mod updater;
 
 use commands::AppState;
+use db::DatabaseManager;
 use portable::PortablePaths;
 use tauri::window::Color;
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
 pub const MAIN_WINDOW_TITLE: &str = "AI Chara-Play — Salotto Letterario";
 
-/// Avvia l'applicazione desktop nativa AI Chara-Play con profilo WebView2 portatile.
+#[cfg(windows)]
+fn show_fatal_error_dialog(title: &str, message: &str) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+
+    let title_wide: Vec<u16> = OsStr::new(title)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let msg_wide: Vec<u16> = OsStr::new(message)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    unsafe {
+        MessageBoxW(
+            ptr::null_mut(),
+            msg_wide.as_ptr(),
+            title_wide.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn show_fatal_error_dialog(title: &str, message: &str) {
+    eprintln!("[{title}] {message}");
+}
+
+fn fatal_startup_exit(message: &str) -> ! {
+    show_fatal_error_dialog("AI Chara-Play — Errore di avvio", message);
+    std::process::exit(1);
+}
+
+/// Avvia l'applicazione desktop nativa AI Chara-Play con profilo WebView2 portatile e SQLite locale.
 pub fn run() {
-    let portable_paths = PortablePaths::detect()
-        .expect("Impossibile determinare la cartella portatile di AI Chara-Play");
-    portable_paths
-        .ensure_directories()
-        .expect("Impossibile creare le cartelle portatili (data, models, runtime)");
+    let portable_paths = match PortablePaths::detect() {
+        Ok(paths) => paths,
+        Err(err) => fatal_startup_exit(&format!(
+            "Impossibile individuare la cartella portatile di AI Chara-Play:\n{err}"
+        )),
+    };
+
+    if let Err(err) = portable_paths.ensure_directories() {
+        fatal_startup_exit(&format!(
+            "Impossibile preparare le cartelle portatili (data, models, runtime):\n{err}"
+        ));
+    }
+
+    let (db_manager, migration_report) = match DatabaseManager::open_and_migrate(&portable_paths) {
+        Ok(pair) => pair,
+        Err(err) => fatal_startup_exit(&format!(
+            "Impossibile inizializzare o migrare l'archivio locale SQLite.\nI file esistenti non sono stati modificati.\n\nDettagli: {err}"
+        )),
+    };
 
     let webview_data_dir = portable_paths.webview_data_dir.clone();
 
-    tauri::Builder::default()
-        .manage(AppState::new(portable_paths))
+    match tauri::Builder::default()
+        .manage(AppState::new(portable_paths, db_manager, migration_report))
         .setup(move |app| {
             let mut builder = WebviewWindowBuilder::new(
                 app,
@@ -53,7 +114,85 @@ pub fn run() {
             commands::window_is_maximized,
             commands::window_close,
             commands::open_portable_folder,
+            commands::get_migration_status,
+            commands::get_preferences,
+            commands::update_preferences,
+            commands::get_director_enabled,
+            commands::set_director_enabled,
+            commands::list_personas,
+            commands::create_persona,
+            commands::update_persona,
+            commands::set_default_persona,
+            commands::delete_persona,
+            commands::list_characters,
+            commands::create_character,
+            commands::update_character,
+            commands::delete_character,
+            commands::list_scenarios,
+            commands::create_scenario,
+            commands::update_scenario,
+            commands::delete_scenario,
+            commands::list_stories,
+            commands::get_story,
+            commands::create_story,
+            commands::update_story_settings,
+            commands::delete_story,
+            commands::send_simulated_message,
+            commands::regenerate_simulated_variant,
+            commands::edit_message,
+            commands::set_message_variant,
+            commands::rewind_story,
+            commands::update_memory,
+            commands::list_lorebook,
+            commands::create_lorebook_entry,
+            commands::update_lorebook_entry,
+            commands::delete_lorebook_entry,
+            commands::export_story,
+            commands::browse_chat_import_file,
+            commands::list_export_files,
+            commands::inspect_chat_import_file,
+            commands::import_chat_from_file,
+            commands::get_runtime_status,
+            commands::install_runtime,
+            commands::uninstall_runtime,
+            commands::list_models_catalog,
+            commands::download_model,
+            commands::cancel_model_download,
+            commands::browse_gguf_file,
+            commands::import_local_model,
+            commands::activate_model,
+            commands::delete_model,
+            commands::start_ai_role,
+            commands::stop_ai_role,
+            commands::start_story_with_ai,
+            commands::send_chat_message,
+            commands::regenerate_chat_variant,
+            commands::stop_generation,
+            commands::get_updates_status,
+            commands::check_github_updates,
+            commands::browse_update_zip,
+            commands::inspect_local_update_zip,
+            commands::apply_local_update_zip,
+            commands::download_github_update,
+            commands::cancel_github_update,
+            commands::apply_github_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("Errore durante l'esecuzione di AI Chara-Play");
+        .build(tauri::generate_context!())
+    {
+        Ok(app) => {
+            app.run(|app_handle, event| {
+                if matches!(event, RunEvent::Exit) {
+                    if let Some(state) = app_handle.try_state::<AppState>() {
+                        state.orchestrator.shutdown_sync();
+                        state.db.checkpoint_wal();
+                    }
+                }
+            });
+        }
+        Err(err) => {
+            fatal_startup_exit(&format!(
+                "Errore durante l'avvio della finestra nativa di AI Chara-Play:\n{err}"
+            ));
+        }
+    }
 }

@@ -320,7 +320,7 @@ body.window-maximized .app-shell {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px 24px 36px;
+  padding: 22px 24px 28px;
   scroll-behavior: smooth;
 }
 
@@ -329,7 +329,23 @@ body.window-maximized .app-shell {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
+}
+
+/* Barra inferiore di scrittura (Composer) */
+.composer-wrap {
+  flex-shrink: 0;
+  padding: 12px 22px 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.composer-inner {
+  max-width: 780px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 /* Backdrop per finestre strette */
@@ -359,7 +375,15 @@ body.window-maximized .app-shell {
   }
 
   .narrative-scroll {
-    padding: 16px 14px 28px;
+    padding: 16px 14px 22px;
+  }
+
+  .composer-wrap {
+    padding: 10px 14px 12px;
+  }
+
+  .desktop-only-label {
+    display: none;
   }
 
   .sidebar {

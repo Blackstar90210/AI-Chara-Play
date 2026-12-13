@@ -10,6 +10,10 @@ archive/
 *.db
 *.db-wal
 *.db-shm
+*.db.migrating
+*.sqlite
+*.sqlite3
+*.log
 
 # Build artifacts Rust / Node / Android
 desktop/src-tauri/target/

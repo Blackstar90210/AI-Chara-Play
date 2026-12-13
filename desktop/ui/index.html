@@ -11,7 +11,7 @@
   <script src="js/tauri-bridge.js" defer></script>
   <script src="js/app.js" defer></script>
 </head>
-<body data-theme="dark" data-font="serif" data-font-size="17" data-explicit="false">
+<body data-theme="dark" data-font="serif" data-font-size="17" data-line-height="18" data-explicit="false">
   <div class="app-shell">
     <!-- Barra Superiore Finestra Nativa Tauri v2 -->
     <header class="topbar" aria-label="Barra della finestra">
@@ -37,7 +37,7 @@
           <div class="brand-text" data-tauri-drag-region>
             <div class="brand-title-row" data-tauri-drag-region>
               <span class="brand-title" data-tauri-drag-region>AI Chara-Play</span>
-              <span id="versionBadge" class="version-badge" data-tauri-drag-region>v2.0.0-alpha.1</span>
+              <span id="versionBadge" class="version-badge" data-tauri-drag-region>v2.0.0</span>
             </div>
             <span class="brand-sub" data-tauri-drag-region>Salotto Letterario · Edizione Portatile</span>
           </div>
@@ -57,6 +57,37 @@
           <span id="nativeIndicatorDot" class="dot dot-ok" aria-hidden="true"></span>
           <span id="nativeIndicatorText">Finestra Nativa Windows</span>
         </span>
+
+        <button
+          type="button"
+          id="btnOpenModels"
+          class="btn btn-sm"
+          title="Gestore Modelli AI (.gguf) e Motore Locale"
+          aria-label="Apri Gestore Modelli AI"
+        >
+          <span id="modelsBtnDot" class="dot dot-warn" aria-hidden="true"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2l8 4.5v11L12 22l-8-4.5v-11L12 2z"/>
+            <path d="M12 22V12"/>
+            <path d="M20 6.5L12 12 4 6.5"/>
+          </svg>
+          <span id="modelsBtnLabel" class="desktop-only-label">Modelli AI</span>
+        </button>
+
+        <button
+          type="button"
+          id="btnOpenUpdates"
+          class="btn btn-sm"
+          title="Aggiornamenti online (GitHub) o locali (.zip) e cronologia versioni"
+          aria-label="Apri Aggiornamenti e Cronologia Versioni"
+        >
+          <span id="btnUpdatesDot" class="dot dot-ok is-hidden" aria-hidden="true"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"/>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+          </svg>
+          <span id="updatesBtnLabel" class="desktop-only-label">Aggiornamenti</span>
+        </button>
 
         <button
           type="button"
@@ -127,7 +158,7 @@
         <div class="sidebar-inner">
           <div class="sidebar-header">
             <h2 class="sidebar-heading">Archivio</h2>
-            <span class="pill">v2.0</span>
+            <span id="archiveDbPill" class="pill pill-sm">SQLite</span>
           </div>
 
           <div class="tabs" role="tablist" aria-label="Sezioni archivio">
@@ -143,62 +174,26 @@
           </div>
 
           <div class="sidebar-scroll">
-            <!-- Stato rilevamento database V1 -->
+            <!-- Stato database / migrazione V1 -->
             <div id="archiveMigrationCard" class="migration-card">
               <div class="migration-title">
-                <span id="archiveMigrationDot" class="dot dot-warn" aria-hidden="true"></span>
-                <span id="archiveMigrationTitle">Controllo archivio V1…</span>
+                <span id="archiveMigrationDot" class="dot dot-ok" aria-hidden="true"></span>
+                <span id="archiveMigrationTitle">Archivio SQLite locale</span>
               </div>
               <p id="archiveMigrationDesc" class="help-note">
-                Verifica automatica della cartella data/ per preparare la migrazione della Fase 2.
+                Connessione al database locale in corso…
               </p>
             </div>
 
-            <!-- Tab Storie -->
-            <section class="tab-panel active" data-archive-panel="storie" aria-label="Storie salvate">
-              <div class="empty-guide">
-                <h3 class="empty-guide-title">Le tue storie arrivano in Fase 2</h3>
-                <p class="empty-guide-text">
-                  In questa prima anteprima stiamo collaudando la finestra nativa Windows, la portabilità delle cartelle e il design del Salotto Letterario.
-                </p>
-                <p class="empty-guide-text">
-                  Nella Fase 2 il database locale SQLite si collegherà qui, mantenendo intatte tutte le storie precedenti.
-                </p>
-              </div>
-            </section>
-
-            <!-- Tab Personaggi -->
-            <section class="tab-panel" data-archive-panel="personaggi" aria-label="Libreria personaggi">
-              <div class="empty-guide">
-                <h3 class="empty-guide-title">Schede Personaggio</h3>
-                <p class="empty-guide-text">
-                  Qui troverai il cast completo dei tuoi personaggi, pronti per scene singole o multi-personaggio con voci e carattere distinti.
-                </p>
-                <p class="empty-guide-text">
-                  Collegamento all'archivio locale previsto nella Fase 2.
-                </p>
-              </div>
-            </section>
-
-            <!-- Tab Scenari -->
-            <section class="tab-panel" data-archive-panel="scenari" aria-label="Scenari riutilizzabili">
-              <div class="empty-guide">
-                <h3 class="empty-guide-title">Scenari e Ambientazioni</h3>
-                <p class="empty-guide-text">
-                  Salva ambientazioni riutilizzabili, note di Lorebook e regole del mondo per avviare nuove sessioni in un clic.
-                </p>
-                <p class="empty-guide-text">
-                  Disponibile dal collegamento del database in Fase 2.
-                </p>
-              </div>
-            </section>
+            <!-- Contenuto dinamico tab Archivio -->
+            <div id="leftPanelContent" class="stack-md"></div>
 
             <div class="panel-card">
               <div class="panel-heading">
                 <h3 class="panel-title">Portabilità 100% Locale</h3>
               </div>
               <p class="help-note">
-                Ogni storia, personaggio e impostazione resta esclusivamente sul tuo PC dentro la cartella portatile. Zero cloud, zero telemetria.
+                Storie, personaggi, memorie e preferenze restano solo nella cartella portatile del tuo PC. Zero cloud, zero telemetria.
               </p>
             </div>
           </div>
@@ -209,151 +204,103 @@
       <main class="stage" aria-label="Salotto Narrativo">
         <div class="story-header">
           <div class="story-title-group">
-            <h1 class="story-title">Salotto Letterario — Benvenuto nella v2.0</h1>
-            <div class="story-meta">
-              <span id="storyWindowState">Finestra Nativa Windows (Tauri v2)</span>
-              <span aria-hidden="true">·</span>
-              <span id="previewStyleBadge">Stile: Classico</span>
-            </div>
+            <h1 id="storyTitle" class="story-title">Salotto Letterario</h1>
+            <div id="storyMeta" class="story-meta"></div>
           </div>
           <div class="story-header-actions">
-            <span id="headerExplicitPill" class="pill">Esplicito OFF</span>
+            <button
+              type="button"
+              id="headerExplicitPill"
+              class="pill pill-button"
+              title="Clicca per attivare o disattivare la Modalità Esplicita"
+              aria-pressed="false"
+            >
+              <span id="headerExplicitDot" class="dot" aria-hidden="true"></span>
+              <span id="headerExplicitText">Esplicito OFF</span>
+            </button>
+
+            <button
+              type="button"
+              id="btnOpenExport"
+              class="btn btn-sm"
+              title="Importa una chat o esporta la storia attuale (.json, .jsonl, .md, .txt, .html)"
+              aria-label="Apri Importa ed Esporta chat"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 16V4m0 0L3 8m4-4 4 4"/>
+                <path d="M17 8v12m0 0 4-4m-4 4-4-4"/>
+              </svg>
+              <span class="desktop-only-label">Importa / Esporta</span>
+            </button>
+
+            <button
+              type="button"
+              id="btnOpenDiagnostics"
+              class="btn btn-sm btn-ghost"
+              title="Cartelle portatili e diagnostica locale"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
+              </svg>
+              <span class="desktop-only-label">Cartelle</span>
+            </button>
           </div>
         </div>
 
-        <div class="narrative-scroll">
-          <div class="narrative-container">
-            <!-- Scheda Benvenuto & Diagnostica Fase 1 -->
-            <section class="hero-card" aria-label="Diagnostica portatile Fase 1">
-              <div class="hero-top">
-                <div>
-                  <h2 class="hero-heading">Pronto al decollo senza browser esterni</h2>
-                  <p class="hero-lead">
-                    Stai provando la nuova edizione nativa di AI Chara-Play. Puoi trascinare la barra superiore, ridimensionare liberamente i bordi e ingrandire la finestra sopra la barra delle applicazioni come qualsiasi programma Windows.
-                  </p>
-                </div>
-                <span class="pill pill-ok">100% Offline</span>
-              </div>
+        <div id="narrativeScroll" class="narrative-scroll">
+          <div id="narrativeContainer" class="narrative-container"></div>
+        </div>
 
-              <div class="diag-grid">
-                <div class="diag-tile">
-                  <span class="diag-label">Versione e Fase</span>
-                  <span id="diagVersion" class="diag-value">v2.0.0-alpha.1 · Fase 1</span>
-                </div>
-                <div class="diag-tile">
-                  <span class="diag-label">Risorse Hardware Rilevate</span>
-                  <span id="diagHardware" class="diag-value">Rilevamento in corso…</span>
-                  <span id="diagOs" class="diag-mono">Windows</span>
-                </div>
-                <div class="diag-tile">
-                  <span class="diag-label">Cartella Portatile</span>
-                  <span id="diagPortableRoot" class="diag-mono">Rilevamento in corso…</span>
-                </div>
-                <div class="diag-tile">
-                  <span class="diag-label">Compatibilità Database V1</span>
-                  <span id="diagLegacyStatus" class="diag-value">Controllo in corso…</span>
-                </div>
+        <!-- Barra inferiore scrittura turni -->
+        <div class="composer-wrap">
+          <div class="composer-inner">
+            <div id="actorNotReadyBanner" class="actor-alert-banner is-hidden" role="status" aria-live="polite">
+              <div class="col-grow">
+                <strong id="actorAlertTitle">AI Attore non ancora pronta.</strong>
+                <span id="actorAlertText" class="help-note">Scarica o avvia un modello locale in «Modelli AI», oppure attiva la modalità prova simulata per testare subito la storia.</span>
               </div>
+              <div class="row-wrap">
+                <button type="button" id="btnAlertOpenModels" class="btn btn-xs btn-primary">Apri Modelli AI</button>
+                <button type="button" id="btnAlertEnableSim" class="btn btn-xs btn-soft">Attiva prova simulata</button>
+              </div>
+            </div>
 
-              <div class="paths-list" aria-label="Stato cartelle portatili">
-                <div class="path-row">
-                  <span class="path-key">Dati e storie (data/)</span>
-                  <span id="pathDataDir" class="path-val">./data</span>
+            <div class="director-bar">
+              <span id="directorLiveLabel">Regista (RAM): in attesa</span>
+              <span id="actorLiveLabel">Attore (VRAM): da configurare</span>
+            </div>
+
+            <div class="composer-toolbar">
+              <div class="composer-helpers">
+                <button type="button" id="btnInsertAction" class="btn btn-xs btn-ghost" title="Inserisce un'azione in corsivo">*Azione*</button>
+                <button type="button" id="btnInsertDialogue" class="btn btn-xs btn-ghost" title="Inserisce una battuta di dialogo">«Dialogo»</button>
+                <label class="composer-sim-toggle" title="Usa risposte simulate al posto del modello locale quando non è pronto">
+                  <input type="checkbox" id="chkSimulationMode">
+                  <span>Prova simulata</span>
+                </label>
+              </div>
+              <div class="composer-controls">
+                <div id="userPersonaTargetWrap" class="composer-control-group">
+                  <label for="userPersonaSelect" class="composer-control-label">Scrivi come:</label>
+                  <select id="userPersonaSelect" class="select select-compact"></select>
                 </div>
-                <div class="path-row">
-                  <span class="path-key">Modelli AI (models/)</span>
-                  <span id="pathModelsDir" class="path-val">./models</span>
-                </div>
-                <div class="path-row">
-                  <span class="path-key">Motore locale (runtime/)</span>
-                  <span id="pathRuntimeDir" class="path-val">./runtime</span>
-                </div>
-                <div class="path-row">
-                  <span class="path-key">Profilo finestra (data/webview2/)</span>
-                  <span id="pathWebviewDir" class="path-val">./data/webview2</span>
+                <div id="speakerTargetWrap" class="composer-control-group">
+                  <label for="speakerTargetSelect" class="composer-control-label">Risponde:</label>
+                  <select id="speakerTargetSelect" class="select select-compact"></select>
                 </div>
               </div>
+            </div>
 
-              <div class="quick-actions">
-                <button type="button" class="btn btn-soft" data-open-folder="data">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
-                  </svg>
-                  Apri cartella dati
-                </button>
-                <button type="button" class="btn" data-open-folder="models">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
-                  </svg>
-                  Apri cartella modelli
-                </button>
-                <button type="button" class="btn btn-ghost" data-open-folder="root">
-                  Apri cartella app
-                </button>
-              </div>
-            </section>
-
-            <!-- Anteprima Tipografica Interattiva -->
-            <section class="preview-section" aria-label="Anteprima tipografica Salotto Letterario">
-              <div class="section-bar">
-                <h2 class="section-heading">Anteprima di lettura dal vivo</h2>
-                <span id="previewTypographyMeta" class="help-note help-note-muted">Tema Scuro · Serif 17px</span>
-              </div>
-
-              <div class="scene-banner">
-                <strong>Prova la Regia a destra:</strong>
-                <span id="previewBannerText">
-                  Atmosfera letteraria equilibrata — dialoghi limpidi, ritmo disteso e descrizioni misurate.
-                </span>
-              </div>
-
-              <article class="msg msg-user">
-                <div class="msg-header">
-                  <div class="msg-speaker">
-                    <div class="avatar avatar-user" aria-hidden="true">TU</div>
-                    <div>
-                      <div class="msg-name">Il tuo turno</div>
-                      <div class="msg-role-tag">Esempio di apertura scena</div>
-                    </div>
-                  </div>
-                </div>
-                <div class="msg-body">
-                  <p class="narrative-action">
-                    Chiudo l'ombrello sull'ingresso e mi guardo intorno nella sala illuminata dal camino, lasciando che il silenzio prenda il posto del traffico fuori.
-                  </p>
-                  <p class="narrative-dialogue">
-                    «Spero di non aver interrotto nulla. Ho portato con me gli appunti della vecchia storia: ricominciamo da dove ci eravamo fermati?»
-                  </p>
-                </div>
-              </article>
-
-              <article class="msg msg-ai">
-                <div class="msg-header">
-                  <div class="msg-speaker">
-                    <div id="previewCharInitials" class="avatar" aria-hidden="true">EV</div>
-                    <div>
-                      <div id="previewCharName" class="msg-name">Elena Valeri</div>
-                      <div id="previewCharRole" class="msg-role-tag">Personaggio · Stile Classico</div>
-                    </div>
-                  </div>
-                </div>
-                <div class="msg-body">
-                  <p id="previewAction1" class="narrative-action">
-                    Scosta leggermente la tenda di velluto mentre la pioggia ticchetta sui vetri alti della biblioteca. Poi si volta verso di te con un sorriso calmo.
-                  </p>
-                  <p id="previewDialogue" class="narrative-dialogue">
-                    «Avevo il presentimento che saresti arrivato prima della mezzanotte. Accomodati pure: il fuoco ha appena ripreso vigore e questa pagina attende solo la tua prima battuta.»
-                  </p>
-                  <p id="previewAction2" class="narrative-action">
-                    Posa la penna stilografica sul taccuino aperto, lasciando lo spazio bianco pronto per il turno successivo.
-                  </p>
-                </div>
-                <div class="msg-footer-note">
-                  <span>Azioni in corsivo · Dialoghi in primo piano</span>
-                  <span>Testa Tema, Font, Dimensione ed Esplicito ON/OFF a destra</span>
-                </div>
-              </article>
-            </section>
+            <div class="composer-box">
+              <textarea
+                id="composerInput"
+                class="composer-input"
+                rows="2"
+                placeholder="Scrivi la tua azione o battuta… (Invio per inviare, Shift+Invio per andare a capo)"
+              ></textarea>
+              <button type="button" id="btnSend" class="btn btn-primary">Invia</button>
+              <button type="button" id="btnStopGeneration" class="btn btn-danger is-hidden">■ Interrompi</button>
+            </div>
           </div>
         </div>
       </main>
@@ -365,106 +312,329 @@
             <h2 class="sidebar-heading">Pannello Regia</h2>
           </div>
 
-          <div class="sidebar-scroll">
-            <!-- Modalità Esplicita -->
-            <section id="cardExplicit" class="panel-card" aria-label="Modalità Esplicita">
-              <div class="switch-row">
-                <div class="switch-meta">
-                  <label for="toggleExplicit" class="switch-label">Modalità Esplicita</label>
-                  <span id="explicitStateText" class="switch-state-text">Disattivata (accento oro)</span>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" id="toggleExplicit" aria-label="Attiva o disattiva Modalità Esplicita">
-                  <span class="switch-track"></span>
-                </label>
-              </div>
-              <p id="explicitHelpText" class="help-note">
-                Modalità standard: tono narrativo letterario classico. Puoi commutarla in qualsiasi momento.
-              </p>
-            </section>
-
-            <!-- Selettore Stile Letterario -->
-            <section class="panel-card" aria-label="Stile Letterario">
-              <div class="panel-heading">
-                <h3 class="panel-title">Stile Letterario</h3>
-              </div>
-              <div class="chip-grid" role="group" aria-label="Scegli lo stile narrativo">
-                <button type="button" class="chip active" data-style-option="classico" aria-pressed="true">Classico</button>
-                <button type="button" class="chip" data-style-option="gotico" aria-pressed="false">Gotico</button>
-                <button type="button" class="chip" data-style-option="noir" aria-pressed="false">Noir</button>
-                <button type="button" class="chip" data-style-option="fantasy" aria-pressed="false">Fantasy</button>
-                <button type="button" class="chip" data-style-option="intimista" aria-pressed="false">Intimista</button>
-                <button type="button" class="chip" data-style-option="contemporaneo" aria-pressed="false">Contemporaneo</button>
-              </div>
-              <p class="help-note help-note-muted">
-                Cambia lo stile per vedere subito come varia la voce della scena d'esempio al centro.
-              </p>
-            </section>
-
-            <!-- Stato Doppia AI Locale -->
-            <section class="panel-card" aria-label="Stato Doppia AI Locale">
-              <div class="panel-heading">
-                <h3 class="panel-title">Doppia AI Locale</h3>
-                <span class="pill pill-warn">Fase 3</span>
-              </div>
-
-              <div class="ai-slot">
-                <div class="ai-slot-top">
-                  <span class="ai-slot-name">AI Attore</span>
-                  <span class="dot dot-warn" aria-hidden="true"></span>
-                </div>
-                <span id="actorDevice" class="ai-slot-device">GPU CUDA — 16 GB VRAM</span>
-                <span id="actorStatus" class="ai-slot-phase">In collegamento nella Fase 3</span>
-              </div>
-
-              <div class="ai-slot">
-                <div class="ai-slot-top">
-                  <span class="ai-slot-name">AI Regista</span>
-                  <span class="dot dot-warn" aria-hidden="true"></span>
-                </div>
-                <span id="directorDevice" class="ai-slot-device">CPU + RAM — 32 GB RAM</span>
-                <span id="directorStatus" class="ai-slot-phase">In collegamento nella Fase 3</span>
-              </div>
-
-              <p class="help-note help-note-muted">
-                L'Attore scriverà i turni in tempo reale sulla scheda video mentre il Regista curerà memoria e coerenza sulla RAM di sistema.
-              </p>
-            </section>
-
-            <!-- Controlli Rapidi Aspetto -->
-            <section class="panel-card" aria-label="Aspetto e lettura">
-              <div class="panel-heading">
-                <h3 class="panel-title">Aspetto e Lettura</h3>
-              </div>
-
-              <div class="control-row">
-                <span class="control-label">Tema</span>
-                <div class="segmented" role="group" aria-label="Seleziona tema">
-                  <button type="button" id="btnThemeDark" class="segmented-btn active" aria-pressed="true">Scuro</button>
-                  <button type="button" id="btnThemeLight" class="segmented-btn" aria-pressed="false">Chiaro</button>
-                </div>
-              </div>
-
-              <div class="control-row">
-                <span class="control-label">Carattere</span>
-                <div class="segmented" role="group" aria-label="Seleziona carattere">
-                  <button type="button" id="btnFontSerif" class="segmented-btn active" aria-pressed="true">Serif</button>
-                  <button type="button" id="btnFontSans" class="segmented-btn" aria-pressed="false">Sans</button>
-                </div>
-              </div>
-
-              <div class="control-row">
-                <span class="control-label">Dimensione testo</span>
-                <div class="font-size-stepper" role="group" aria-label="Regola dimensione del testo">
-                  <button type="button" id="btnFontDec" class="btn btn-xs" aria-label="Riduci dimensione testo">A-</button>
-                  <span id="fontSizeReadout" class="font-size-readout">17px</span>
-                  <button type="button" id="btnFontInc" class="btn btn-xs" aria-label="Aumenta dimensione testo">A+</button>
-                </div>
-              </div>
-            </section>
+          <div class="tabs tabs-2" role="tablist" aria-label="Sezioni pannello regia">
+            <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-right-tab="regia">
+              Regia &amp; Paletti
+            </button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-right-tab="memoria">
+              Memoria &amp; Lore
+            </button>
           </div>
+
+          <div id="rightPanelContent" class="sidebar-scroll"></div>
         </div>
       </aside>
+    </div>
+  </div>
+
+  <!-- MODALE: Editor Dinamico (Nuova Storia / Personaggio AI / Persona Utente / Scenario / Lorebook) -->
+  <div id="modalEditor" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalEditorTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modalEditorTitle" class="modal-title">Modifica</h2>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="modalEditor" aria-label="Chiudi">✕</button>
+      </div>
+      <form id="modalEditorForm">
+        <div id="modalEditorBody" class="modal-body"></div>
+        <div class="modal-footer">
+          <button type="button" id="btnEditorDelete" class="btn btn-danger is-hidden">Elimina</button>
+          <div class="col-grow"></div>
+          <button type="button" class="btn" data-close-modal="modalEditor">Annulla</button>
+          <button type="submit" class="btn btn-primary">Salva</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODALE: Importa / Esporta Chat -->
+  <div id="modalExport" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalExportTitle">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <h2 id="modalExportTitle" class="modal-title">Importa / Esporta Chat</h2>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="modalExport" aria-label="Chiudi">✕</button>
+      </div>
+      <div class="modal-body">
+        <section class="panel-card panel-card-explicit" aria-label="Importa una chat">
+          <div class="panel-heading">
+            <h3 class="panel-title">Importa una chat</h3>
+          </div>
+          <button type="button" id="btnOpenImportFromExport" class="list-item list-item-accent">
+            <span class="list-item-title">Importa chat da file o esportazioni…</span>
+            <span class="list-item-sub">Carica una storia salvata (.json, .jsonl, .md, .txt, .html) dal tuo PC o da <code>data/exports/</code> come nuova storia.</span>
+          </button>
+        </section>
+
+        <section class="panel-card" aria-label="Esporta storia attuale">
+          <div class="panel-heading">
+            <h3 class="panel-title">Esporta storia attuale</h3>
+          </div>
+          <p class="help-note">
+            Salva una copia della storia attiva nella cartella locale <code>data/exports/</code>.
+          </p>
+          <p id="exportNoStoryNotice" class="update-warning-note is-hidden">
+            Nessuna storia attiva selezionata: seleziona o importa una storia per poterla esportare.
+          </p>
+          <div class="list-stack">
+            <button type="button" class="list-item" data-export-format="json">
+              <span class="list-item-title">Archivio completo JSON (.json)</span>
+              <span class="list-item-sub">Copia completa della storia: conserva stile, memoria lunga, voci del Lorebook e varianti; perfetta per re-importare la chat.</span>
+            </button>
+            <button type="button" class="list-item" data-export-format="md">
+              <span class="list-item-title">Documento Markdown (.md)</span>
+              <span class="list-item-sub">Pulito, strutturato e compatibile con Obsidian, Word e editor di testo.</span>
+            </button>
+            <button type="button" class="list-item" data-export-format="txt">
+              <span class="list-item-title">Testo semplice (.txt)</span>
+              <span class="list-item-sub">Leggibile su qualsiasi dispositivo senza formattazioni particolari.</span>
+            </button>
+            <button type="button" class="list-item" data-export-format="html">
+              <span class="list-item-title">Pagina editoriale stampabile (.html / PDF)</span>
+              <span class="list-item-sub">Impaginata come un libro; aprila nel browser e scegli Stampa → Salva come PDF.</span>
+            </button>
+          </div>
+
+          <div id="exportResultBox" class="export-result-box is-hidden">
+            <div class="list-item-title">Esportazione salvata con successo</div>
+            <p id="exportSavedPath" class="text-mono-sm"></p>
+            <div class="row-wrap">
+              <button type="button" id="btnOpenExportsFolder" class="btn btn-sm btn-primary">Apri cartella exports/</button>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-close-modal="modalExport">Chiudi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALE: Importa Chat da File -->
+  <div id="modalImportChat" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalImportChatTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="modalImportChatTitle" class="modal-title">Importa Chat</h2>
+          <p class="help-note">Carica una storia salvata in precedenza (.json, .md, .txt, .html) o una chat esterna (.jsonl) come nuova storia nel tuo archivio.</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="modalImportChat" aria-label="Chiudi">✕</button>
+      </div>
+      <div class="modal-body">
+        <!-- Passo 1: Scegli il file -->
+        <section class="panel-card" aria-label="Scelta del file da importare">
+          <div class="panel-heading">
+            <h3 class="panel-title">1. Scegli il file da importare</h3>
+            <span id="importFormatBadge" class="pill pill-sm is-hidden"></span>
+          </div>
+
+          <div class="import-picker-bar">
+            <button type="button" id="btnBrowseChatImport" class="btn btn-primary">Scegli file dal PC…</button>
+            <input type="file" id="chatImportFileInput" class="is-hidden" accept=".json,.jsonl,.md,.txt,.html">
+            <span id="importSelectedFileLabel" class="text-mono-sm col-grow">Nessun file selezionato</span>
+          </div>
+
+          <div class="stack-sm">
+            <span class="composer-control-label">Oppure scegli tra le esportazioni recenti (data/exports/)</span>
+            <div id="importExportsList" class="import-exports-list">
+              <p class="help-note">Caricamento file in data/exports/…</p>
+            </div>
+          </div>
+
+          <p id="importErrorBox" class="update-error-note is-hidden" role="alert"></p>
+        </section>
+
+        <!-- Passo 2: Anteprima & Associazioni -->
+        <section id="importPreviewSection" class="stack-md is-hidden" aria-label="Anteprima e associazioni">
+          <div class="panel-card">
+            <div class="panel-heading">
+              <h3 class="panel-title">2. Anteprima &amp; Associazioni</h3>
+            </div>
+
+            <div class="field">
+              <label for="importChatTitleInput">Titolo nuova storia</label>
+              <input type="text" id="importChatTitleInput" class="input" placeholder="Es. Notte sul Rio dei Mendicanti">
+            </div>
+
+            <div id="importMetaSummary" class="import-meta-strip"></div>
+            <div id="importWarningsBox" class="stack-sm is-hidden"></div>
+
+            <div class="two-col-form">
+              <div class="field">
+                <label for="importPersonaSelect">Tuo profilo (Utente)</label>
+                <select id="importPersonaSelect" class="select"></select>
+              </div>
+              <div class="field">
+                <label>Personaggi AI della storia</label>
+                <div id="importCharactersBox" class="import-chars-box"></div>
+              </div>
+            </div>
+
+            <div id="importExtraOptions" class="stack-sm is-hidden">
+              <label id="importMemoryRow" class="checkbox-row is-hidden">
+                <input type="checkbox" id="importMemoryCheck" checked>
+                <span>Importa anche Memoria lunga e note Regia</span>
+              </label>
+              <label id="importLorebookRow" class="checkbox-row is-hidden">
+                <input type="checkbox" id="importLorebookCheck" checked>
+                <span id="importLorebookLabel">Importa voci del Lorebook (0)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-heading">
+              <h3 class="panel-title">Chi parla nella chat</h3>
+              <span class="help-note">Verifica chi è Tu e chi è l'AI</span>
+            </div>
+            <div id="importSpeakersBox" class="import-speakers-list"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-heading">
+              <h3 class="panel-title">Anteprima primi turni</h3>
+            </div>
+            <div id="importMessagesPreview" class="import-preview-list"></div>
+          </div>
+        </section>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-close-modal="modalImportChat">Annulla</button>
+        <button type="button" id="btnConfirmChatImport" class="btn btn-primary" disabled>Importa come Nuova Storia</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALE: Diagnostica & Cartelle Portatili -->
+  <div id="modalDiagnostics" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalDiagnosticsTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="modalDiagnosticsTitle" class="modal-title">Diagnostica &amp; Cartelle Portatili</h2>
+          <p class="help-note">Stato dell'eseguibile portatile, migrazione database V1 e accesso rapido alle cartelle locali.</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="modalDiagnostics" aria-label="Chiudi">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="diag-grid">
+          <div class="diag-tile">
+            <span class="diag-label">Versione e Fase</span>
+            <span id="diagVersion" class="diag-value">v2.0.0 · Desktop Nativo</span>
+          </div>
+          <div class="diag-tile">
+            <span class="diag-label">Risorse Hardware Rilevate</span>
+            <span id="diagHardware" class="diag-value">Rilevamento…</span>
+            <span id="diagOs" class="diag-mono">Windows</span>
+          </div>
+          <div class="diag-tile">
+            <span class="diag-label">Cartella Portatile</span>
+            <span id="diagPortableRoot" class="diag-mono">Rilevamento…</span>
+          </div>
+          <div class="diag-tile">
+            <span class="diag-label">Database &amp; Migrazione V1</span>
+            <span id="diagLegacyStatus" class="diag-value">Controllo…</span>
+            <span id="diagBackupPath" class="diag-mono"></span>
+          </div>
+        </div>
+
+        <div class="paths-list" aria-label="Percorsi portatili">
+          <div class="path-row">
+            <span class="path-key">Database SQLite (data/)</span>
+            <span id="pathDbFile" class="path-val">./data/ai_chara_play.db</span>
+          </div>
+          <div class="path-row">
+            <span class="path-key">Backup migrazione (data/backups/)</span>
+            <span id="pathBackupsDir" class="path-val">./data/backups</span>
+          </div>
+          <div class="path-row">
+            <span class="path-key">Storie esportate (data/exports/)</span>
+            <span id="pathExportsDir" class="path-val">./data/exports</span>
+          </div>
+          <div class="path-row">
+            <span class="path-key">Modelli AI (models/)</span>
+            <span id="pathModelsDir" class="path-val">./models</span>
+          </div>
+          <div class="path-row">
+            <span class="path-key">Motore locale (runtime/)</span>
+            <span id="pathRuntimeDir" class="path-val">./runtime</span>
+          </div>
+          <div class="path-row">
+            <span class="path-key">Profilo finestra (data/webview2/)</span>
+            <span id="pathWebviewDir" class="path-val">./data/webview2</span>
+          </div>
+        </div>
+
+        <div class="quick-actions">
+          <button type="button" class="btn btn-soft" data-open-folder="data">Apri data/</button>
+          <button type="button" class="btn" data-open-folder="exports">Apri exports/</button>
+          <button type="button" class="btn" data-open-folder="models">Apri models/</button>
+          <button type="button" class="btn" data-open-folder="runtime">Apri runtime/</button>
+          <button type="button" class="btn btn-ghost" data-open-folder="root">Apri cartella app</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" data-close-modal="modalDiagnostics">Chiudi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALE: Gestore Modelli AI (.gguf) & Motore Locale -->
+  <div id="modalModels" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalModelsTitle">
+    <div class="modal modal-xl">
+      <div class="modal-header">
+        <div>
+          <h2 id="modalModelsTitle" class="modal-title">Gestore Modelli AI &amp; Motore Locale</h2>
+          <p class="help-note">Tutto resta sul tuo PC in locale: l'<strong>AI Attore</strong> usa la scheda video per scrivere la storia, l'<strong>AI Regista</strong> usa la memoria del PC per riassumere e ricordare i dettagli.</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="modalModels" aria-label="Chiudi">✕</button>
+      </div>
+      <div id="modalModelsBody" class="modal-body">
+        <div id="modelsHardwareSection"></div>
+        <div id="modelsRuntimeSection"></div>
+        <div id="modelsCatalogSection"></div>
+        <div id="modelsImportSection"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-open-folder="runtime">Apri runtime/</button>
+        <button type="button" class="btn btn-ghost" data-open-folder="models">Apri models/</button>
+        <div class="col-grow"></div>
+        <button type="button" class="btn btn-primary" data-close-modal="modalModels">Chiudi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALE: Aggiornamenti & Cronologia Versioni -->
+  <div id="modalUpdates" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalUpdatesTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="modalUpdatesTitle" class="modal-title">Aggiornamenti &amp; Cronologia Versioni</h2>
+          <p class="help-note">Aggiorna AI Chara-Play online da GitHub Releases oppure scegliendo un pacchetto .zip locale senza toccare storie, personaggi o modelli.</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="modalUpdates" aria-label="Chiudi">✕</button>
+      </div>
+      <div id="modalUpdatesBody" class="modal-body"></div>
+      <div class="modal-footer">
+        <button type="button" id="btnCheckUpdatesNow" class="btn">Controlla su GitHub</button>
+        <button type="button" id="btnPickLocalUpdateZip" class="btn btn-soft">Scegli pacchetto .zip</button>
+        <div class="col-grow"></div>
+        <button type="button" class="btn btn-primary" data-close-modal="modalUpdates">Chiudi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALE: Conferma Operazione (es. Elimina / Rewind) -->
+  <div id="modalConfirm" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalConfirmTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2 id="modalConfirmTitle" class="modal-title">Conferma</h2>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="modalConfirm" aria-label="Chiudi">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="modalConfirmMessage" class="help-note"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnConfirmCancel" class="btn" data-close-modal="modalConfirm">Annulla</button>
+        <button type="button" id="btnConfirmOk" class="btn btn-danger">Conferma</button>
+      </div>
     </div>
   </div>
 

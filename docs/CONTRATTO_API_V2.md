@@ -1,6 +1,6 @@
 # AI Chara-Play v2.0 — Contratto API & Architettura Nativa
 
-**Versione contratto:** `2.0.0-alpha.1` (Fase 1 — Scheletro Nativo Portatile)  
+**Versione contratto:** `2.0.0` (Release Desktop Completa — Fasi 1–4c)  
 **Responsabile Backend:** Dario (`dario-motore-ai_locale`)  
 **Destinatari:** Viola (`desktop/ui/`), Divisione Android (`android/`), Pietro (QA), Maria Grazia (Sicurezza)
 
@@ -58,8 +58,8 @@ Il motore narrativo orchestra due processi distinti `llama-server` (da `runtime/
 
 | Ruolo | Endpoint locale | Hardware dedicato | Compito principale | Stato Fase 1 |
 |---|---|---|---|---|
-| **AI Attore** | `http://127.0.0.1:8771` | **GPU CUDA (16 GB VRAM target — RTX 5070 Ti)** (`-ngl 99`) | Generazione narrativa fluida in italiano (streaming), interpretazione personaggi e stile letterario | `standby` (integrazione Fase 3) |
-| **AI Regista** | `http://127.0.0.1:8772` | **CPU + RAM (32 GB RAM target — Ryzen 5800X)** (`-ngl 0`) | Regia asincrona tra i turni: memoria lunga, attivazione Lorebook, coerenza e paletti (disattivabile ON/OFF) | `standby` (integrazione Fase 3) |
+| **AI Attore** | `http://127.0.0.1:8771` | **GPU CUDA (16 GB VRAM target — RTX 5070 Ti)** (`--n-gpu-layers 999 --flash-attn auto --ctx-size 8192`) | Generazione narrativa fluida in italiano (streaming SSE), interpretazione personaggi e stile letterario | **Attivo (Fase 3+4)** |
+| **AI Regista** | `http://127.0.0.1:8772` | **CPU + RAM (32 GB RAM target — Ryzen 5800X)** (`--n-gpu-layers 0 --threads <N> --ctx-size 4096`) | Regia asincrona tra i turni: memoria lunga, attivazione Lorebook, coerenza e paletti (disattivabile ON/OFF) | **Attivo (Fase 3+4)** |
 
 **Regola di robustezza Windows:** ogni processo `llama-server` avviato dal backend sarà legato al ciclo di vita di `AI-Chara-Play.exe` (Job Object Win32 + shutdown ordinato) così da non lasciare mai processi orfani in VRAM o RAM alla chiusura.
 
@@ -83,9 +83,8 @@ In esecuzione distribuita, tutte le sottocartelle vengono create automaticamente
 In modalità sviluppo (`cargo run` / `cargo test` dentro `desktop/src-tauri/target/...`), la radice portatile viene indirizzata automaticamente su `desktop/portable_dev/` per non sporcare la cartella di build `target/`.
 
 ### 3.2 Compatibilità con il database V1 (`Project-Master_Legacy`)
-- Il backend rileva automaticamente la presenza di un database V1 in `data/ai_chara_play.db` (prioritario) oppure nel nome storico `data/project_master.db`.
-- **In Fase 1:** il rilevamento è **strettamente non invasivo** (verifica sola esistenza del file, senza aprirlo né leggerne o loggarne i contenuti).
-- **In Fase 2:** verrà attivata la migrazione automatica sicura (con copia di backup preventiva prima di qualsiasi `ALTER TABLE`) mantenendo il 100% di retrocompatibilità con personaggi, storie, scenari e Lorebook creati nella V1.
+- Il backend rileva e apre automaticamente un database V1 in `data/ai_chara_play.db` (prioritario) oppure nel nome storico `data/project_master.db` (anche in presenza di un segnaposto vuoto da 0 byte).
+- **In Fase 2 (attivo):** prima di qualsiasi aggiornamento di schema (`ALTER TABLE` per eventuali colonne mancanti e normalizzazione record) viene sempre salvata una copia di sicurezza automatica in `data/backups/` (inclusi eventuali sidecar `-wal`/`-shm`), preservando il 100% di storie, messaggi, personaggi, personas, scenari e Lorebook della V1. Se `data/` non contiene alcun archivio precedente, viene creato `data/ai_chara_play.db` popolato con gli esempi iniziali pronti all'uso.
 
 ---
 
@@ -93,7 +92,7 @@ In modalità sviluppo (`cargo run` / `cargo test` dentro `desktop/src-tauri/targ
 
 - **Zero telemetria, zero cloud:** nessuna richiesta di rete verso l'esterno all'avvio o durante il roleplay (l'unico accesso esterno futuro sarà il download esplicito di un modello `.gguf` o verifica aggiornamento su richiesta diretta dell'utente).
 - **Nessun segreto nei log:** PIN, token di sessione, percorsi sensibili non necessari e trascrizioni reali delle chat non vengono mai scritti nei log né esposti in chiaro.
-- **Anti path-traversal:** il comando `open_portable_folder` accetta esclusivamente una enum whitelisted di 4 chiavi (`"root"`, `"data"`, `"models"`, `"runtime"`), verifica che il percorso canonico resti confinato nella radice portatile e avvia `explorer.exe` direttamente senza shell intermedia.
+- **Anti path-traversal:** il comando `open_portable_folder` accetta esclusivamente una enum whitelisted di 5 chiavi (`"root"`, `"data"`, `"models"`, `"runtime"`, `"exports"`), verifica che il percorso canonico resti confinato nella radice portatile e avvia `<SystemRoot>\explorer.exe` direttamente senza shell intermedia.
 - **Istanza singola Windows:** un Mutex Win32 locale (`Local\AI_Chara_Play_V2_SingleInstance_Mutex`) impedisce l'avvio di doppie istanze e riporta in primo piano la finestra esistente.
 
 ---
@@ -135,14 +134,27 @@ Restituisce stato applicazione, percorsi portatili reali, esito del rilevamento 
   "hardware": {
     "cpu_threads": 16,
     "ram_total_mb": 32768,
+    "ram_used_mb": 11420,
+    "gpu_name": "NVIDIA GeForce RTX 5070 Ti",
+    "vram_total_mb": 16303,
+    "vram_used_mb": 1024,
     "os": "Windows x86_64"
   },
   "dual_ai": {
-    "actor_status": "standby",
-    "actor_device": "GPU CUDA (16 GB VRAM target)",
+    "actor_status": "stopped",
+    "actor_device": "GPU CUDA (16 GB VRAM)",
+    "actor_model_id": "nemomix-unleashed-12b-q5km",
+    "actor_model_name": "NemoMix Unleashed 12B — Roleplay Uncensored (Q5_K_M)",
+    "actor_vram_estimated_mb": 9938,
+    "actor_status_message": "Modello pronto per l'avvio.",
     "director_enabled": true,
-    "director_status": "standby",
-    "director_device": "CPU + RAM (32 GB RAM target)"
+    "director_status": "stopped",
+    "director_device": "CPU + RAM (32 GB RAM)",
+    "director_model_id": "qwen25-3b-abliterated-regista-q4km",
+    "director_model_name": "Qwen 2.5 3B Abliterated — Regista Uncensored (Q4_K_M)",
+    "director_ram_estimated_mb": 2537,
+    "director_status_message": "Modello pronto per l'avvio.",
+    "director_last_update_ms": 0
   }
 }
 ```
@@ -164,12 +176,25 @@ Restituisce stato applicazione, percorsi portatili reali, esito del rilevamento 
 | `legacy_db_name` | `string \| null` | Nome del file DB rilevato (`"ai_chara_play.db"` o `"project_master.db"`), oppure `null` |
 | `hardware.cpu_threads` | `number` | Numero di thread logici CPU disponibili |
 | `hardware.ram_total_mb` | `number` | RAM fisica totale di sistema in MiB (`GlobalMemoryStatusEx`) |
+| `hardware.ram_used_mb` | `number` | RAM fisica attualmente in uso in MiB (`GlobalMemoryStatusEx`) |
+| `hardware.gpu_name` | `string \| null` | Nome GPU NVIDIA rilevato via `nvidia-smi` (oppure `null`) |
+| `hardware.vram_total_mb` | `number \| null` | VRAM totale GPU NVIDIA in MiB (oppure `null`) |
+| `hardware.vram_used_mb` | `number \| null` | VRAM usata GPU NVIDIA in MiB (oppure `null`) |
 | `hardware.os` | `string` | Sistema operativo e architettura (es. `"Windows x86_64"`) |
-| `dual_ai.actor_status` | `string` | Stato AI Attore (`"standby"`, in fasi successive `"starting"`, `"ready"`, `"error"`) |
+| `dual_ai.actor_status` | `string` | Stato AI Attore (`"stopped"`, `"starting"`, `"ready"`, `"missing_runtime"`, `"missing_model"`, `"error"`, `"standby"`) |
 | `dual_ai.actor_device` | `string` | Target hardware AI Attore |
+| `dual_ai.actor_model_id` | `string \| null` | ID del modello attivo per l'Attore |
+| `dual_ai.actor_model_name` | `string` | Nome leggibile del modello attivo per l'Attore |
+| `dual_ai.actor_vram_estimated_mb` | `number` | Stima occupazione VRAM dell'Attore in MiB |
+| `dual_ai.actor_status_message` | `string` | Messaggio di stato leggibile in italiano per l'Attore |
 | `dual_ai.director_enabled` | `boolean` | Indica se l'AI Regista è abilitata |
-| `dual_ai.director_status` | `string` | Stato AI Regista (`"standby"`, `"disabled"`, `"starting"`, `"ready"`, `"error"`) |
+| `dual_ai.director_status` | `string` | Stato AI Regista (`"stopped"`, `"disabled"`, `"starting"`, `"ready"`, `"updating"`, `"missing_runtime"`, `"missing_model"`, `"error"`, `"standby"`) |
 | `dual_ai.director_device` | `string` | Target hardware AI Regista |
+| `dual_ai.director_model_id` | `string \| null` | ID del modello attivo per la Regista |
+| `dual_ai.director_model_name` | `string` | Nome leggibile del modello attivo per la Regista |
+| `dual_ai.director_ram_estimated_mb` | `number` | Stima occupazione RAM della Regista in MiB |
+| `dual_ai.director_status_message` | `string` | Messaggio di stato leggibile in italiano per la Regista |
+| `dual_ai.director_last_update_ms` | `number` | Durata in millisecondi dell'ultimo aggiornamento memoria della Regista |
 
 ---
 
@@ -215,21 +240,157 @@ Chiude in modo pulito la finestra principale e termina l'applicazione.
 
 ### 5.6 `open_portable_folder`
 
-Apre in **Esplora File di Windows** (`explorer.exe`) una delle 4 cartelle portatili consentite.
+Apre in **Esplora File di Windows** (`<SystemRoot>\explorer.exe`) una delle 5 cartelle portatili consentite.
 
 - **Invocazione:** `invoke("open_portable_folder", { kind })`
 - **Parametri:**
-  - `kind`: `"root" | "data" | "models" | "runtime"` (obbligatorio, case-sensitive minuscolo). Qualsiasi altro valore viene rifiutato in deserializzazione prima ancora di eseguire logica di sistema.
+  - `kind`: `"root" | "data" | "models" | "runtime" | "exports"` (obbligatorio, case-sensitive minuscolo). Qualsiasi altro valore viene rifiutato in deserializzazione prima ancora di eseguire logica di sistema.
 - **Risposta:** `null` (`()`)
-- **Errori possibili:** parametro `kind` non valido, impossibile verificare/creare la cartella portatile, errore di avvio di `explorer.exe`.
+- **Errori possibili:** parametro `kind` non valido, impossibile verificare/creare la cartella portatile, errore di avvio di `<SystemRoot>\explorer.exe`.
 
 ---
 
-## 6. Evoluzione Contrattuale Prevista (Fasi 2–5)
+## 6. Comandi Tauri — Fase 2 (`v2.0.0-alpha.2`)
 
-Le interfacce delle fasi successive estenderanno questo documento senza rompere i comandi di Fase 1:
+Estensione retrocompatibile per persistenza SQLite locale (`rusqlite`), migrazione V1, chat simulata, Lorebook, memoria ed esportazione:
 
-- **Fase 2 — Persistenza SQLite & Migrazione V1:** comandi IPC per personaggi AI/Utente, storie multi-personaggio, scenari, Lorebook, paletti (Esplicito ON/OFF, stili letterari) e importazione automatica da `ai_chara_play.db` / `project_master.db`.
-- **Fase 3 — Orchestratore Doppia AI (`llama-server`):** avvio/arresto supervisionato Attore (`127.0.0.1:8771`) e Regista (`127.0.0.1:8772`), streaming token verso UI (eventi Tauri / SSE), memoria asincrona e foglio di regia.
-- **Fase 4 — Gestore Modelli `.gguf` & Aggiornamenti:** catalogo guidato, download con progresso e SHA-256, stima VRAM/RAM, aggiornamento portatile da GitHub Releases o `.zip` locale.
-- **Fase 5 — Server LAN `axum` + Companion Android `.apk`:** endpoint REST/SSE autenticati via QR + PIN sulla sola rete Wi-Fi privata, sincronizzazione in tempo reale con il desktop.
+| Gruppo | Comandi registrati (`invoke(...)`) |
+|---|---|
+| **Migrazione & Preferenze** | `get_migration_status`, `get_preferences`, `update_preferences`, `get_director_enabled`, `set_director_enabled` |
+| **Profili Utente (Personas)** | `list_personas`, `create_persona`, `update_persona`, `set_default_persona`, `delete_persona` |
+| **Personaggi AI** | `list_characters`, `create_character`, `update_character`, `delete_character` |
+| **Scenari** | `list_scenarios`, `create_scenario`, `update_scenario`, `delete_scenario` |
+| **Storie & Chat simulata** | `list_stories`, `get_story`, `create_story` (restituisce sempre `messages: []`, senza alcun primo messaggio automatico), `update_story_settings`, `delete_story`, `send_simulated_message`, `regenerate_simulated_variant`, `edit_message`, `set_message_variant`, `rewind_story` |
+| **Memoria & Lorebook** | `update_memory`, `list_lorebook`, `create_lorebook_entry`, `update_lorebook_entry`, `delete_lorebook_entry` |
+| **Esportazione** | `export_story(story_id, format: "md" \| "txt" \| "html" \| "json")` — salva in `data/exports/` neutralizzando nomi riservati Windows e facendo escape HTML preventivo anti-XSS; il formato `"json"` esporta lo schema lossless `ai_chara_play_chat_v1` completo di impostazioni, memoria, Lorebook, varianti messaggi e snapshot dei partecipanti |
+
+---
+
+## 7. Comandi & Eventi Tauri — Fase 3+4 (`v2.0.0-alpha.3` → `v2.0.0-alpha.5`)
+
+Tutti i 40 comandi delle Fasi 1–2 restano invariati e retrocompatibili (inclusi `send_simulated_message` e `regenerate_simulated_variant`). `create_story` crea sempre una storia vuota (`messages: []`) così l'utente può scegliere se scrivere il primo turno o cedere la prima mossa all'AI tramite `start_story_with_ai`. `SendMessageInput` aggiunge il campo opzionale `use_simulation?: boolean` (default `false`).
+
+### 7.1 Gestore Runtime binario `llama-server`
+
+| Comando (`invoke(...)`) | Parametri | Risposta |
+|---|---|---|
+| `get_runtime_status` | nessuno | `{ status: "ready" \| "partial" \| "missing" \| "installing", message, cuda_ready, cpu_ready, cuda_path, cpu_path, active_job_id, install_percent, eta_seconds }` (`eta_seconds: number \| null`) |
+| `install_runtime` | `{ includeCuda: bool, includeCpu: bool }` | `{ job_id, status, message }` — scarica via HTTPS-only da `ggml-org/llama.cpp`, estrae in sicurezza (anti zip-slip/symlink) in `runtime/cuda` e `runtime/cpu`, pulisce `_tmp_download/` |
+| `uninstall_runtime` | nessuno | `RuntimeUninstallResult`: `{ uninstalled: bool, removed_entries: number, message: string, runtime_status: RuntimeStatus }` — ferma prima Attore e Regista, rifiuta se un'installazione è `"running"`, elimina ogni file/sottocartella (`cuda/`, `cpu/`, `_tmp_download/`) e unlinka eventuali symlink/junction senza seguirli all'esterno, mantenendo `runtime/` vuota e aggiornando i metadati (`missing_runtime`) |
+
+- **Evento Tauri `"runtime_install_progress"`:** `{ job_id, status, percent, downloaded_mb, total_mb, speed_mb_s, eta_seconds, message, release_tag }` (`eta_seconds: number | null`, `Some(0)` al completamento)
+
+### 7.2 Gestore Modelli `.gguf`
+
+| Comando (`invoke(...)`) | Parametri | Risposta |
+|---|---|---|
+| `list_models_catalog` | nessuno | Lista di `CatalogModelView`: `{ id, role, name, badge, size_gb, mem_estimated_mb, description, status, file_path, source, in_models_dir, download_progress, job_id }` (`status`: `"not_installed" \| "downloading" \| "installed" \| "active"`) |
+| `download_model` | `{ modelId: string }` | `{ job_id, model_id, total_bytes }` — verifica spazio libero via `GetDiskFreeSpaceExW` (+512 MiB margine), streaming HTTPS su `.part`, check magic `GGUF`, rename atomico |
+| `cancel_model_download` | `{ jobId: string }` | `{ cancelled: bool, job_id }` |
+| `browse_gguf_file` | nessuno | `{ cancelled: bool, file_path: string \| null }` — finestra nativa Win32 `GetOpenFileNameW` senza console |
+| `import_local_model` | `{ filePath: string, role: "actor" \| "director", displayName?: string }` | `InstalledModel` validato (`estensione .gguf` + header `GGUF`) |
+| `activate_model` | `{ modelId: string, role: "actor" \| "director" }` | `{ model, instance_status, status_message }` — attiva in transazione e avvia/riavvia `llama-server` |
+| `delete_model` | `{ modelId: string }` | `{ deleted, id, role, file_deleted, message }` — arresta prima eventuale `llama-server` attivo; cancella da disco `.gguf` ed eventuale residuo `<filename>.part` solo se non symlink e dentro `models/`; aggiorna subito lo stato Doppia AI |
+
+- **Evento Tauri `"model_download_progress"`:** `{ job_id, model_id, percent, downloaded_mb, total_mb, speed_mb_s, eta_seconds, status, message }` (`eta_seconds: number | null`, `Some(0)` al completamento)
+
+### 7.3 Orchestratore Doppia AI, Chat Streaming & Regia
+
+| Comando (`invoke(...)`) | Parametri | Risposta |
+|---|---|---|
+| `start_ai_role` | `{ role: "actor" \| "director" }` | `RoleInstanceSnapshot`: `{ role, status, status_message, model_id, model_name, mem_estimated_mb, last_update_ms }` |
+| `stop_ai_role` | `{ role: "actor" \| "director" }` | `RoleInstanceSnapshot` |
+| `start_story_with_ai` | `{ storyId: string, targetCharacterId?: string \| null, useSimulation?: bool \| null }` | `ChatStartResult`: `{ story_id, message_id, speaker_id, speaker_name, variant_index, variants_total, simulated, story, message }` — utilizzabile solo quando `story.messages` è vuoto (altrimenti errore `"La storia è già iniziata: scrivi il prossimo turno o rigenera l'ultima risposta."`). Se `useSimulation: true` inserisce la sola apertura `assistant` simulata ed emette `message_start`/`token`/`message_done`; altrimenti richiede Attore `ready` (errore `ACTOR_NOT_READY: ...` se assente), usa `build_actor_prompt` con turno sintetico non salvato in DB e avvia streaming SSE reale + regia asincrona |
+| `send_chat_message` | `{ storyId: string, input: { content, user_persona_id?, target_character_id?, use_simulation? } }` | `ChatStartResult`: `{ story_id, message_id, speaker_id, speaker_name, variant_index, variants_total, simulated, story, message }` — se `use_simulation: true` usa simulatore; altrimenti richiede Attore `ready`, salva turno utente + placeholder AI, avvia streaming reale + regia asincrona |
+| `regenerate_chat_variant` | `{ storyId: string, messageId: string, useSimulation?: bool }` | `ChatStartResult` — genera una nuova variante in streaming (o simulata) usando il contesto precedente al messaggio |
+| `stop_generation` | `{ storyId: string }` | `{ stopped: bool }` — interrompe immediatamente lo streaming SSE dell'Attore |
+
+- **Evento Tauri `"chat_stream_event"`:**
+  - `event: "message_start"`: `{ story_id, event, message_id, speaker_id, speaker_name, variant_index, variants_total, is_regeneration }`
+  - `event: "token"`: `{ story_id, event, message_id, delta }`
+  - `event: "message_done"`: `{ story_id, event, message_id, full_text, variant_index, tokens_generated, tokens_per_sec, is_regeneration }`
+  - `event: "director_status"`: `{ story_id, event, status: "updating" \| "ready", memory_updated?, activated_lore_ids? }`
+  - `event: "error"`: `{ story_id, event, message_id?, code, message }`
+
+---
+
+## 8. Comandi & Eventi Tauri — Fase 4b (`v2.0.0-alpha.6`, Aggiornamenti)
+
+Gestione aggiornamenti portatili in-place su Windows tramite **pacchetto `.zip` locale (offline)** o **GitHub Releases (`Blackstar90210/AI-Chara-Play`)** con verifica obbligatoria `SHA-256`, protezione assoluta di `data/`, `models/`, `runtime/` (allowlist stretta ai soli file radice del programma: `AI-Chara-Play.exe`, `WebView2Loader.dll`, `README.md`, `CHANGELOG.md`, `version.txt`, `LEGGIMI_*.txt`/`.md`) e helper PowerShell separato con backup/ripristino automatico.
+
+| Comando (`invoke(...)`) | Parametri | Risposta |
+|---|---|---|
+| `get_updates_status` | nessuno | `UpdatesStatus`: `{ app_name, current_version, github_repo, releases_url, status, checked_at, message, update_available, latest_version, latest_release, remote_releases, local_history, protected_dirs, supports_in_app_update }` — legge stato salvato in SQLite (`preferences.key = 'update_state'`) + `CHANGELOG.md` locale (fallback incorporato), zero traffico di rete |
+| `check_github_updates` | nessuno | `UpdatesStatus` — interroga `https://api.github.com/repos/Blackstar90210/AI-Chara-Play/releases?per_page=15` (`redirect::Policy::none()`, `https_only`), gestisce 401/403/404 come `"private_or_unavailable"`, salva in SQLite |
+| `browse_update_zip` | nessuno | `BrowseFileResult`: `{ cancelled: bool, file_path: string \| null }` — finestra nativa Win32 `GetOpenFileNameW` filtrata su `*.zip` |
+| `inspect_local_update_zip` | `{ filePath: string }` | `UpdateZipInspection`: `{ valid, file_path, file_name, version, current_version, comparison, size_mb, file_count, will_update, protected_dirs, sha256, warning }` — valida estensione, limiti (`<= 250 MiB`, `<= 600 MiB` decompressi, `<= 5000` voci), anti zip-slip/symlink, allowlist radice e calcola SHA-256 reale |
+| `apply_local_update_zip` | `{ filePath: string, relaunch?: bool }` | `ApplyUpdateResult`: `{ applying: true, version, message }` — estrae in staging `%TEMP%\aicp_upd_local_*`, ferma `llama-server`, esegue `checkpoint_wal()`, lancia `<SystemRoot>\System32\WindowsPowerShell\v1.0\powershell.exe` con `apply_update.ps1` + `update_manifest.json` ed esce dopo `350 ms` |
+| `download_github_update` | `{ tag?: string \| null }` | `UpdateDownloadStartResult`: `{ job_id, tag, version, status, message }` — scarica `.zip` + asset `.sha256` ufficiale (redirect limitati a CDN ufficiali GitHub, max 5 hop), verifica obbligatoria `actual_sha == expected_sha`, estrae in `%TEMP%\aicp_upd_gh_*` |
+| `cancel_github_update` | `{ jobId: string }` | `CancelDownloadResult`: `{ cancelled: bool, job_id }` — annulla download o staging pronto e ripulisce la cartella temporanea |
+| `apply_github_update` | `{ jobId: string, relaunch?: bool }` | `ApplyUpdateResult`: `{ applying: true, version, message }` — applica il pacchetto GitHub già verificato (`status == "ready"`), ferma `llama-server`, esegue `checkpoint_wal()`, lancia l'helper PowerShell ed esce dopo `350 ms` |
+
+- **Evento Tauri `"update_download_progress"`:** `{ job_id, tag, version, status, percent, downloaded_mb, total_mb, speed_mb_s, eta_seconds, message, sha256_verified, inspection }` (`status`: `"queued" | "downloading" | "verifying" | "ready" | "error" | "cancelled"`, `inspection: UpdateZipInspection | null` valorizzato quando `status == "ready"`).
+
+---
+
+## 9. Comandi & Schema — Fase 4c (`v2.0.0-alpha.7`, Importazione Chat & Esportazione JSON Lossless)
+
+Supporto completo per l'esportazione JSON lossless (`ai_chara_play_chat_v1`) e l'importazione sicura di chat esistenti nei 5 formati `.json`, `.jsonl` (SillyTavern), `.md`, `.txt` e `.html`.
+
+### 9.1 Esportazione JSON Lossless (`export_story` con `format: "json"`)
+
+Salva in `data/exports/<slug>.json` (`media_type`: `"application/json; charset=utf-8"`) con il seguente payload re-importabile senza perdita di dati:
+
+```json
+{
+  "schema": "ai_chara_play_chat_v1",
+  "exported_at": "2026-12-13T11:30:00Z",
+  "app_version": "2.0.0-alpha.7",
+  "story": { "...": "oggetto Story completo di settings, memory, lorebook e messages/variants" },
+  "participants": {
+    "user_persona": { "id": "...", "name": "...", "bio": "...", "avatar_initials": "...", "avatar_accent": "..." },
+    "characters": [
+      { "id": "...", "name": "...", "tagline": "...", "avatar_initials": "...", "avatar_accent": "..." }
+    ]
+  }
+}
+```
+
+### 9.2 Comandi di Importazione Chat
+
+**Limiti di sicurezza lato backend (`importers.rs`):**
+- Rifiuta collegamenti simbolici (`symlink`), junction/reparse point Windows, directory e file non regolari (`fs::symlink_metadata`).
+- Estensioni ammesse (case-insensitive): `.json`, `.jsonl`, `.md`, `.txt`, `.html`.
+- Dimensione massima file: `16 MiB` (`16 * 1024 * 1024` byte), verificata prima della lettura in memoria.
+- Limiti strutturali: massimo `10.000` messaggi e `500` voci Lorebook.
+- Parser `.html` puramente testuale senza esecuzione DOM/script.
+- Persistenza transazionale in SQLite (`import_story`) con generazione di nuovi ID univoci (`story_*`, `msg_*`, `lore_*`) così da consentire importazioni multiple dello stesso file senza collisioni.
+
+| Comando (`invoke(...)`) | Parametri | Risposta |
+|---|---|---|
+| `browse_chat_import_file` | nessuno | `BrowseFileResult`: `{ cancelled: bool, file_path: string \| null }` — finestra nativa Win32 `GetOpenFileNameW` filtrata su `.json; .jsonl; .md; .txt; .html` |
+| `list_export_files` | nessuno | `ExportFileEntry[]`: `[{ filename, path, format, size_bytes, modified_at }]` — elenca fino a 50 file regolari non-symlink più recenti in `data/exports/` |
+| `inspect_chat_import_file` | `{ path: string }` | `ChatImportPreview`: `{ path, filename, format, size_bytes, title, literary_style, explicit_mode, message_count, lorebook_count, has_memory, detected_speakers, preview_messages, suggested_persona_id, suggested_character_ids, warnings }` |
+| `import_chat_from_file` | `{ path: string, options?: ChatImportOptions \| null }` | `Story` — crea una nuova storia completa in SQLite con i messaggi, le varianti, l'eventuale memoria e il Lorebook importati |
+
+#### Tipi di supporto per l'importazione
+
+- `DetectedSpeaker`: `{ name: string, count: number, guessed_role: "user" | "assistant" }`
+- `ImportPreviewMessage`: `{ speaker_name: string, role: "user" | "assistant", excerpt: string }`
+- `ChatImportOptions`:
+  ```json
+  {
+    "title": "string | null",
+    "user_persona_id": "string | null",
+    "active_character_ids": ["string"],
+    "speaker_roles": { "Nome Speaker": "user | assistant" },
+    "import_memory": true,
+    "import_lorebook": true
+  }
+  ```
+
+---
+
+## 10. Evoluzione Contrattuale Prevista (Fase 5)
+
+- **Fase 5 — Server LAN `axum` + Companion Android `.apk`:** endpoint REST/SSE autenticati via QR + PIN sulla sola rete Wi-Fi privata (RFC 1918 / ULA), sincronizzazione in tempo reale con il desktop.

@@ -1,136 +1,132 @@
 /* ==========================================================================
-   AI Chara-Play v2.0 — Logica Interfaccia "Salotto Letterario" (Fase 1)
-   Zero script inline, zero CDN, salvataggio preferenze locale.
+   AI Chara-Play v2.0 — Controller "Salotto Letterario" (Fase 3+4)
+   Persistenza SQLite + Gestore Modelli .gguf + Doppia AI Streaming via Tauri IPC
+   Rendering DOM puro conforme a CSP rigorosa (zero innerHTML / style= / eval).
    ========================================================================== */
 (function (global, doc) {
   "use strict";
 
-  var STORAGE_PREFIX = "acp_v2_";
-  var FONT_SIZE_MIN = 15;
-  var FONT_SIZE_MAX = 21;
+  var FONT_SIZE_UI_MIN = 14;
+  var FONT_SIZE_UI_MAX = 22;
+  var FONT_SIZE_SAFE_MIN = 12;
+  var FONT_SIZE_SAFE_MAX = 28;
   var NARROW_BREAKPOINT = 980;
+  var LEGACY_STORAGE_PREFIX = "acp_v2_";
+  var SIM_MODE_STORAGE_KEY = "acp_v2_simulation_mode";
 
-  var STYLE_SAMPLES = {
-    classico: {
+  var LITERARY_STYLES = [
+    {
+      id: "classico",
       label: "Classico",
-      banner: "Atmosfera letteraria equilibrata — dialoghi limpidi, ritmo disteso e descrizioni misurate.",
-      character: "Elena Valeri",
-      role: "Personaggio · Stile Classico",
-      initials: "EV",
-      action1: "Scosta leggermente la tenda di velluto mentre la pioggia ticchetta sui vetri alti della biblioteca. Poi si volta verso di te con un sorriso calmo.",
-      dialogue: "«Avevo il presentimento che saresti arrivato prima della mezzanotte. Accomodati pure: il fuoco ha appena ripreso vigore e questa pagina attende solo la tua prima battuta.»",
-      action2: "Posa la penna stilografica sul taccuino aperto, lasciando lo spazio bianco pronto per il turno successivo.",
-      explicitDialogue: "«Avevo il presentimento che non avresti saputo resistere fino a mezzanotte. Chiudi pure la porta dietro di te: qui dentro non c'è nessuno che possa interromperci.»"
+      hint: "Prosa elegante, ritmo posato, lessico colto e descrizioni atmosferiche."
     },
-    gotico: {
+    {
+      id: "gotico",
       label: "Gotico",
-      banner: "Atmosfera gotica — chiaroscuri netti, dettagli sensoriali intensi e tensione sospesa.",
-      character: "Elena Valeri",
-      role: "Personaggio · Stile Gotico",
-      initials: "EV",
-      action1: "La fiamma del candelabro trema lungo gli scaffali scuri, disegnando ombre lunghe sul pavimento di pietra mentre Elena inclina appena il capo.",
-      dialogue: "«Ogni casa custodisce una voce che riaffiora soltanto quando il vento cambia. Hai sentito anche tu il passo lungo la galleria, oppure sei venuto a risvegliare ciò che dorme qui dentro?»",
-      action2: "Le sue dita sfiorano la rilegatura consumata del diario, in attesa della tua risposta.",
-      explicitDialogue: "«Le ombre di questa sala perdonano tutto, tranne l'esitazione. Avvicinati alla luce del camino e dimmi esattamente che cosa sei venuto a cercare stanotte.»"
+      hint: "Luci fioche, ombre, tensione psicologica e dettagli sensoriali carichi di mistero."
     },
-    noir: {
+    {
+      id: "noir",
       label: "Noir",
-      banner: "Atmosfera noir — frasi asciutte, ritmo teso, sottotesto tagliente e luci notturne.",
-      character: "Elena Valeri",
-      role: "Personaggio · Stile Noir",
-      initials: "EV",
-      action1: "Spegne la lampada da tavolo lasciando filtrare solo il bagliore ambrato della strada bagnata attraverso le veneziane.",
-      dialogue: "«Non mi raccontare che sei passato di qui per caso. A quest'ora chi bussa alla mia porta ha già deciso da che parte stare… o sta cercando qualcuno che gli copra le spalle.»",
-      action2: "Fa scivolare una cartellina chiusa sul bordo della scrivania senza staccarti gli occhi di dosso.",
-      explicitDialogue: "«Niente giri di parole stanotte. Hai attraversato metà città sotto la pioggia solo per trovarmi sveglia: adesso vedi di non sprecare il tempo di nessuno dei due.»"
+      hint: "Frasi asciutte, dialoghi taglienti, pioggia, segreti e cinismo misurato."
     },
-    fantasy: {
-      label: "Fantasy",
-      banner: "Atmosfera fantasy — respiro evocativo, senso di meraviglia e cura per il mondo narrativo.",
-      character: "Elena Valeri",
-      role: "Personaggio · Stile Fantasy",
-      initials: "EV",
-      action1: "Un filo di polvere dorata si solleva dalla mappa stellare distesa sul tavolo di quercia, illuminando i confini delle terre ancora inesplorate.",
-      dialogue: "«I sigilli della torre hanno risposto al tuo arrivo, viaggiatore. Se hai percorso le strade d'inverno fino a questo salotto, significa che l'accordo tra le nostre casate sta per ricominciare.»",
-      action2: "Solleva una lanterna d'ottone e indica il passaggio inciso nella pietra.",
-      explicitDialogue: "«I giuramenti della corte restano fuori da questa soglia. Stanotte non siamo né emissari né custodi: siamo solo due anime chiuse nella torre prima dell'alba.»"
+    {
+      id: "fantasy_epico",
+      label: "Fantasy Epico",
+      hint: "Tono solenne, senso del mondo, giuramenti antichi e descrizioni evocative."
     },
-    intimista: {
+    {
+      id: "intimista",
       label: "Intimista",
-      banner: "Atmosfera intimista — attenzione ai silenzi, agli sguardi e alle sfumature emotive.",
-      character: "Elena Valeri",
-      role: "Personaggio · Stile Intimista",
-      initials: "EV",
-      action1: "Stringe fra le mani la tazza di tè ancora caldo, osservando per un istante la luce soffusa posarsi sul bordo del tavolo prima di cercare il tuo sguardo.",
-      dialogue: "«È strano come certe stanze sembrino cambiare respiro appena entra la persona giusta. Non c'è fretta di spiegare nulla: restiamo un momento qui e lasciamo che la storia trovi il suo ritmo.»",
-      action2: "Si sposta leggermente sul divano di velluto per farti spazio accanto a sé.",
-      explicitDialogue: "«Non serve dire altro, davvero. Resta qui vicino: è da tutta la sera che aspettavo il momento in cui il resto del mondo smettesse di fare rumore.»"
+      hint: "Focus su sguardi, silenzi, sfumature emotive e ritmo ravvicinato."
     },
-    contemporaneo: {
+    {
+      id: "contemporaneo",
       label: "Contemporaneo",
-      banner: "Atmosfera contemporanea — italiano vivo, diretto e naturale, con dialoghi brillanti.",
-      character: "Elena Valeri",
-      role: "Personaggio · Stile Contemporaneo",
-      initials: "EV",
-      action1: "Chiude il portatile con un gesto secco, poggia i gomiti sul bancone di legno e ti lancia un'occhiata complice sopra gli occhiali.",
-      dialogue: "«Puntuale al secondo, come sempre. Ho già preparato tutto per la nuova scena: dimmi tu da dove vuoi iniziare, io ti seguo a ruota.»",
-      action2: "Tamburella distrattamente le dita sul tavolo, pronta a cogliere la prima battuta.",
-      explicitDialogue: "«Finalmente sei arrivato. Metti il telefono in silenzioso e vieni qui: per il resto della serata non voglio distrazioni di nessun tipo.»"
+      hint: "Italiano naturale e moderno, dialoghi spontanei e diretti."
+    },
+    {
+      id: "personalizzato",
+      label: "Personalizzato",
+      hint: "Usa le tue istruzioni di stile scritte a mano nel riquadro sotto."
     }
-  };
+  ];
 
   var state = {
-    theme: "dark",
-    font: "serif",
-    fontSize: 17,
-    explicit: false,
-    style: "classico",
-    activeTab: "storie",
-    leftCollapsed: false,
-    rightCollapsed: false,
-    isMaximized: false
+    appInfo: null,
+    migration: null,
+    preferences: {
+      theme: "dark",
+      font_family: "serif",
+      font_size_px: 17,
+      line_height: 1.75,
+      left_collapsed: false,
+      right_collapsed: false,
+      active_story_id: null
+    },
+    directorEnabled: true,
+    personas: [],
+    characters: [],
+    scenarios: [],
+    stories: [],
+    activeStoryId: null,
+    activeStory: null,
+    composerTargetCharId: "",
+    archiveTab: "storie",
+    rightTab: "regia",
+    editingMsgId: null,
+    isBusy: false,
+    isMaximized: false,
+    runtimeStatus: null,
+    runtimeInstallProgress: null,
+    isUninstallingRuntime: false,
+    models: [],
+    modelsFilter: "all",
+    modelDownloads: {},
+    deletingModelIds: {},
+    importForm: {
+      filePath: "",
+      role: "actor",
+      displayName: ""
+    },
+    simulationMode: false,
+    actorNeedsSetupAlert: false,
+    streaming: null,
+    streamCompleted: false,
+    pendingSendDraft: null,
+    pendingRegenMessageId: null,
+    directorStreamStatus: null,
+    updateState: {
+      updatesInfo: null,
+      isChecking: false,
+      githubJob: null,
+      localZipPath: "",
+      localInspection: null,
+      isInspectingZip: false,
+      isApplying: false,
+      applyingMessage: "",
+      errorMsg: ""
+    },
+    chatImport: {
+      selectedPath: "",
+      selectedFilename: "",
+      exportsList: [],
+      isLoadingExports: false,
+      isInspecting: false,
+      isImporting: false,
+      inspection: null,
+      speakerRoles: {},
+      selectedCharIds: [],
+      errorMsg: ""
+    },
+    eventsBound: false,
+    editorSubmitHandler: null,
+    editorDeleteHandler: null,
+    confirmHandler: null
   };
 
-  function readStorage(key, fallback) {
-    try {
-      var val = global.localStorage.getItem(STORAGE_PREFIX + key);
-      return val === null ? fallback : val;
-    } catch (_err) {
-      return fallback;
-    }
-  }
-
-  function writeStorage(key, value) {
-    try {
-      global.localStorage.setItem(STORAGE_PREFIX + key, String(value));
-    } catch (_err) {
-      // Ignora silenziosamente se localStorage non disponibile
-    }
-  }
-
-  function hasOwn(obj, key) {
-    return typeof key === "string" && Object.prototype.hasOwnProperty.call(obj, key);
-  }
-
-  function loadPreferences() {
-    var savedTheme = readStorage("theme", "dark");
-    state.theme = savedTheme === "light" ? "light" : "dark";
-
-    var savedFont = readStorage("font", "serif");
-    state.font = savedFont === "sans" ? "sans" : "serif";
-
-    var savedSize = parseInt(readStorage("font_size", "17"), 10);
-    if (!isNaN(savedSize) && savedSize >= FONT_SIZE_MIN && savedSize <= FONT_SIZE_MAX) {
-      state.fontSize = savedSize;
-    }
-
-    state.explicit = readStorage("explicit", "false") === "true";
-
-    var savedStyle = readStorage("style", "classico");
-    state.style = hasOwn(STYLE_SAMPLES, savedStyle) ? savedStyle : "classico";
-
-    state.leftCollapsed = readStorage("left_collapsed", "false") === "true";
-    state.rightCollapsed = readStorage("right_collapsed", "false") === "true";
+  function api() {
+    return global.CharaTauri;
   }
 
   function byId(id) {
@@ -138,118 +134,438 @@
   }
 
   function setText(id, text) {
-    var el = byId(id);
-    if (el) {
-      el.textContent = text;
+    var node = byId(id);
+    if (node) {
+      node.textContent = text == null ? "" : String(text);
     }
+  }
+
+  function clearNode(node) {
+    while (node && node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function el(tag, options, children) {
+    var node = doc.createElement(tag);
+    var opts = options || {};
+    if (opts.className) {
+      node.className = opts.className;
+    }
+    if (opts.id) {
+      node.id = opts.id;
+    }
+    if (opts.text !== undefined) {
+      node.textContent = String(opts.text);
+    }
+    if (opts.type) {
+      node.type = opts.type;
+    }
+    if (opts.value !== undefined) {
+      node.value = String(opts.value);
+    }
+    if (opts.placeholder !== undefined) {
+      node.placeholder = String(opts.placeholder);
+    }
+    if (opts.rows !== undefined) {
+      node.rows = opts.rows;
+    }
+    if (opts.title !== undefined) {
+      node.title = String(opts.title);
+    }
+    if (opts.htmlFor !== undefined) {
+      node.htmlFor = String(opts.htmlFor);
+    }
+    if (opts.name !== undefined) {
+      node.name = String(opts.name);
+    }
+    if (opts.checked !== undefined) {
+      node.checked = Boolean(opts.checked);
+    }
+    if (opts.disabled !== undefined) {
+      node.disabled = Boolean(opts.disabled);
+    }
+    if (opts.required !== undefined) {
+      node.required = Boolean(opts.required);
+    }
+    if (opts.selected !== undefined) {
+      node.selected = Boolean(opts.selected);
+    }
+    if (opts.attrs) {
+      Object.keys(opts.attrs).forEach(function (attrName) {
+        if (attrName.toLowerCase() !== "style" && attrName.toLowerCase().indexOf("on") !== 0) {
+          node.setAttribute(attrName, String(opts.attrs[attrName]));
+        }
+      });
+    }
+    if (opts.onClick) {
+      node.addEventListener("click", opts.onClick);
+    }
+    if (opts.onChange) {
+      node.addEventListener("change", opts.onChange);
+    }
+    if (Array.isArray(children)) {
+      children.forEach(function (child) {
+        if (child !== null && child !== undefined) {
+          if (typeof child === "string") {
+            node.appendChild(doc.createTextNode(child));
+          } else {
+            node.appendChild(child);
+          }
+        }
+      });
+    }
+    return node;
+  }
+
+  function validateHexColor(raw, fallbackHex) {
+    var candidate = typeof raw === "string" ? raw.trim() : "";
+    if (/^#[0-9A-Fa-f]{6}$/.test(candidate)) {
+      return candidate;
+    }
+    return fallbackHex || "#D4A359";
+  }
+
+  function applyAvatarAccent(avatarNode, hexColor, fallbackHex) {
+    var safeHex = validateHexColor(hexColor, fallbackHex);
+    avatarNode.classList.add("avatar-accented");
+    avatarNode.style.backgroundColor = safeHex;
+  }
+
+  function normalizeStyleKey(raw) {
+    var val = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (val === "fantasy") {
+      return "fantasy_epico";
+    }
+    var found = LITERARY_STYLES.some(function (s) { return s.id === val; });
+    return found ? val : "gotico";
+  }
+
+  function getStyleMeta(styleId) {
+    var normalized = normalizeStyleKey(styleId);
+    return LITERARY_STYLES.find(function (s) { return s.id === normalized; }) || LITERARY_STYLES[1];
   }
 
   function showToast(message) {
     var container = byId("toastContainer");
-    if (!container) {
+    if (!container || !message) {
       return;
     }
-    var toast = doc.createElement("div");
-    toast.className = "toast";
-    toast.setAttribute("role", "status");
-    toast.textContent = message;
+    var toast = el("div", {
+      className: "toast",
+      text: String(message),
+      attrs: { role: "status" }
+    });
     container.appendChild(toast);
-
     setTimeout(function () {
       if (toast.parentNode) {
         toast.parentNode.removeChild(toast);
       }
-    }, 2600);
+    }, 3200);
   }
 
-  function applyThemeAndTypography() {
-    doc.body.setAttribute("data-theme", state.theme);
-    doc.body.setAttribute("data-font", state.font);
-    doc.body.setAttribute("data-font-size", String(state.fontSize));
-    doc.body.setAttribute("data-explicit", state.explicit ? "true" : "false");
-
-    var btnDark = byId("btnThemeDark");
-    var btnLight = byId("btnThemeLight");
-    if (btnDark && btnLight) {
-      btnDark.classList.toggle("active", state.theme === "dark");
-      btnLight.classList.toggle("active", state.theme === "light");
-      btnDark.setAttribute("aria-pressed", String(state.theme === "dark"));
-      btnLight.setAttribute("aria-pressed", String(state.theme === "light"));
+  function getErrorMessage(err) {
+    if (typeof err === "string" && err.trim()) {
+      return err;
     }
-
-    var btnSerif = byId("btnFontSerif");
-    var btnSans = byId("btnFontSans");
-    if (btnSerif && btnSans) {
-      btnSerif.classList.toggle("active", state.font === "serif");
-      btnSans.classList.toggle("active", state.font === "sans");
-      btnSerif.setAttribute("aria-pressed", String(state.font === "serif"));
-      btnSans.setAttribute("aria-pressed", String(state.font === "sans"));
+    if (err && typeof err.message === "string" && err.message.trim()) {
+      return err.message;
     }
-
-    setText("fontSizeReadout", state.fontSize + "px");
-    var btnDec = byId("btnFontDec");
-    var btnInc = byId("btnFontInc");
-    if (btnDec) {
-      btnDec.disabled = state.fontSize <= FONT_SIZE_MIN;
-    }
-    if (btnInc) {
-      btnInc.disabled = state.fontSize >= FONT_SIZE_MAX;
-    }
-
-    var explicitToggle = byId("toggleExplicit");
-    if (explicitToggle) {
-      explicitToggle.checked = state.explicit;
-    }
-    setText("explicitStateText", state.explicit ? "Attiva (accento bordeaux)" : "Disattivata (accento oro)");
-    setText(
-      "explicitHelpText",
-      state.explicit
-        ? "Modalità adulta attiva: nella Fase 3 l'AI Attore e il Regista adotteranno i paletti narrativi espliciti senza censure."
-        : "Modalità standard: tono narrativo letterario classico. Puoi commutarla in qualsiasi momento."
-    );
-
-    var explicitPill = byId("headerExplicitPill");
-    if (explicitPill) {
-      explicitPill.textContent = state.explicit ? "Esplicito ON" : "Esplicito OFF";
-      explicitPill.classList.toggle("pill-accent", state.explicit);
-    }
-
-    var explicitCard = byId("cardExplicit");
-    if (explicitCard) {
-      explicitCard.classList.toggle("panel-card-explicit", state.explicit);
-    }
-
-    updateNarrativePreview();
+    return "Si è verificato un errore imprevisto.";
   }
 
-  function updateNarrativePreview() {
-    var sample = hasOwn(STYLE_SAMPLES, state.style) ? STYLE_SAMPLES[state.style] : STYLE_SAMPLES.classico;
+  function clampInt(value, minVal, maxVal, fallback) {
+    var parsed = parseInt(value, 10);
+    if (isNaN(parsed)) {
+      return fallback;
+    }
+    return Math.min(maxVal, Math.max(minVal, parsed));
+  }
 
-    var chips = doc.querySelectorAll("[data-style-option]");
-    for (var i = 0; i < chips.length; i += 1) {
-      var chip = chips[i];
-      var isSelected = chip.getAttribute("data-style-option") === state.style;
-      chip.classList.toggle("active", isSelected);
-      chip.setAttribute("aria-pressed", String(isSelected));
+  function lineHeightToken(lh) {
+    var num = Number(lh);
+    if (isNaN(num)) {
+      return "18";
+    }
+    var clamped = Math.min(2.4, Math.max(1.2, num));
+    return String(Math.round(clamped * 10));
+  }
+
+  function readLegacyPhase1Style() {
+    try {
+      var val = global.localStorage.getItem(LEGACY_STORAGE_PREFIX + "style");
+      if (val === "fantasy") {
+        global.localStorage.setItem(LEGACY_STORAGE_PREFIX + "style", "fantasy_epico");
+        return "fantasy_epico";
+      }
+      return val;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function loadSimulationPreference() {
+    try {
+      return global.localStorage.getItem(SIM_MODE_STORAGE_KEY) === "true";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function saveSimulationPreference(enabled) {
+    try {
+      global.localStorage.setItem(SIM_MODE_STORAGE_KEY, enabled ? "true" : "false");
+    } catch (_err) {
+      // Ignora errori storage in contesti ristretti
+    }
+  }
+
+  function getDualAiState() {
+    return (state.appInfo && state.appInfo.dual_ai) || {};
+  }
+
+  function isActorReady() {
+    return getDualAiState().actor_status === "ready";
+  }
+
+  function getActiveModelForRole(role) {
+    var dual = getDualAiState();
+    var targetId = role === "director" ? dual.director_model_id : dual.actor_model_id;
+    var byIdMatch = targetId
+      ? state.models.find(function (m) { return m.id === targetId; })
+      : null;
+    if (byIdMatch) {
+      return byIdMatch;
+    }
+    return state.models.find(function (m) {
+      var roles = Array.isArray(m.active_roles) ? m.active_roles : [];
+      return m.status === "active" && (roles.indexOf(role) !== -1 || m.role === role);
+    }) || null;
+  }
+
+  function formatMemGb(mb) {
+    var num = Number(mb);
+    if (!num || isNaN(num) || num <= 0) {
+      return "";
+    }
+    return (num / 1024).toFixed(1) + " GB";
+  }
+
+  function formatMemPair(usedMb, totalMb, fallbackText) {
+    var total = Number(totalMb);
+    var used = Number(usedMb);
+    if (total > 0) {
+      if (used > 0) {
+        return (used / 1024).toFixed(1) + " / " + (total / 1024).toFixed(1) + " GB";
+      }
+      return (total / 1024).toFixed(1) + " GB totali";
+    }
+    if (used > 0) {
+      return (used / 1024).toFixed(1) + " GB stimati";
+    }
+    return fallbackText || "Non rilevato";
+  }
+
+  function computeEtaSeconds(payload) {
+    if (!payload || typeof payload !== "object") {
+      return null;
+    }
+    if (payload.eta_seconds != null && isFinite(Number(payload.eta_seconds)) && Number(payload.eta_seconds) >= 0) {
+      return Number(payload.eta_seconds);
+    }
+    var dlMb = Number(payload.downloaded_mb);
+    var totMb = Number(payload.total_mb);
+    var speed = Number(payload.speed_mb_s);
+    if (isFinite(totMb) && totMb > 0 && isFinite(dlMb) && dlMb >= 0 && isFinite(speed) && speed > 0) {
+      return Math.max(0, Math.round((totMb - dlMb) / speed));
+    }
+    return null;
+  }
+
+  function formatEtaHoursMinutes(etaSeconds) {
+    if (etaSeconds == null || !isFinite(Number(etaSeconds)) || Number(etaSeconds) < 0) {
+      return "Tempo stimato: calcolo…";
+    }
+    var sec = Number(etaSeconds);
+    if (sec === 0) {
+      return "Tempo stimato: 0 ore 00 minuti";
+    }
+    if (sec < 60) {
+      return "Tempo stimato: 0 ore 01 minuto (meno di 1 min)";
+    }
+    var totalMin = Math.ceil(sec / 60);
+    var hours = Math.floor(totalMin / 60);
+    var mins = totalMin % 60;
+    return "Tempo stimato: " +
+      hours + (hours === 1 ? " ora " : " ore ") +
+      String(mins).padStart(2, "0") + (mins === 1 ? " minuto" : " minuti");
+  }
+
+  function formatCompactEta(etaSeconds) {
+    if (etaSeconds == null || !isFinite(Number(etaSeconds)) || Number(etaSeconds) < 0) {
+      return "";
+    }
+    var sec = Number(etaSeconds);
+    if (sec === 0) {
+      return "0h 00m";
+    }
+    if (sec < 60) {
+      return "0h 01m";
+    }
+    var totalMin = Math.ceil(sec / 60);
+    var hours = Math.floor(totalMin / 60);
+    var mins = totalMin % 60;
+    return hours + "h " + String(mins).padStart(2, "0") + "m";
+  }
+
+  function formatAiStatusLabel(status) {
+    switch (status) {
+      case "ready": return "Pronto";
+      case "starting": return "In avvio…";
+      case "updating": return "Aggiornamento memoria…";
+      case "disabled": return "Disattivato";
+      case "missing_runtime": return "Motore mancante";
+      case "error": return "Errore";
+      case "standby":
+      case "stopped":
+      default:
+        return "In attesa";
+    }
+  }
+
+  function statusDotClass(status) {
+    if (status === "ready") {
+      return "dot dot-ok";
+    }
+    if (status === "error") {
+      return "dot dot-danger";
+    }
+    if (status === "disabled") {
+      return "dot";
+    }
+    return "dot dot-warn";
+  }
+
+  function statusPillClass(status) {
+    if (status === "ready") {
+      return "pill pill-sm pill-ok";
+    }
+    if (status === "error") {
+      return "pill pill-sm pill-danger";
+    }
+    if (status === "disabled") {
+      return "pill pill-sm";
+    }
+    return "pill pill-sm pill-warn";
+  }
+
+  function isModalOpen(id) {
+    var modal = byId(id);
+    return Boolean(modal && modal.classList.contains("open"));
+  }
+
+  function renderNarrativeTokens(container, rawText) {
+    clearNode(container);
+    var text = String(rawText == null ? "" : rawText);
+    var regex = /\*([^*]+)\*|(«[^»]+»)/g;
+    var lastIndex = 0;
+    var match;
+
+    while ((match = regex.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        container.appendChild(doc.createTextNode(text.slice(lastIndex, match.index)));
+      }
+      if (match[1] !== undefined) {
+        container.appendChild(el("span", {
+          className: "narrative-action",
+          text: match[1]
+        }));
+      } else if (match[2] !== undefined) {
+        container.appendChild(el("span", {
+          className: "narrative-dialogue",
+          text: match[2]
+        }));
+      }
+      lastIndex = regex.lastIndex;
     }
 
-    setText("previewStyleBadge", "Stile: " + sample.label);
-    setText("previewBannerText", sample.banner);
-    setText("previewCharInitials", sample.initials);
-    setText("previewCharName", sample.character);
-    setText("previewCharRole", sample.role);
-    setText("previewAction1", sample.action1);
-    setText("previewDialogue", state.explicit ? sample.explicitDialogue : sample.dialogue);
-    setText("previewAction2", sample.action2);
-    setText(
-      "previewTypographyMeta",
-      (state.theme === "dark" ? "Tema Scuro" : "Tema Chiaro") +
-        " · " +
-        (state.font === "serif" ? "Serif" : "Sans-serif") +
-        " " +
-        state.fontSize +
-        "px"
-    );
+    if (lastIndex < text.length) {
+      container.appendChild(doc.createTextNode(text.slice(lastIndex)));
+    }
+  }
+
+  function getActiveStory() {
+    if (state.activeStory && state.activeStory.id === state.activeStoryId) {
+      return state.activeStory;
+    }
+    if (state.activeStoryId) {
+      var found = state.stories.find(function (s) { return s.id === state.activeStoryId; });
+      if (found) {
+        state.activeStory = found;
+        return found;
+      }
+    }
+    if (state.stories.length > 0) {
+      state.activeStoryId = state.stories[0].id;
+      state.activeStory = state.stories[0];
+      return state.activeStory;
+    }
+    state.activeStoryId = null;
+    state.activeStory = null;
+    return null;
+  }
+
+  function getDefaultPersona() {
+    return state.personas.find(function (p) { return p.is_default; }) || state.personas[0] || null;
+  }
+
+  function getPersonaById(id) {
+    return state.personas.find(function (p) { return p.id === id; }) || getDefaultPersona();
+  }
+
+  function getCharacterById(id) {
+    return state.characters.find(function (c) { return c.id === id; }) || null;
+  }
+
+  function getScenarioById(id) {
+    if (!id) {
+      return null;
+    }
+    return state.scenarios.find(function (sc) { return sc.id === id; }) || null;
+  }
+
+  function replaceStoryInList(story) {
+    if (!story) {
+      return;
+    }
+    var idx = state.stories.findIndex(function (s) { return s.id === story.id; });
+    if (idx >= 0) {
+      state.stories[idx] = story;
+    } else {
+      state.stories.unshift(story);
+    }
+    if (state.activeStoryId === story.id) {
+      state.activeStory = story;
+    }
+  }
+
+  /* ========================================================================
+     Gestione Tema, Tipografia & Layout Colonne
+     ======================================================================== */
+  function applyVisualPreferences() {
+    var prefs = state.preferences || {};
+    var theme = prefs.theme === "light" ? "light" : "dark";
+    var font = prefs.font_family === "sans" ? "sans" : "serif";
+    var fontSize = clampInt(prefs.font_size_px, FONT_SIZE_SAFE_MIN, FONT_SIZE_SAFE_MAX, 17);
+    var lhToken = lineHeightToken(prefs.line_height);
+    var story = getActiveStory();
+    var isExplicit = Boolean(story && story.settings && story.settings.explicit_mode);
+
+    doc.body.setAttribute("data-theme", theme);
+    doc.body.setAttribute("data-font", font);
+    doc.body.setAttribute("data-font-size", String(fontSize));
+    doc.body.setAttribute("data-line-height", lhToken);
+    doc.body.setAttribute("data-explicit", isExplicit ? "true" : "false");
   }
 
   function isNarrowViewport() {
@@ -286,18 +602,20 @@
       if (backdrop) {
         backdrop.classList.remove("open");
       }
-      left.classList.toggle("collapsed", state.leftCollapsed);
-      right.classList.toggle("collapsed", state.rightCollapsed);
+      var leftCollapsed = Boolean(state.preferences.left_collapsed);
+      var rightCollapsed = Boolean(state.preferences.right_collapsed);
+      left.classList.toggle("collapsed", leftCollapsed);
+      right.classList.toggle("collapsed", rightCollapsed);
       if (btnLeft) {
-        btnLeft.setAttribute("aria-expanded", String(!state.leftCollapsed));
+        btnLeft.setAttribute("aria-expanded", String(!leftCollapsed));
       }
       if (btnRight) {
-        btnRight.setAttribute("aria-expanded", String(!state.rightCollapsed));
+        btnRight.setAttribute("aria-expanded", String(!rightCollapsed));
       }
     }
   }
 
-  function toggleSidebar(side) {
+  async function toggleSidebar(side) {
     var left = byId("sidebarLeft");
     var right = byId("sidebarRight");
     if (!left || !right) {
@@ -314,16 +632,24 @@
         left.classList.remove("drawer-open");
         right.classList.toggle("drawer-open", openRight);
       }
+      applySidebars();
+      return;
+    }
+
+    var patch = {};
+    if (side === "left") {
+      state.preferences.left_collapsed = !state.preferences.left_collapsed;
+      patch.left_collapsed = state.preferences.left_collapsed;
     } else {
-      if (side === "left") {
-        state.leftCollapsed = !state.leftCollapsed;
-        writeStorage("left_collapsed", state.leftCollapsed);
-      } else {
-        state.rightCollapsed = !state.rightCollapsed;
-        writeStorage("right_collapsed", state.rightCollapsed);
-      }
+      state.preferences.right_collapsed = !state.preferences.right_collapsed;
+      patch.right_collapsed = state.preferences.right_collapsed;
     }
     applySidebars();
+    try {
+      state.preferences = await api().updatePreferences(patch);
+    } catch (_err) {
+      // Mantiene stato visivo locale se la persistenza fallisce
+    }
   }
 
   function closeDrawers() {
@@ -338,52 +664,68 @@
     applySidebars();
   }
 
-  function setArchiveTab(tabName) {
-    state.activeTab = tabName;
-    var buttons = doc.querySelectorAll("[data-archive-tab]");
-    for (var i = 0; i < buttons.length; i += 1) {
-      var btn = buttons[i];
-      var active = btn.getAttribute("data-archive-tab") === tabName;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-selected", String(active));
-    }
-
-    var panels = doc.querySelectorAll("[data-archive-panel]");
-    for (var j = 0; j < panels.length; j += 1) {
-      var panel = panels[j];
-      panel.classList.toggle("active", panel.getAttribute("data-archive-panel") === tabName);
+  /* ========================================================================
+     Modali & Conferme
+     ======================================================================== */
+  function openModal(id) {
+    var modal = byId(id);
+    if (modal) {
+      modal.classList.add("open");
     }
   }
 
-  function updateMaximizeButtonUI(maximized) {
-    state.isMaximized = Boolean(maximized);
-    doc.body.classList.toggle("window-maximized", state.isMaximized);
-
-    var iconMax = byId("iconWinMax");
-    var iconRestore = byId("iconWinRestore");
-    var btnMax = byId("btnWinMaximize");
-
-    if (iconMax) {
-      iconMax.classList.toggle("win-ctrl-icon-hidden", state.isMaximized);
-    }
-    if (iconRestore) {
-      iconRestore.classList.toggle("win-ctrl-icon-hidden", !state.isMaximized);
-    }
-    if (btnMax) {
-      var label = state.isMaximized ? "Ripristina finestra" : "Ingrandisci finestra";
-      btnMax.setAttribute("title", label);
-      btnMax.setAttribute("aria-label", label);
+  function closeModal(id) {
+    var modal = byId(id);
+    if (modal) {
+      modal.classList.remove("open");
     }
   }
 
-  async function syncMaximizedState() {
-    if (!global.CharaTauri) {
-      return;
+  function closeAllModals() {
+    var openOnes = doc.querySelectorAll(".modal-backdrop.open");
+    for (var i = 0; i < openOnes.length; i += 1) {
+      openOnes[i].classList.remove("open");
     }
-    var maximized = await global.CharaTauri.windowIsMaximized();
-    updateMaximizeButtonUI(maximized);
   }
 
+  function openConfirmModal(title, message, okLabel, onConfirm) {
+    setText("modalConfirmTitle", title || "Conferma");
+    setText("modalConfirmMessage", message || "Vuoi procedere?");
+    var okBtn = byId("btnConfirmOk");
+    if (okBtn) {
+      okBtn.textContent = okLabel || "Conferma";
+    }
+    state.confirmHandler = onConfirm;
+    openModal("modalConfirm");
+  }
+
+  function openDynamicEditor(title, bodyBuilder, onSubmit, deleteConfig) {
+    setText("modalEditorTitle", title);
+    var body = byId("modalEditorBody");
+    clearNode(body);
+    bodyBuilder(body);
+    state.editorSubmitHandler = onSubmit;
+
+    var delBtn = byId("btnEditorDelete");
+    if (delBtn) {
+      if (deleteConfig && typeof deleteConfig.onDelete === "function") {
+        delBtn.classList.remove("is-hidden");
+        delBtn.textContent = deleteConfig.label || "Elimina";
+        delBtn.disabled = Boolean(deleteConfig.disabled);
+        delBtn.title = deleteConfig.title || "";
+        state.editorDeleteHandler = deleteConfig.onDelete;
+      } else {
+        delBtn.classList.add("is-hidden");
+        state.editorDeleteHandler = null;
+      }
+    }
+
+    openModal("modalEditor");
+  }
+
+  /* ========================================================================
+     Diagnostica, Migrazione V1 & Finestra Nativa
+     ======================================================================== */
   function formatRam(ramMb) {
     if (!ramMb || ramMb <= 0) {
       return "Rilevata all'avvio .exe";
@@ -407,113 +749,4901 @@
     if (lower === "windows aarch64" || lower === "windows arm64") {
       return "Windows (ARM64)";
     }
-    if (lower === "windows") {
-      return "Windows";
-    }
     return raw;
   }
 
-  function formatRuntimeMode(mode) {
-    var labels = {
-      "tauri-native-portable": "App desktop nativa portatile",
-      "preview-browser": "Anteprima browser"
-    };
-    if (!mode) {
-      return "";
+  function updateModelsButtonState() {
+    var modelsBtn = byId("btnOpenModels");
+    var modelsDot = byId("modelsBtnDot");
+    var modelsLabel = byId("modelsBtnLabel") || (modelsBtn ? modelsBtn.querySelector(".desktop-only-label") : null);
+    var actorReady = isActorReady();
+    var actorModel = getActiveModelForRole("actor");
+
+    var activeDownload = null;
+    var downloadKeys = Object.keys(state.modelDownloads || {});
+    for (var i = 0; i < downloadKeys.length; i += 1) {
+      var candidate = state.modelDownloads[downloadKeys[i]];
+      if (candidate && candidate.status === "downloading") {
+        activeDownload = candidate;
+        break;
+      }
     }
-    var key = String(mode).trim();
-    return hasOwn(labels, key) ? labels[key] : key;
+    if (!activeDownload && Array.isArray(state.models)) {
+      for (var j = 0; j < state.models.length; j += 1) {
+        if (state.models[j] && state.models[j].status === "downloading") {
+          activeDownload = {
+            percent: state.models[j].download_progress || 0,
+            eta_seconds: null
+          };
+          break;
+        }
+      }
+    }
+
+    var rtProg = state.runtimeInstallProgress;
+    var rtStatus = state.runtimeStatus;
+    var runtimeInstalling = Boolean(
+      (rtProg && (rtProg.status === "running" || rtProg.status === "installing")) ||
+      (rtStatus && (rtStatus.status === "running" || rtStatus.status === "installing"))
+    );
+
+    if (activeDownload || runtimeInstalling) {
+      var rawPct = activeDownload
+        ? activeDownload.percent
+        : (rtProg && rtProg.percent != null ? rtProg.percent : (rtStatus ? rtStatus.install_percent : 0));
+      var pct = clampInt(rawPct, 0, 100, 0);
+      var etaSec = activeDownload
+        ? activeDownload.eta_seconds
+        : (rtProg ? rtProg.eta_seconds : null);
+      var compactEta = formatCompactEta(etaSec);
+      var fullEta = formatEtaHoursMinutes(etaSec);
+
+      if (modelsDot) {
+        modelsDot.className = "dot dot-warn";
+      }
+      if (modelsLabel) {
+        modelsLabel.textContent = "Modelli AI · " + pct + "%" + (compactEta ? " (" + compactEta + ")" : "");
+      }
+      if (modelsBtn) {
+        modelsBtn.title = (activeDownload
+          ? "Download modello in corso (" + pct + "%)"
+          : "Installazione motore AI in corso (" + pct + "%)") + " — " + fullEta;
+      }
+      return;
+    }
+
+    if (modelsDot) {
+      modelsDot.className = actorReady ? "dot dot-ok" : "dot dot-warn";
+    }
+    if (modelsLabel) {
+      modelsLabel.textContent = "Modelli AI";
+    }
+    if (modelsBtn) {
+      modelsBtn.title = actorReady
+        ? "AI Attore pronta: " + ((getDualAiState().actor_model_name) || (actorModel && actorModel.name) || "Modello attivo")
+        : "Apri Gestore Modelli AI (.gguf) e Motore Locale";
+    }
   }
 
-  function formatAiStatus(status) {
-    var labels = {
-      standby: "In attesa · Collegamento nella Fase 3",
-      not_configured: "Non configurato · Collegamento nella Fase 3",
-      disabled: "Disattivato nelle preferenze",
-      ready: "Pronto all'uso",
-      running: "Attivo"
-    };
-    if (!status) {
-      return "In attesa · Collegamento nella Fase 3";
-    }
-    var raw = String(status).trim();
-    var normalized = raw.toLowerCase();
-    return hasOwn(labels, normalized) ? labels[normalized] : raw;
-  }
-
-  function renderAppInfo(info) {
-    var version = info && info.version ? String(info.version) : "2.0.0-alpha.1";
+  function renderAppAndMigrationInfo() {
+    var info = state.appInfo || {};
+    var mig = state.migration || info.migration || {};
+    var version = info.version ? String(info.version) : "2.0.0";
     var versionLabel = version.charAt(0) === "v" ? version : "v" + version;
-    var isNative = Boolean(info && !info._is_fallback && global.CharaTauri && global.CharaTauri.isTauriRuntime());
+    var isNative = Boolean(!info._is_fallback && api() && api().isTauriRuntime());
 
     setText("versionBadge", versionLabel);
-    setText("diagVersion", versionLabel + (info && info.phase ? " · " + info.phase : ""));
-
     setText("nativeIndicatorText", isNative ? "Finestra Nativa Windows" : "Anteprima Browser");
-    setText("storyWindowState", isNative ? "Finestra Nativa Windows (Tauri v2)" : "Modalità Anteprima Browser");
 
     var nativeDot = byId("nativeIndicatorDot");
     if (nativeDot) {
       nativeDot.className = isNative ? "dot dot-ok" : "dot dot-warn";
     }
 
-    setText("diagPortableRoot", (info && info.portable_root) || "Non disponibile");
+    updateModelsButtonState();
+    updateUpdatesButtonState();
 
-    var paths = (info && info.paths) || {};
-    setText("pathDataDir", paths.data_dir || "./data");
+    // Stato compatto migrazione / SQLite nella colonna Archivio
+    var migStatus = mig.status || "ready_v2";
+    var card = byId("archiveMigrationCard");
+    var dot = byId("archiveMigrationDot");
+    var dbPill = byId("archiveDbPill");
+
+    if (migStatus === "migrated_v1") {
+      if (card) { card.classList.add("detected"); }
+      if (dot) { dot.className = "dot dot-ok"; }
+      if (dbPill) { dbPill.textContent = "V1 → V2"; }
+      setText("archiveMigrationTitle", "Archivio V1 migrato in sicurezza");
+      setText(
+        "archiveMigrationDesc",
+        "Importati i dati da «" +
+          (mig.source_db || "database V1") +
+          "»." +
+          (mig.backup_path ? " Backup salvato in data/backups/." : "")
+      );
+    } else if (migStatus === "fresh_seed") {
+      if (card) { card.classList.remove("detected"); }
+      if (dot) { dot.className = isNative ? "dot dot-ok" : "dot dot-warn"; }
+      if (dbPill) { dbPill.textContent = isNative ? "SQLite" : "Anteprima"; }
+      setText(
+        "archiveMigrationTitle",
+        isNative ? "Database locale pronto" : "Modalità anteprima browser"
+      );
+      setText(
+        "archiveMigrationDesc",
+        mig.message || "Esempi iniziali caricati in data/ai_chara_play.db."
+      );
+    } else {
+      if (card) { card.classList.add("detected"); }
+      if (dot) { dot.className = "dot dot-ok"; }
+      if (dbPill) { dbPill.textContent = "SQLite V2"; }
+      setText("archiveMigrationTitle", "Archivio SQLite locale attivo");
+      setText(
+        "archiveMigrationDesc",
+        state.stories.length + " storie · " + state.characters.length + " personaggi AI · " + state.personas.length + " profili utente."
+      );
+    }
+
+    // Popolamento campi modale Diagnostica & Cartelle Portatili
+    setText("diagVersion", versionLabel + (info.phase ? " · " + info.phase : ""));
+    setText("diagPortableRoot", info.portable_root || "Non disponibile");
+
+    var hw = info.hardware || {};
+    var threadsText = hw.cpu_threads && hw.cpu_threads > 0 ? hw.cpu_threads + " thread CPU" : "CPU rilevata all'avvio .exe";
+    var gpuPart = hw.gpu_name ? " · " + hw.gpu_name : "";
+    setText("diagHardware", threadsText + " · " + formatRam(hw.ram_total_mb) + gpuPart);
+    setText("diagOs", formatOs(hw.os) + (info.runtime_mode ? " · " + info.runtime_mode : ""));
+
+    var statusLabel = migStatus === "migrated_v1"
+      ? "Migrato da V1 (" + (mig.source_db || "V1") + ")"
+      : migStatus === "fresh_seed"
+        ? "Nuovo archivio iniziale (fresh_seed)"
+        : "Database V2 pronto (ready_v2)";
+    setText("diagLegacyStatus", statusLabel);
+    setText("diagBackupPath", mig.backup_path ? "Backup: " + mig.backup_path : (mig.message || ""));
+
+    var paths = info.paths || {};
+    setText("pathDbFile", paths.db_path || ((paths.data_dir || "./data") + "/ai_chara_play.db"));
+    setText("pathBackupsDir", paths.backups_dir || ((paths.data_dir || "./data") + "/backups"));
+    setText("pathExportsDir", paths.exports_dir || ((paths.data_dir || "./data") + "/exports"));
     setText("pathModelsDir", paths.models_dir || "./models");
     setText("pathRuntimeDir", paths.runtime_dir || "./runtime");
     setText("pathWebviewDir", paths.webview_data_dir || "./data/webview2");
+  }
 
-    var hw = (info && info.hardware) || {};
-    var threadsText = hw.cpu_threads && hw.cpu_threads > 0 ? hw.cpu_threads + " thread CPU" : "CPU rilevata all'avvio .exe";
-    var ramText = formatRam(hw.ram_total_mb);
-    setText("diagHardware", threadsText + " · " + ramText);
-    var modeText = formatRuntimeMode(info && info.runtime_mode);
-    setText("diagOs", formatOs(hw.os) + (modeText ? " · " + modeText : ""));
+  /* ========================================================================
+     Colonna Sinistra: Archivio (Storie, Personaggi, Scenari)
+     ======================================================================== */
+  function setArchiveTab(tabName) {
+    state.archiveTab = tabName;
+    var buttons = doc.querySelectorAll("[data-archive-tab]");
+    for (var i = 0; i < buttons.length; i += 1) {
+      var btn = buttons[i];
+      var active = btn.getAttribute("data-archive-tab") === tabName;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    }
+    renderLeftPanel();
+  }
 
-    // Rilevamento database V1 legacy (sia nella diagnostica centrale sia nell'Archivio sinistro)
-    var legacyDetected = Boolean(info && info.legacy_db_detected);
-    var legacyName = info && info.legacy_db_name ? String(info.legacy_db_name) : "ai_chara_play.db";
+  function renderLeftPanel() {
+    var container = byId("leftPanelContent");
+    if (!container) {
+      return;
+    }
+    clearNode(container);
 
-    if (legacyDetected) {
-      setText("diagLegacyStatus", "Trovato archivio V1 (" + legacyName + ") — pronto per la migrazione in Fase 2");
-      setText("archiveMigrationTitle", "Database V1 rilevato");
-      setText(
-        "archiveMigrationDesc",
-        "È stato individuato «" +
-          legacyName +
-          "» nella cartella data/. In Fase 2 potrai importare storie, personaggi e memorie senza perdere nulla."
-      );
+    var story = getActiveStory();
+
+    if (state.archiveTab === "storie") {
+      container.appendChild(el("button", {
+        type: "button",
+        className: "btn btn-primary btn-block",
+        text: "+ Nuova Storia",
+        onClick: openNewStoryModal
+      }));
+
+      var stack = el("div", { className: "list-stack" });
+      var onlyOneStory = state.stories.length <= 1;
+
+      state.stories.forEach(function (s) {
+        var persona = getPersonaById(s.user_persona_id);
+        var charNames = (s.active_character_ids || [])
+          .map(function (id) {
+            var ch = getCharacterById(id);
+            return ch ? ch.name.split(" ")[0] : "";
+          })
+          .filter(Boolean)
+          .join(", ");
+
+        var selectBtn = el("button", {
+          type: "button",
+          className: "list-item-select-btn",
+          onClick: function () { selectStory(s.id); }
+        }, [
+          el("span", { className: "list-item-title", text: s.title }),
+          el("span", {
+            className: "list-item-sub",
+            text: "Tu: " + (persona ? persona.name.split(" ")[0] : "Utente") +
+              " · AI: " + (charNames || "Nessuno") +
+              " · " + (s.messages ? s.messages.length : 0) + " turni" +
+              (s.settings && s.settings.explicit_mode ? " · Esplicito ON" : "")
+          })
+        ]);
+
+        var actionsRow = el("div", { className: "row-inline" });
+        if (s.settings && s.settings.explicit_mode) {
+          actionsRow.appendChild(el("span", {
+            className: "dot dot-explicit",
+            title: "Modalità Esplicita attiva"
+          }));
+        }
+
+        actionsRow.appendChild(el("button", {
+          type: "button",
+          className: "btn btn-xs btn-ghost",
+          text: "✕",
+          disabled: onlyOneStory,
+          title: onlyOneStory ? "Mantieni almeno una storia nell'archivio" : "Elimina storia",
+          attrs: { "aria-label": "Elimina storia " + s.title },
+          onClick: function () {
+            confirmDeleteStory(s);
+          }
+        }));
+
+        var item = el("div", {
+          className: "list-item" + (s.id === state.activeStoryId ? " active" : "")
+        }, [
+          el("div", { className: "list-item-row" }, [selectBtn, actionsRow])
+        ]);
+        stack.appendChild(item);
+      });
+
+      container.appendChild(stack);
+      return;
+    }
+
+    if (state.archiveTab === "personaggi") {
+      // Sezione Personaggi Utente (Personas)
+      container.appendChild(el("div", { className: "panel-heading" }, [
+        el("h3", { className: "panel-title", text: "I Tuoi Personaggi (Utente)" }),
+        el("button", {
+          type: "button",
+          className: "btn btn-xs btn-primary",
+          text: "+ Nuovo",
+          onClick: function () { openPersonaModal(null); }
+        })
+      ]));
+      container.appendChild(el("p", {
+        className: "help-note",
+        text: "Scegli chi interpreti in ogni storia. L'AI non scriverà mai azioni o battute al tuo posto."
+      }));
+
+      var activeUserPersonaId = story ? story.user_persona_id : (getDefaultPersona() && getDefaultPersona().id);
+      var personaStack = el("div", { className: "list-stack" });
+      var onlyOnePersona = state.personas.length <= 1;
+
+      state.personas.forEach(function (p) {
+        var isUsedHere = p.id === activeUserPersonaId;
+        var avatar = el("div", { className: "avatar avatar-sm", text: p.avatar_initials || "TU" });
+        applyAvatarAccent(avatar, p.avatar_accent, "#8E8578");
+
+        var header = el("div", { className: "row-inline" }, [
+          avatar,
+          el("div", { className: "col-grow" }, [
+            el("div", { className: "list-item-title", text: p.name }),
+            el("div", { className: "list-item-sub", text: p.role_summary || "Profilo utente" })
+          ])
+        ]);
+
+        var btnRow = el("div", { className: "row-wrap" });
+        if (isUsedHere) {
+          btnRow.appendChild(el("span", { className: "pill pill-sm pill-accent", text: "✓ In uso qui" }));
+        } else if (story) {
+          btnRow.appendChild(el("button", {
+            type: "button",
+            className: "btn btn-xs btn-soft",
+            text: "Usa qui",
+            onClick: function () { handleSetStoryUserPersona(p.id); }
+          }));
+        }
+
+        if (p.is_default) {
+          btnRow.appendChild(el("span", { className: "pill pill-sm", text: "Predefinito" }));
+        } else {
+          btnRow.appendChild(el("button", {
+            type: "button",
+            className: "btn btn-xs btn-ghost",
+            text: "Predefinito",
+            onClick: function () { handleSetDefaultPersona(p.id); }
+          }));
+        }
+
+        btnRow.appendChild(el("button", {
+          type: "button",
+          className: "btn btn-xs btn-ghost",
+          text: "Modifica",
+          onClick: function () { openPersonaModal(p); }
+        }));
+
+        btnRow.appendChild(el("button", {
+          type: "button",
+          className: "btn btn-xs btn-ghost",
+          text: "Elimina",
+          disabled: onlyOnePersona,
+          title: onlyOnePersona ? "Devi mantenere almeno un personaggio utente" : "Elimina profilo utente",
+          onClick: function () { confirmDeletePersona(p); }
+        }));
+
+        personaStack.appendChild(el("div", {
+          className: "panel-card" + (isUsedHere ? " panel-card-explicit" : "")
+        }, [header, btnRow]));
+      });
+      container.appendChild(personaStack);
+
+      // Sezione Personaggi AI
+      container.appendChild(el("div", { className: "panel-heading mt-md" }, [
+        el("h3", { className: "panel-title", text: "Personaggi AI" }),
+        el("button", {
+          type: "button",
+          className: "btn btn-xs btn-primary",
+          text: "+ Nuovo",
+          onClick: function () { openCharacterModal(null); }
+        })
+      ]));
+
+      var charStack = el("div", { className: "list-stack" });
+      if (state.characters.length === 0) {
+        charStack.appendChild(el("div", { className: "empty-guide" }, [
+          el("h4", { className: "empty-guide-title", text: "Nessun personaggio AI" }),
+          el("p", { className: "empty-guide-text", text: "Crea un nuovo personaggio AI per iniziare o continuare le tue storie." })
+        ]));
+      } else {
+        state.characters.forEach(function (c) {
+          var inScene = Boolean(story && story.active_character_ids.indexOf(c.id) !== -1);
+          var avatar = el("div", { className: "avatar avatar-sm", text: c.avatar_initials || "AI" });
+          applyAvatarAccent(avatar, c.avatar_accent, "#D4A359");
+
+          var header = el("div", { className: "row-inline" }, [
+            avatar,
+            el("div", { className: "col-grow" }, [
+              el("div", { className: "list-item-title", text: c.name }),
+              el("div", { className: "list-item-sub", text: c.subtitle || "Personaggio AI" })
+            ])
+          ]);
+
+          var btnRow = el("div", { className: "row-wrap" }, [
+            el("button", {
+              type: "button",
+              className: "btn btn-xs" + (inScene ? " btn-soft" : ""),
+              text: inScene ? "✓ In scena" : "+ Metti in scena",
+              disabled: !story,
+              onClick: function () { handleToggleCharacterInStory(c.id); }
+            }),
+            el("button", {
+              type: "button",
+              className: "btn btn-xs btn-ghost",
+              text: "Modifica",
+              onClick: function () { openCharacterModal(c); }
+            }),
+            el("button", {
+              type: "button",
+              className: "btn btn-xs btn-ghost",
+              text: "Elimina",
+              onClick: function () { confirmDeleteCharacter(c); }
+            })
+          ]);
+
+          charStack.appendChild(el("div", { className: "panel-card" }, [header, btnRow]));
+        });
+      }
+      container.appendChild(charStack);
+      return;
+    }
+
+    if (state.archiveTab === "scenari") {
+      container.appendChild(el("button", {
+        type: "button",
+        className: "btn btn-primary btn-block",
+        text: "+ Nuovo Scenario",
+        onClick: function () { openScenarioModal(null); }
+      }));
+
+      var scenStack = el("div", { className: "list-stack" });
+      if (state.scenarios.length === 0) {
+        scenStack.appendChild(el("div", { className: "empty-guide" }, [
+          el("h4", { className: "empty-guide-title", text: "Nessuno scenario salvato" }),
+          el("p", { className: "empty-guide-text", text: "Crea ambientazioni riutilizzabili per avviare nuove storie in un clic." })
+        ]));
+      } else {
+        state.scenarios.forEach(function (sc) {
+          var styleLabel = getStyleMeta(sc.default_style).label;
+          scenStack.appendChild(el("div", { className: "panel-card" }, [
+            el("div", { className: "row-between" }, [
+              el("div", { className: "list-item-title", text: sc.title }),
+              el("span", { className: "pill pill-sm", text: styleLabel })
+            ]),
+            sc.setting ? el("div", { className: "list-item-sub", text: sc.setting }) : null,
+            sc.opening_premise ? el("p", { className: "help-note", text: sc.opening_premise }) : null,
+            el("div", { className: "row-wrap" }, [
+              el("button", {
+                type: "button",
+                className: "btn btn-xs btn-soft",
+                text: "Avvia storia qui",
+                onClick: function () { handleStartStoryFromScenario(sc); }
+              }),
+              el("button", {
+                type: "button",
+                className: "btn btn-xs btn-ghost",
+                text: "Modifica",
+                onClick: function () { openScenarioModal(sc); }
+              }),
+              el("button", {
+                type: "button",
+                className: "btn btn-xs btn-ghost",
+                text: "Elimina",
+                onClick: function () { confirmDeleteScenario(sc); }
+              })
+            ])
+          ]));
+        });
+      }
+      container.appendChild(scenStack);
+    }
+  }
+
+  /* ========================================================================
+     Area Centrale: Salotto Narrativo & Composer
+     ======================================================================== */
+  function renderCenterStage() {
+    var story = getActiveStory();
+    var metaNode = byId("storyMeta");
+    var container = byId("narrativeContainer");
+    if (!metaNode || !container) {
+      return;
+    }
+
+    clearNode(metaNode);
+    clearNode(container);
+
+    if (!story) {
+      setText("storyTitle", "Nessuna storia disponibile");
+      container.appendChild(el("div", { className: "empty-guide" }, [
+        el("h3", { className: "empty-guide-title", text: "Inizia una nuova storia" }),
+        el("p", { className: "empty-guide-text", text: "Crea una storia dall'Archivio oppure importa una chat salvata in precedenza per iniziare." }),
+        el("div", { className: "empty-guide-actions" }, [
+          el("button", { type: "button", className: "btn btn-primary", text: "+ Nuova Storia", onClick: openNewStoryModal }),
+          el("button", { type: "button", className: "btn btn-soft", text: "Importa Chat", onClick: openImportChatModal })
+        ])
+      ]));
+      return;
+    }
+
+    var scenario = getScenarioById(story.scenario_id);
+    var userPersona = getPersonaById(story.user_persona_id);
+    var styleMeta = getStyleMeta(story.settings.literary_style);
+    var activeChars = (story.active_character_ids || [])
+      .map(getCharacterById)
+      .filter(Boolean);
+
+    setText("storyTitle", story.title);
+
+    metaNode.appendChild(el("span", {}, ["Tu: ", el("strong", { text: userPersona ? userPersona.name : "Utente" })]));
+    metaNode.appendChild(el("span", { text: "·", attrs: { "aria-hidden": "true" } }));
+    metaNode.appendChild(el("span", {}, ["Stile: ", el("strong", { text: styleMeta.label })]));
+    metaNode.appendChild(el("span", { text: "·", attrs: { "aria-hidden": "true" } }));
+    metaNode.appendChild(el("span", {
+      text: "AI: " + (activeChars.length > 0 ? activeChars.map(function (c) { return c.name.split(" ")[0]; }).join(", ") : "Nessun personaggio in scena")
+    }));
+
+    var expPill = byId("headerExplicitPill");
+    var expDot = byId("headerExplicitDot");
+    var expText = byId("headerExplicitText");
+    var explicitOn = Boolean(story.settings.explicit_mode);
+    if (expPill) {
+      expPill.classList.toggle("pill-explicit-on", explicitOn);
+      expPill.setAttribute("aria-pressed", String(explicitOn));
+    }
+    if (expDot) {
+      expDot.className = explicitOn ? "dot dot-explicit" : "dot";
+    }
+    if (expText) {
+      expText.textContent = explicitOn ? "Esplicito ON" : "Esplicito OFF";
+    }
+
+    // Selettore Persona utente nel composer
+    var userPersonaSelect = byId("userPersonaSelect");
+    if (userPersonaSelect) {
+      clearNode(userPersonaSelect);
+      state.personas.forEach(function (p) {
+        userPersonaSelect.appendChild(el("option", {
+          value: p.id,
+          text: p.name,
+          selected: userPersona && p.id === userPersona.id
+        }));
+      });
+    }
+
+    // Selettore personaggio AI rispondente in multi-personaggio
+    var targetWrap = byId("speakerTargetWrap");
+    var targetSelect = byId("speakerTargetSelect");
+    if (targetWrap && targetSelect) {
+      var prevTarget = state.composerTargetCharId || targetSelect.value || "";
+      var hasValidPrev = activeChars.some(function (c) { return c.id === prevTarget; });
+      if (!hasValidPrev) {
+        prevTarget = "";
+      }
+      state.composerTargetCharId = activeChars.length > 1 ? prevTarget : "";
+      clearNode(targetSelect);
+      if (activeChars.length > 1) {
+        targetWrap.classList.remove("is-hidden");
+        targetSelect.appendChild(el("option", { value: "", text: "Naturale (alternanza)", selected: !prevTarget }));
+        activeChars.forEach(function (c) {
+          targetSelect.appendChild(el("option", {
+            value: c.id,
+            text: c.name,
+            selected: c.id === prevTarget
+          }));
+        });
+      } else {
+        targetWrap.classList.add("is-hidden");
+      }
+    }
+
+    // Barra stato Doppia AI sopra composer
+    var dualAi = getDualAiState();
+    var actorModel = getActiveModelForRole("actor");
+    var directorModel = getActiveModelForRole("director");
+    var actorModelName = dualAi.actor_model_name || (actorModel && actorModel.name) || "";
+    var directorModelName = dualAi.director_model_name || (directorModel && directorModel.name) || "";
+    var dirActive = Boolean(state.directorEnabled && story.settings.director_enabled);
+    var dirStatus = !dirActive
+      ? "disabled"
+      : (state.directorStreamStatus === "updating" ? "updating" : (dualAi.director_status || "standby"));
+
+    var dirText;
+    if (!dirActive) {
+      dirText = "Regista (RAM): disattivato";
+    } else if (dirStatus === "updating") {
+      dirText = "Regista (RAM): aggiornamento memoria...";
+    } else if (dirStatus === "ready") {
+      dirText = "Regista (RAM): pronto" + (directorModelName ? " · " + directorModelName : "");
+    } else if (state.simulationMode) {
+      dirText = "Regista (RAM): memoria simulata attiva";
     } else {
-      setText("diagLegacyStatus", "Nessun database V1 in data/ — nuova installazione pulita (migrazione pronta per Fase 2)");
-      setText("archiveMigrationTitle", "Archivio V1 non ancora presente");
-      setText(
-        "archiveMigrationDesc",
-        "Quando copierai un database precedente (ai_chara_play.db o project_master.db) nella cartella data/, verrà rilevato automaticamente per la Fase 2."
+      dirText = "Regista (RAM): " + formatAiStatusLabel(dirStatus).toLowerCase() +
+        (directorModelName ? " · " + directorModelName : " (nessun modello)");
+    }
+
+    var actorText;
+    if (state.streaming) {
+      actorText = "Attore (VRAM): scrittura in tempo reale…";
+    } else if (dualAi.actor_status === "ready") {
+      actorText = "Attore (VRAM): pronto" + (actorModelName ? " · " + actorModelName : "");
+    } else if (state.simulationMode) {
+      actorText = "Attore (VRAM): modalità prova simulata attiva";
+    } else {
+      actorText = "Attore (VRAM): " + formatAiStatusLabel(dualAi.actor_status).toLowerCase() +
+        (actorModelName ? " · " + actorModelName : " (apri Modelli AI)");
+    }
+
+    setText("directorLiveLabel", dirText);
+    setText("actorLiveLabel", actorText);
+
+    var alertBanner = byId("actorNotReadyBanner");
+    if (alertBanner) {
+      var showAlert = Boolean(state.actorNeedsSetupAlert && !isActorReady() && !state.simulationMode);
+      alertBanner.classList.toggle("is-hidden", !showAlert);
+    }
+
+    var simChk = byId("chkSimulationMode");
+    if (simChk) {
+      simChk.checked = Boolean(state.simulationMode);
+    }
+
+    // Banner Scenario (solo se scenario_id è presente e valido)
+    if (scenario) {
+      var banner = el("div", { className: "scene-banner" }, [
+        el("strong", { text: "Scenario (" + scenario.title + "): " }),
+        doc.createTextNode([scenario.setting, scenario.atmosphere].filter(Boolean).join(" "))
+      ]);
+      container.appendChild(banner);
+    }
+
+    // Stato guida se 0 personaggi AI attivi nella storia
+    if (activeChars.length === 0) {
+      var guideBanner = el("div", { className: "guidance-banner" }, [
+        el("div", { className: "col-grow" }, [
+          el("strong", { text: "Nessun personaggio AI attivo in questa scena. " }),
+          doc.createTextNode(
+            state.characters.length > 0
+              ? "Seleziona almeno un personaggio dal Pannello Regia o dall'Archivio prima di inviare un messaggio."
+              : "Crea un nuovo personaggio AI nell'Archivio per iniziare a dialogare."
+          )
+        ]),
+        el("div", { className: "row-wrap" }, [
+          state.characters.length > 0
+            ? el("button", {
+                type: "button",
+                className: "btn btn-sm btn-soft",
+                text: "Scegli personaggi",
+                onClick: function () {
+                  setArchiveTab("personaggi");
+                  if (isNarrowViewport()) {
+                    toggleSidebar("left");
+                  }
+                }
+              })
+            : el("button", {
+                type: "button",
+                className: "btn btn-sm btn-primary",
+                text: "+ Crea personaggio AI",
+                onClick: function () { openCharacterModal(null); }
+              })
+        ])
+      ]);
+      container.appendChild(guideBanner);
+    }
+
+    // Messaggi della storia
+    if ((!story.messages || story.messages.length === 0) && !state.streaming) {
+      var chosenFirstChar = state.composerTargetCharId
+        ? activeChars.find(function (c) { return c.id === state.composerTargetCharId; })
+        : null;
+      var openingChar = chosenFirstChar || activeChars[0] || null;
+      var canAiFirstMove = Boolean(!state.isBusy && activeChars.length > 0);
+      var targetSummaryNode = openingChar
+        ? el("div", { className: "empty-guide-target" }, [
+            doc.createTextNode(
+              chosenFirstChar
+                ? "Se scegli l'AI, aprirà (selettore «Risponde:»): "
+                : "Se scegli l'AI, aprirà la scena: "
+            ),
+            el("strong", { text: openingChar.name })
+          ])
+        : el("div", { className: "empty-guide-target" }, [
+            doc.createTextNode("Nessun personaggio AI attivo in scena: selezionane almeno uno prima di cedere la prima mossa.")
+          ]);
+
+      container.appendChild(el("div", { className: "empty-guide empty-guide-scene" }, [
+        el("h3", { className: "empty-guide-title", text: "La scena è pronta — scegli chi inizia" }),
+        el("p", {
+          className: "empty-guide-text",
+          text: "Nessun messaggio iniziale automatico: puoi scrivere tu la prima azione o battuta qui sotto, oppure cedere la prima mossa all'AI."
+        }),
+        targetSummaryNode,
+        el("div", { className: "empty-guide-actions" }, [
+          el("button", {
+            type: "button",
+            id: "btnAiFirstMove",
+            className: "btn btn-primary",
+            text: state.isBusy ? "Avvio prima mossa AI…" : "Cedi la prima mossa all'AI",
+            disabled: !canAiFirstMove,
+            onClick: handleAiFirstMove
+          })
+        ])
+      ]));
+    } else if (story.messages && story.messages.length > 0) {
+      story.messages.forEach(function (m, msgIndex) {
+        var isUser = m.role === "user";
+        var isStreamingThis = Boolean(state.streaming && state.streaming.messageId === m.id);
+        var isEditing = state.editingMsgId === m.id && !isStreamingThis;
+        var variants = Array.isArray(m.variants) && m.variants.length > 0 ? m.variants : [""];
+        var vIdx = clampInt(m.active_variant, 0, variants.length - 1, 0);
+        var currentText = isStreamingThis ? (state.streaming.text || variants[vIdx] || "") : (variants[vIdx] || "");
+
+        var avatar = el("div", { className: "avatar avatar-sm", text: m.avatar_initials || (isUser ? "TU" : "AI") });
+        applyAvatarAccent(avatar, m.avatar_accent, isUser ? "#8E8578" : "#D4A359");
+
+        var headerChildren = [
+          el("div", { className: "msg-speaker" }, [
+            avatar,
+            el("div", {}, [
+              el("span", { className: "msg-name", text: m.speaker_name || (isUser ? "Utente" : "Personaggio") }),
+              el("span", {
+                className: "msg-role-tag",
+                text: " · " + (isUser ? "Tu" : "AI Attore") + (m.timestamp ? " · " + m.timestamp : "")
+              })
+            ])
+          ])
+        ];
+
+        if (isStreamingThis) {
+          headerChildren.push(el("span", { className: "streaming-badge" }, [
+            el("span", { className: "streaming-pulse", attrs: { "aria-hidden": "true" } }),
+            doc.createTextNode("Sta scrivendo…")
+          ]));
+        } else if (!isUser && variants.length > 1) {
+          headerChildren.push(el("span", {
+            className: "variant-pager",
+            title: "Naviga tra le varianti generate"
+          }, [
+            el("button", {
+              type: "button",
+              text: "‹",
+              disabled: vIdx <= 0 || state.isBusy,
+              attrs: { "aria-label": "Variante precedente" },
+              onClick: function () { handleChangeVariant(m.id, vIdx - 1); }
+            }),
+            el("span", { text: (vIdx + 1) + " / " + variants.length }),
+            el("button", {
+              type: "button",
+              text: "›",
+              disabled: vIdx >= variants.length - 1 || state.isBusy,
+              attrs: { "aria-label": "Variante successiva" },
+              onClick: function () { handleChangeVariant(m.id, vIdx + 1); }
+            })
+          ]));
+        }
+
+        var articleChildren = [
+          el("div", { className: "msg-header" }, headerChildren)
+        ];
+
+        if (isEditing) {
+          var editBox = el("textarea", {
+            id: "editBox_" + m.id,
+            className: "msg-edit-box",
+            value: currentText
+          });
+          articleChildren.push(editBox);
+          articleChildren.push(el("div", { className: "row-wrap mt-md" }, [
+            el("button", {
+              type: "button",
+              className: "btn btn-xs btn-primary",
+              text: "Salva modifica",
+              onClick: function () { handleSaveEditMessage(m.id, editBox.value); }
+            }),
+            el("button", {
+              type: "button",
+              className: "btn btn-xs",
+              text: "Annulla",
+              onClick: function () {
+                state.editingMsgId = null;
+                renderCenterStage();
+              }
+            })
+          ]));
+        } else {
+          var bodyEl = el("div", { className: "msg-body-flow" });
+          renderNarrativeTokens(bodyEl, currentText);
+          articleChildren.push(bodyEl);
+
+          var actionButtons = [];
+          if (!isUser) {
+            actionButtons.push(el("button", {
+              type: "button",
+              className: "btn btn-xs btn-ghost",
+              text: "↻ Rigenera",
+              disabled: state.isBusy,
+              onClick: function () { handleRegenerateMessage(m.id); }
+            }));
+          }
+          actionButtons.push(el("button", {
+            type: "button",
+            className: "btn btn-xs btn-ghost",
+            text: "✎ Modifica",
+            disabled: state.isBusy,
+            onClick: function () {
+              state.editingMsgId = m.id;
+              renderCenterStage();
+            }
+          }));
+          actionButtons.push(el("button", {
+            type: "button",
+            className: "btn btn-xs btn-ghost",
+            text: "↩ Torna a questo punto",
+            disabled: state.isBusy,
+            onClick: function () { handleRequestRewind(story, m.id, msgIndex); }
+          }));
+
+          articleChildren.push(el("div", { className: "msg-footer" }, [
+            el("div", { className: "msg-actions" }, actionButtons)
+          ]));
+        }
+
+        var article = el("article", {
+          className: "msg " + (isUser ? "msg-user" : "msg-ai") + (isStreamingThis ? " msg-streaming" : ""),
+          attrs: { "data-msg-id": m.id }
+        }, articleChildren);
+        container.appendChild(article);
+      });
+    }
+
+    var sendBtn = byId("btnSend");
+    var stopBtn = byId("btnStopGeneration");
+    var isStreamingNow = Boolean(state.isBusy || state.streaming);
+    if (sendBtn) {
+      sendBtn.disabled = isStreamingNow || state.characters.length === 0;
+      sendBtn.textContent = isStreamingNow ? "Invio…" : "Invia";
+      sendBtn.classList.toggle("is-hidden", isStreamingNow);
+    }
+    if (stopBtn) {
+      stopBtn.classList.toggle("is-hidden", !isStreamingNow);
+      stopBtn.disabled = Boolean(state.streaming && state.streaming.stoppedRequested);
+      stopBtn.textContent = (state.streaming && state.streaming.stoppedRequested) ? "Interruzione…" : "■ Interrompi";
+    }
+  }
+
+  /* ========================================================================
+     Colonna Destra: Pannello Regia & Memoria / Lorebook
+     ======================================================================== */
+  function setRightTab(tabName) {
+    state.rightTab = tabName;
+    var buttons = doc.querySelectorAll("[data-right-tab]");
+    for (var i = 0; i < buttons.length; i += 1) {
+      var btn = buttons[i];
+      var active = btn.getAttribute("data-right-tab") === tabName;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    }
+    renderRightPanel();
+  }
+
+  function renderRightPanel() {
+    var container = byId("rightPanelContent");
+    if (!container) {
+      return;
+    }
+    clearNode(container);
+
+    var story = getActiveStory();
+    if (!story) {
+      container.appendChild(el("p", {
+        className: "help-note",
+        text: "Seleziona o crea una storia per configurare regia, memoria e Lorebook."
+      }));
+      return;
+    }
+
+    if (state.rightTab === "regia") {
+      // 1. Modalità Esplicita
+      var explicitOn = Boolean(story.settings.explicit_mode);
+      var explicitSwitch = el("input", {
+        type: "checkbox",
+        id: "switchExplicit",
+        checked: explicitOn,
+        attrs: { "aria-label": "Attiva o disattiva Modalità Esplicita" },
+        onChange: function (ev) {
+          handleUpdateStorySettings({ explicit_mode: Boolean(ev.currentTarget.checked) },
+            ev.currentTarget.checked ? "Modalità Esplicita attivata." : "Modalità Esplicita disattivata.");
+        }
+      });
+
+      container.appendChild(el("section", {
+        className: "panel-card" + (explicitOn ? " panel-card-explicit" : ""),
+        attrs: { "aria-label": "Modalità Esplicita" }
+      }, [
+        el("div", { className: "switch-row" }, [
+          el("div", { className: "switch-meta" }, [
+            el("label", { htmlFor: "switchExplicit", className: "switch-label", text: "Modalità Esplicita" }),
+            el("span", {
+              className: "switch-state-text",
+              text: explicitOn ? "Attiva (accento bordeaux)" : "Disattivata (accento oro)"
+            })
+          ]),
+          el("label", { className: "switch" }, [
+            explicitSwitch,
+            el("span", { className: "switch-track" })
+          ])
+        ]),
+        el("p", {
+          className: "help-note",
+          text: explicitOn
+            ? "Contenuti adulti espliciti consentiti con cura stilistica e coerenza."
+            : "Tono narrativo standard senza scene esplicite."
+        })
+      ]));
+
+      // 2. Stile Letterario (tutti e 7 inclusi fantasy_epico e personalizzato)
+      var currentStyle = normalizeStyleKey(story.settings.literary_style);
+      var styleMeta = getStyleMeta(currentStyle);
+      var styleChips = el("div", { className: "chip-grid", attrs: { role: "group", "aria-label": "Stile letterario" } });
+      LITERARY_STYLES.forEach(function (st) {
+        var active = currentStyle === st.id;
+        styleChips.appendChild(el("button", {
+          type: "button",
+          className: "chip" + (active ? " active" : ""),
+          text: st.label,
+          attrs: { "aria-pressed": String(active) },
+          onClick: function () {
+            handleUpdateStorySettings({ literary_style: st.id }, "Stile impostato su " + st.label + ".");
+          }
+        }));
+      });
+
+      var styleCardChildren = [
+        el("div", { className: "panel-heading" }, [
+          el("h3", { className: "panel-title", text: "Stile Letterario" })
+        ]),
+        styleChips,
+        el("p", { className: "help-note", text: styleMeta.hint })
+      ];
+
+      if (currentStyle === "personalizzato") {
+        var customPromptInput = el("textarea", {
+          id: "customStyleInput",
+          className: "textarea",
+          value: story.settings.custom_style_prompt || "",
+          placeholder: "Es. Prosa asciutta come un romanzo poliziesco italiano anni '70..."
+        });
+        styleCardChildren.push(el("div", { className: "field" }, [
+          el("label", { htmlFor: "customStyleInput", text: "Istruzione di stile personale" }),
+          customPromptInput,
+          el("button", {
+            type: "button",
+            className: "btn btn-xs btn-soft mt-sm",
+            text: "Salva stile personale",
+            onClick: function () {
+              handleUpdateStorySettings({ custom_style_prompt: customPromptInput.value }, "Istruzione di stile personale salvata.");
+            }
+          })
+        ]));
+      }
+      container.appendChild(el("section", { className: "panel-card" }, styleCardChildren));
+
+      // 3. Tu Interpreti
+      var personaSelect = el("select", {
+        id: "selectStoryUserPersona",
+        className: "select",
+        onChange: function (ev) {
+          handleSetStoryUserPersona(ev.currentTarget.value);
+        }
+      });
+      state.personas.forEach(function (p) {
+        personaSelect.appendChild(el("option", {
+          value: p.id,
+          text: p.name,
+          selected: p.id === story.user_persona_id
+        }));
+      });
+
+      container.appendChild(el("section", { className: "panel-card" }, [
+        el("div", { className: "panel-heading" }, [
+          el("h3", { className: "panel-title", text: "Tu Interpreti (Utente)" })
+        ]),
+        el("div", { className: "field" }, [personaSelect]),
+        el("p", {
+          className: "help-note",
+          text: "L'AI non scriverà mai azioni o parole al posto del tuo personaggio."
+        })
+      ]));
+
+      // 4. Personaggi AI in Scena (multi-personaggio)
+      var charChips = el("div", { className: "chip-grid" });
+      if (state.characters.length === 0) {
+        charChips.appendChild(el("span", { className: "help-note", text: "Nessun personaggio AI creato." }));
+      } else {
+        state.characters.forEach(function (c) {
+          var inScene = story.active_character_ids.indexOf(c.id) !== -1;
+          charChips.appendChild(el("button", {
+            type: "button",
+            className: "chip" + (inScene ? " active" : ""),
+            text: (inScene ? "✓ " : "+ ") + c.name.split(" ")[0],
+            attrs: { "aria-pressed": String(inScene) },
+            onClick: function () { handleToggleCharacterInStory(c.id); }
+          }));
+        });
+      }
+
+      container.appendChild(el("section", { className: "panel-card" }, [
+        el("div", { className: "panel-heading" }, [
+          el("h3", { className: "panel-title", text: "Personaggi AI in Scena" }),
+          el("span", { className: "help-note", text: story.active_character_ids.length + " attivi" })
+        ]),
+        charChips,
+        el("p", { className: "help-note", text: "Attiva uno o più personaggi per scene corali." })
+      ]));
+
+      // 5. Ritmo & Narrazione (POV, lunghezza, creatività)
+      var povSelect = el("select", {
+        id: "selectPov",
+        className: "select",
+        onChange: function (ev) { handleUpdateStorySettings({ pov: ev.currentTarget.value }, "Punto di vista aggiornato."); }
+      }, [
+        el("option", { value: "third_person", text: "Terza persona (romanzo)", selected: story.settings.pov === "third_person" }),
+        el("option", { value: "first_person", text: "Prima persona (io narrante)", selected: story.settings.pov === "first_person" })
+      ]);
+
+      var lenSelect = el("select", {
+        id: "selectLength",
+        className: "select",
+        onChange: function (ev) { handleUpdateStorySettings({ response_length: ev.currentTarget.value }, "Lunghezza risposte aggiornata."); }
+      }, [
+        el("option", { value: "short", text: "Breve e scattante", selected: story.settings.response_length === "short" }),
+        el("option", { value: "medium", text: "Equilibrata", selected: story.settings.response_length === "medium" }),
+        el("option", { value: "long", text: "Estesa / Letteraria", selected: story.settings.response_length === "long" })
+      ]);
+
+      var creatSelect = el("select", {
+        id: "selectCreativity",
+        className: "select",
+        onChange: function (ev) { handleUpdateStorySettings({ creativity: ev.currentTarget.value }, "Creatività aggiornata."); }
+      }, [
+        el("option", { value: "precise", text: "Coerente e fedele", selected: story.settings.creativity === "precise" }),
+        el("option", { value: "balanced", text: "Equilibrata", selected: story.settings.creativity === "balanced" }),
+        el("option", { value: "vivid", text: "Vivida e creativa", selected: story.settings.creativity === "vivid" })
+      ]);
+
+      container.appendChild(el("section", { className: "panel-card" }, [
+        el("div", { className: "panel-heading" }, [
+          el("h3", { className: "panel-title", text: "Ritmo & Narrazione" })
+        ]),
+        el("div", { className: "field" }, [
+          el("label", { htmlFor: "selectPov", text: "Punto di vista" }),
+          povSelect
+        ]),
+        el("div", { className: "field" }, [
+          el("label", { htmlFor: "selectLength", text: "Lunghezza risposte" }),
+          lenSelect
+        ]),
+        el("div", { className: "field" }, [
+          el("label", { htmlFor: "selectCreativity", text: "Creatività" }),
+          creatSelect
+        ])
+      ]));
+
+      // 6. Doppia AI Locale (Attore VRAM + Regista RAM) & Controllo Live
+      var hwInfo = (state.appInfo && state.appInfo.hardware) || {};
+      var dualAi = getDualAiState();
+      var actorStatus = dualAi.actor_status || "standby";
+      var directorStatus = state.directorEnabled ? (dualAi.director_status || "standby") : "disabled";
+      var actorModelObj = getActiveModelForRole("actor");
+      var directorModelObj = getActiveModelForRole("director");
+      var actorModelLabel = dualAi.actor_model_name || (actorModelObj && actorModelObj.name) || "Nessun modello attivo";
+      var directorModelLabel = dualAi.director_model_name || (directorModelObj && directorModelObj.name) || "Nessun modello attivo";
+      var actorVramEst = formatMemGb(dualAi.actor_vram_estimated_mb || (actorModelObj && actorModelObj.mem_estimated_mb));
+      var directorRamEst = formatMemGb(dualAi.director_ram_estimated_mb || (directorModelObj && directorModelObj.mem_estimated_mb));
+      var gpuSummary = (hwInfo.gpu_name ? hwInfo.gpu_name : (dualAi.actor_device || "GPU CUDA")) +
+        (hwInfo.vram_total_mb > 0 ? " · VRAM " + formatMemPair(hwInfo.vram_used_mb, hwInfo.vram_total_mb) : "");
+      var ramSummary = (hwInfo.ram_total_mb > 0 ? "RAM PC " + formatMemPair(hwInfo.ram_used_mb, hwInfo.ram_total_mb) : (dualAi.director_device || "CPU + RAM"));
+
+      var actorActionButtons = [];
+      if (actorStatus === "ready") {
+        actorActionButtons.push(el("button", {
+          type: "button",
+          className: "btn btn-xs btn-soft",
+          text: "↻ Riavvia",
+          onClick: function () { handleRestartAiRole("actor"); }
+        }));
+        actorActionButtons.push(el("button", {
+          type: "button",
+          className: "btn btn-xs btn-ghost",
+          text: "■ Ferma",
+          onClick: function () { handleStopAiRole("actor"); }
+        }));
+      } else if (actorStatus === "starting") {
+        actorActionButtons.push(el("button", {
+          type: "button",
+          className: "btn btn-xs",
+          text: "Avvio…",
+          disabled: true
+        }));
+        actorActionButtons.push(el("button", {
+          type: "button",
+          className: "btn btn-xs btn-ghost",
+          text: "■ Ferma",
+          onClick: function () { handleStopAiRole("actor"); }
+        }));
+      } else {
+        actorActionButtons.push(el("button", {
+          type: "button",
+          className: "btn btn-xs btn-primary",
+          text: "▶ Avvia Attore",
+          onClick: function () { handleStartAiRole("actor"); }
+        }));
+      }
+
+      var directorToggle = el("input", {
+        type: "checkbox",
+        id: "switchDirectorGlobal",
+        checked: state.directorEnabled,
+        attrs: { "aria-label": "Attiva o disattiva AI Regista in RAM" },
+        onChange: function (ev) { handleToggleDirectorGlobal(Boolean(ev.currentTarget.checked)); }
+      });
+
+      var directorActionButtons = [];
+      if (state.directorEnabled) {
+        if (directorStatus === "ready") {
+          directorActionButtons.push(el("button", {
+            type: "button",
+            className: "btn btn-xs btn-soft",
+            text: "↻ Riavvia",
+            onClick: function () { handleRestartAiRole("director"); }
+          }));
+          directorActionButtons.push(el("button", {
+            type: "button",
+            className: "btn btn-xs btn-ghost",
+            text: "■ Ferma",
+            onClick: function () { handleStopAiRole("director"); }
+          }));
+        } else if (directorStatus === "starting") {
+          directorActionButtons.push(el("button", {
+            type: "button",
+            className: "btn btn-xs",
+            text: "Avvio…",
+            disabled: true
+          }));
+          directorActionButtons.push(el("button", {
+            type: "button",
+            className: "btn btn-xs btn-ghost",
+            text: "■ Ferma",
+            onClick: function () { handleStopAiRole("director"); }
+          }));
+        } else {
+          directorActionButtons.push(el("button", {
+            type: "button",
+            className: "btn btn-xs btn-soft",
+            text: "▶ Avvia Regista",
+            onClick: function () { handleStartAiRole("director"); }
+          }));
+        }
+      }
+
+      var simSwitch = el("input", {
+        type: "checkbox",
+        id: "switchSimPanel",
+        checked: Boolean(state.simulationMode),
+        attrs: { "aria-label": "Modalità prova senza modelli (simulata)" },
+        onChange: function (ev) { handleToggleSimulationMode(Boolean(ev.currentTarget.checked)); }
+      });
+
+      container.appendChild(el("section", { className: "panel-card" }, [
+        el("div", { className: "panel-heading" }, [
+          el("h3", { className: "panel-title", text: "Doppia AI Locale" }),
+          el("span", {
+            className: statusPillClass(actorStatus),
+            text: actorStatus === "ready" ? "Attore Pronto" : formatAiStatusLabel(actorStatus)
+          })
+        ]),
+        el("div", { className: "ai-slot" }, [
+          el("div", { className: "ai-slot-top" }, [
+            el("span", { className: "ai-slot-name", text: "AI Attore (GPU VRAM)" }),
+            el("span", { className: statusDotClass(actorStatus), attrs: { "aria-hidden": "true" } })
+          ]),
+          el("span", { className: "ai-slot-device", text: gpuSummary }),
+          el("span", {
+            className: "ai-slot-phase",
+            text: "Modello: " + actorModelLabel + (actorVramEst ? " (~" + actorVramEst + " VRAM)" : "")
+          }),
+          el("div", { className: "ai-slot-actions" }, actorActionButtons)
+        ]),
+        el("div", { className: "ai-slot" }, [
+          el("div", { className: "switch-row" }, [
+            el("div", { className: "stack-sm" }, [
+              el("div", { className: "row-inline" }, [
+                el("span", { className: "ai-slot-name", text: "AI Regista (CPU + RAM)" }),
+                el("span", { className: statusDotClass(directorStatus), attrs: { "aria-hidden": "true" } })
+              ]),
+              el("span", { className: "ai-slot-device", text: ramSummary })
+            ]),
+            el("label", { className: "switch switch-compact" }, [
+              directorToggle,
+              el("span", { className: "switch-track" })
+            ])
+          ]),
+          el("span", {
+            className: "ai-slot-phase",
+            text: state.directorEnabled
+              ? ("Modello: " + directorModelLabel + (directorRamEst ? " (~" + directorRamEst + " RAM)" : ""))
+              : "Disattivata nelle preferenze locali"
+          }),
+          directorActionButtons.length > 0 ? el("div", { className: "ai-slot-actions" }, directorActionButtons) : null
+        ]),
+        el("label", { className: "checkbox-row" }, [
+          simSwitch,
+          doc.createTextNode("Modalità prova senza modelli (simulata)")
+        ]),
+        el("button", {
+          type: "button",
+          id: "btnQuickOpenModels",
+          className: "btn btn-sm btn-soft btn-block",
+          text: "Apri Gestore Modelli AI",
+          onClick: openModelsModal
+        })
+      ]));
+
+      // 7. Aspetto e Lettura (persistito su SQLite)
+      var currentTheme = state.preferences.theme === "light" ? "light" : "dark";
+      var currentFont = state.preferences.font_family === "sans" ? "sans" : "serif";
+      var uiFontSize = clampInt(state.preferences.font_size_px, FONT_SIZE_UI_MIN, FONT_SIZE_UI_MAX, 17);
+
+      container.appendChild(el("section", { className: "panel-card" }, [
+        el("div", { className: "panel-heading" }, [
+          el("h3", { className: "panel-title", text: "Aspetto e Lettura" })
+        ]),
+        el("div", { className: "control-row" }, [
+          el("span", { className: "control-label", text: "Tema" }),
+          el("div", { className: "segmented", attrs: { role: "group", "aria-label": "Tema" } }, [
+            el("button", {
+              type: "button",
+              className: "segmented-btn" + (currentTheme === "dark" ? " active" : ""),
+              text: "Scuro",
+              attrs: { "aria-pressed": String(currentTheme === "dark") },
+              onClick: function () { handleUpdatePreferences({ theme: "dark" }); }
+            }),
+            el("button", {
+              type: "button",
+              className: "segmented-btn" + (currentTheme === "light" ? " active" : ""),
+              text: "Chiaro",
+              attrs: { "aria-pressed": String(currentTheme === "light") },
+              onClick: function () { handleUpdatePreferences({ theme: "light" }); }
+            })
+          ])
+        ]),
+        el("div", { className: "control-row" }, [
+          el("span", { className: "control-label", text: "Carattere" }),
+          el("div", { className: "segmented", attrs: { role: "group", "aria-label": "Carattere" } }, [
+            el("button", {
+              type: "button",
+              className: "segmented-btn" + (currentFont === "serif" ? " active" : ""),
+              text: "Serif",
+              attrs: { "aria-pressed": String(currentFont === "serif") },
+              onClick: function () { handleUpdatePreferences({ font_family: "serif" }); }
+            }),
+            el("button", {
+              type: "button",
+              className: "segmented-btn" + (currentFont === "sans" ? " active" : ""),
+              text: "Sans",
+              attrs: { "aria-pressed": String(currentFont === "sans") },
+              onClick: function () { handleUpdatePreferences({ font_family: "sans" }); }
+            })
+          ])
+        ]),
+        el("div", { className: "control-row" }, [
+          el("span", { className: "control-label", text: "Dimensione testo" }),
+          el("div", { className: "font-size-stepper", attrs: { role: "group", "aria-label": "Dimensione testo" } }, [
+            el("button", {
+              type: "button",
+              className: "btn btn-xs",
+              text: "A-",
+              disabled: uiFontSize <= FONT_SIZE_UI_MIN,
+              onClick: function () { handleUpdatePreferences({ font_size_px: Math.max(FONT_SIZE_UI_MIN, uiFontSize - 1) }); }
+            }),
+            el("span", { className: "font-size-readout", text: (state.preferences.font_size_px || 17) + "px" }),
+            el("button", {
+              type: "button",
+              className: "btn btn-xs",
+              text: "A+",
+              disabled: uiFontSize >= FONT_SIZE_UI_MAX,
+              onClick: function () { handleUpdatePreferences({ font_size_px: Math.min(FONT_SIZE_UI_MAX, uiFontSize + 1) }); }
+            })
+          ])
+        ])
+      ]));
+      return;
+    }
+
+    // Tab Memoria & Lore
+    var summaryBox = el("textarea", {
+      id: "memorySummaryInput",
+      className: "textarea",
+      rows: 4,
+      value: (story.memory && story.memory.summary) || ""
+    });
+    var notesBox = el("textarea", {
+      id: "memoryNotesInput",
+      className: "textarea",
+      rows: 2,
+      value: (story.memory && story.memory.director_notes) || ""
+    });
+    var lockCheck = el("input", {
+      type: "checkbox",
+      id: "memoryLockCheck",
+      checked: Boolean(story.memory && story.memory.locked_by_user)
+    });
+
+    container.appendChild(el("section", { className: "panel-card" }, [
+      el("div", { className: "panel-heading" }, [
+        el("h3", { className: "panel-title", text: "Memoria Automatica (Regista)" })
+      ]),
+      el("p", {
+        className: "help-note",
+        text: "Il riassunto viene aggiornato dopo ogni turno quando l'AI Regista è attiva. Puoi modificarlo o bloccarlo in qualsiasi momento."
+      }),
+      el("div", { className: "field" }, [
+        el("label", { htmlFor: "memorySummaryInput", text: "Riassunto degli eventi" }),
+        summaryBox
+      ]),
+      el("div", { className: "field" }, [
+        el("label", { htmlFor: "memoryNotesInput", text: "Appunti di regia" }),
+        notesBox
+      ]),
+      el("label", { className: "checkbox-row" }, [
+        lockCheck,
+        doc.createTextNode("Blocca modifiche automatiche del Regista")
+      ]),
+      el("button", {
+        type: "button",
+        className: "btn btn-sm btn-primary",
+        text: "Salva Memoria",
+        onClick: function () {
+          handleSaveMemory(summaryBox.value, notesBox.value, lockCheck.checked);
+        }
+      })
+    ]));
+
+    container.appendChild(el("div", { className: "panel-heading" }, [
+      el("h3", { className: "panel-title", text: "Lorebook (Mondo & Oggetti)" }),
+      el("button", {
+        type: "button",
+        className: "btn btn-xs btn-primary",
+        text: "+ Voce",
+        onClick: function () { openLoreModal(null); }
+      })
+    ]));
+
+    var loreStack = el("div", { className: "list-stack" });
+    var loreEntries = Array.isArray(story.lorebook) ? story.lorebook : [];
+    if (loreEntries.length === 0) {
+      loreStack.appendChild(el("p", {
+        className: "help-note",
+        text: "Nessuna voce nel Lorebook per questa storia. Aggiungi luoghi, oggetti o segreti importanti."
+      }));
+    } else {
+      loreEntries.forEach(function (entry) {
+        var toggleCb = el("input", {
+          type: "checkbox",
+          checked: Boolean(entry.enabled),
+          attrs: { "aria-label": "Attiva o disattiva " + entry.title },
+          onChange: function (ev) {
+            handleToggleLoreEntry(entry, Boolean(ev.currentTarget.checked));
+          }
+        });
+
+        var chips = el("div", { className: "chip-grid" });
+        if (entry.always_active) {
+          chips.appendChild(el("span", { className: "pill pill-sm pill-accent", text: "Sempre attiva" }));
+        }
+        (entry.keywords || []).forEach(function (kw) {
+          chips.appendChild(el("span", { className: "pill pill-sm", text: kw }));
+        });
+
+        loreStack.appendChild(el("div", { className: "panel-card" }, [
+          el("div", { className: "list-item-row" }, [
+            el("span", { className: "list-item-title", text: entry.title }),
+            el("label", { className: "switch switch-compact" }, [
+              toggleCb,
+              el("span", { className: "switch-track" })
+            ])
+          ]),
+          chips.childNodes.length > 0 ? chips : null,
+          el("p", { className: "help-note", text: entry.content }),
+          el("div", { className: "row-wrap" }, [
+            el("button", {
+              type: "button",
+              className: "btn btn-xs btn-ghost",
+              text: "Modifica",
+              onClick: function () { openLoreModal(entry); }
+            }),
+            el("button", {
+              type: "button",
+              className: "btn btn-xs btn-ghost",
+              text: "Elimina",
+              onClick: function () { handleDeleteLoreEntry(entry.id); }
+            })
+          ])
+        ]));
+      });
+    }
+    container.appendChild(loreStack);
+  }
+
+  /* ========================================================================
+     Azioni Backend IPC (Storie, Messaggi, Cast, Memoria, Lorebook, Preferenze)
+     ======================================================================== */
+  async function selectStory(storyId) {
+    try {
+      var loaded = await api().getStory(storyId);
+      state.activeStoryId = loaded.id;
+      state.activeStory = loaded;
+      state.composerTargetCharId = "";
+      replaceStoryInList(loaded);
+      state.editingMsgId = null;
+      state.preferences = await api().updatePreferences({ active_story_id: loaded.id });
+      closeDrawers();
+      renderAll();
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleUpdatePreferences(patch) {
+    try {
+      state.preferences = await api().updatePreferences(patch);
+      applyVisualPreferences();
+      renderRightPanel();
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleToggleDirectorGlobal(enabled) {
+    try {
+      var nextVal = await api().setDirectorEnabled(enabled);
+      state.directorEnabled = Boolean(nextVal);
+      if (state.activeStoryId) {
+        var updatedStory = await api().updateStorySettings(state.activeStoryId, { director_enabled: state.directorEnabled });
+        replaceStoryInList(updatedStory);
+      }
+      state.appInfo = await api().getAppInfo();
+      renderAll();
+      showToast(state.directorEnabled ? "AI Regista in RAM attivata." : "AI Regista in RAM disattivata.");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+      renderRightPanel();
+    }
+  }
+
+  async function handleUpdateStorySettings(patch, toastMessage) {
+    if (!state.activeStoryId) {
+      return;
+    }
+    try {
+      var updated = await api().updateStorySettings(state.activeStoryId, patch);
+      replaceStoryInList(updated);
+      renderAll();
+      if (toastMessage) {
+        showToast(toastMessage);
+      }
+    } catch (err) {
+      showToast(getErrorMessage(err));
+      renderAll();
+    }
+  }
+
+  async function handleSetStoryUserPersona(personaId) {
+    await handleUpdateStorySettings({ user_persona_id: personaId }, "Personaggio utente della storia aggiornato.");
+  }
+
+  async function handleSetDefaultPersona(personaId) {
+    try {
+      await api().setDefaultPersona(personaId);
+      state.personas = await api().listPersonas();
+      renderAll();
+      showToast("Personaggio predefinito aggiornato.");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleToggleCharacterInStory(charId) {
+    var story = getActiveStory();
+    if (!story) {
+      return;
+    }
+    var next = (story.active_character_ids || []).slice();
+    var idx = next.indexOf(charId);
+    if (idx >= 0) {
+      if (next.length <= 1) {
+        showToast("Mantieni almeno un personaggio AI in scena oppure aggiungine un altro prima di rimuoverlo.");
+        return;
+      }
+      next.splice(idx, 1);
+    } else {
+      next.push(charId);
+    }
+    await handleUpdateStorySettings({ active_character_ids: next }, "Personaggi AI in scena aggiornati.");
+  }
+
+  function isActorNotReadyError(err, code) {
+    if (code === "ACTOR_NOT_READY") {
+      return true;
+    }
+    if (err && err.code === "ACTOR_NOT_READY") {
+      return true;
+    }
+    var msg = getErrorMessage(err);
+    return msg.indexOf("ACTOR_NOT_READY") !== -1;
+  }
+
+  function handleToggleSimulationMode(enabled) {
+    state.simulationMode = Boolean(enabled);
+    saveSimulationPreference(state.simulationMode);
+    if (state.simulationMode) {
+      state.actorNeedsSetupAlert = false;
+    }
+    renderCenterStage();
+    renderRightPanel();
+    showToast(
+      state.simulationMode
+        ? "Modalità prova simulata attiva: puoi dialogare anche senza modelli .gguf."
+        : "Modalità prova simulata disattivata: verrà usata l'AI locale reale."
+    );
+  }
+
+  async function refreshAiRuntimeAndCatalog() {
+    if (!api()) {
+      return;
+    }
+    var jobs = [api().getAppInfo()];
+    if (typeof api().getRuntimeStatus === "function") {
+      jobs.push(api().getRuntimeStatus().catch(function () { return state.runtimeStatus; }));
+    }
+    if (typeof api().listModelsCatalog === "function") {
+      jobs.push(api().listModelsCatalog().catch(function () { return state.models; }));
+    }
+    var res = await Promise.all(jobs);
+    if (res[0]) {
+      state.appInfo = res[0];
+    }
+    if (res.length > 1 && res[1]) {
+      state.runtimeStatus = res[1];
+    }
+    if (res.length > 2 && Array.isArray(res[2])) {
+      state.models = res[2];
+    }
+  }
+
+  async function handleStartAiRole(role) {
+    try {
+      await api().startAiRole(role);
+      await refreshAiRuntimeAndCatalog();
+      renderAll();
+      if (isModalOpen("modalModels")) {
+        renderModelsModalSections();
+      }
+      showToast(role === "director" ? "AI Regista (RAM) avviata e pronta." : "AI Attore (GPU VRAM) avviata e pronta.");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleStopAiRole(role) {
+    try {
+      await api().stopAiRole(role);
+      await refreshAiRuntimeAndCatalog();
+      renderAll();
+      if (isModalOpen("modalModels")) {
+        renderModelsModalSections();
+      }
+      showToast(role === "director" ? "AI Regista (RAM) fermata." : "AI Attore (GPU VRAM) fermata.");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleRestartAiRole(role) {
+    try {
+      await api().stopAiRole(role);
+      await api().startAiRole(role);
+      await refreshAiRuntimeAndCatalog();
+      renderAll();
+      if (isModalOpen("modalModels")) {
+        renderModelsModalSections();
+      }
+      showToast(role === "director" ? "AI Regista (RAM) riavviata." : "AI Attore (GPU VRAM) riavviata.");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  function scrollNarrativeToBottomIfNear(forceScroll) {
+    var scroller = byId("narrativeScroll");
+    if (!scroller) {
+      return;
+    }
+    if (forceScroll || (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 150)) {
+      scroller.scrollTop = scroller.scrollHeight;
+    }
+  }
+
+  function applyStreamingTokenToDom(messageId, fullText) {
+    var container = byId("narrativeContainer");
+    if (!container) {
+      return false;
+    }
+    var articles = container.children;
+    for (var i = 0; i < articles.length; i += 1) {
+      if (articles[i].getAttribute("data-msg-id") === messageId) {
+        var bodyEl = articles[i].querySelector(".msg-body-flow");
+        if (bodyEl) {
+          renderNarrativeTokens(bodyEl, fullText);
+          scrollNarrativeToBottomIfNear(false);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  async function handleAiFirstMove() {
+    if (state.isBusy || state.streaming) {
+      return;
+    }
+    var story = getActiveStory();
+    if (!story) {
+      return;
+    }
+    if (Array.isArray(story.messages) && story.messages.length > 0) {
+      return;
+    }
+
+    var activeChars = (story.active_character_ids || [])
+      .map(getCharacterById)
+      .filter(Boolean);
+    if (activeChars.length === 0) {
+      showToast("Seleziona almeno un personaggio AI in scena prima di cedere la prima mossa.");
+      return;
+    }
+
+    var actorReady = isActorReady();
+    var useSim = Boolean(state.simulationMode);
+    if (!actorReady && !useSim) {
+      state.actorNeedsSetupAlert = true;
+      renderCenterStage();
+      showToast("L'AI Attore non è ancora pronta: apri «Modelli AI» o attiva «Prova simulata».");
+      return;
+    }
+
+    var targetCharId = state.composerTargetCharId || null;
+    state.actorNeedsSetupAlert = false;
+    state.isBusy = true;
+    state.streamCompleted = false;
+    state.pendingSendDraft = null;
+    state.pendingRegenMessageId = null;
+    renderCenterStage();
+
+    try {
+      var res = await api().startStoryWithAi(story.id, targetCharId, useSim);
+      if (res && res.story && Array.isArray(res.story.messages)) {
+        var nextStory = res.story;
+        var streamTargetId = res.message_id || (state.streaming && state.streaming.messageId);
+        if (state.streaming && state.streaming.storyId === nextStory.id && streamTargetId) {
+          var liveText = state.streaming.text;
+          var placeholder = nextStory.messages.find(function (m) { return m.id === streamTargetId; });
+          if (placeholder && Array.isArray(placeholder.variants) && liveText) {
+            var pvIdx = clampInt(placeholder.active_variant, 0, Math.max(0, placeholder.variants.length - 1), 0);
+            placeholder.variants[pvIdx] = liveText;
+          }
+        }
+        replaceStoryInList(nextStory);
+        state.activeStory = nextStory;
+        if (state.streamCompleted && !state.streaming) {
+          state.isBusy = false;
+          state.stories = await api().listStories();
+          renderCenterStage();
+          renderLeftPanel();
+        } else {
+          renderCenterStage();
+        }
+        scrollNarrativeToBottomIfNear(true);
+      }
+    } catch (err) {
+      state.isBusy = false;
+      state.streaming = null;
+      if (isActorNotReadyError(err)) {
+        state.actorNeedsSetupAlert = true;
+        renderCenterStage();
+        showToast("L'AI Attore non è ancora pronta: apri «Modelli AI» o attiva «Prova simulata».");
+        return;
+      }
+      renderCenterStage();
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleSendMessage() {
+    if (state.isBusy || state.streaming) {
+      return;
+    }
+    var story = getActiveStory();
+    if (!story) {
+      return;
+    }
+    var input = byId("composerInput");
+    if (!input) {
+      return;
+    }
+    var content = input.value.trim();
+    if (!content) {
+      showToast("Scrivi un'azione o una battuta prima di inviare.");
+      return;
+    }
+
+    var actorReady = isActorReady();
+    var useSim = Boolean(state.simulationMode);
+    if (!actorReady && !useSim) {
+      state.actorNeedsSetupAlert = true;
+      renderCenterStage();
+      showToast("L'AI Attore non è ancora pronta: apri «Modelli AI» o attiva «Prova simulata».");
+      return;
+    }
+
+    var userPersonaSelect = byId("userPersonaSelect");
+    var targetSelect = byId("speakerTargetSelect");
+    var userPersonaId = userPersonaSelect && userPersonaSelect.value ? userPersonaSelect.value : story.user_persona_id;
+    var targetCharId = state.composerTargetCharId || (targetSelect && targetSelect.value ? targetSelect.value : null);
+
+    var prevDraft = input.value;
+    state.actorNeedsSetupAlert = false;
+    state.isBusy = true;
+    state.streamCompleted = false;
+    state.pendingSendDraft = prevDraft;
+    state.pendingRegenMessageId = null;
+    input.value = "";
+    renderCenterStage();
+
+    var payload = {
+      content: content,
+      user_persona_id: userPersonaId,
+      target_character_id: targetCharId,
+      use_simulation: useSim
+    };
+
+    try {
+      var res;
+      if (actorReady || !api().isTauriRuntime()) {
+        res = await api().sendChatMessage(story.id, payload);
+      } else {
+        try {
+          res = await api().sendChatMessage(story.id, payload);
+        } catch (simFallbackErr) {
+          if (isActorNotReadyError(simFallbackErr)) {
+            res = await api().sendSimulatedMessage(story.id, payload);
+          } else {
+            throw simFallbackErr;
+          }
+        }
+      }
+
+      if (res && res.story && Array.isArray(res.story.messages)) {
+        var nextStory = res.story;
+        var streamTargetId = res.message_id || (state.streaming && state.streaming.messageId);
+        if (state.streaming && state.streaming.storyId === nextStory.id && streamTargetId) {
+          var liveText = state.streaming.text;
+          var placeholder = nextStory.messages.find(function (m) { return m.id === streamTargetId; });
+          if (placeholder && Array.isArray(placeholder.variants) && liveText) {
+            var pvIdx = clampInt(placeholder.active_variant, 0, Math.max(0, placeholder.variants.length - 1), 0);
+            placeholder.variants[pvIdx] = liveText;
+          }
+        }
+        replaceStoryInList(nextStory);
+        state.activeStory = nextStory;
+        if (state.streamCompleted && !state.streaming) {
+          state.isBusy = false;
+          state.stories = await api().listStories();
+          renderCenterStage();
+          renderLeftPanel();
+        } else {
+          renderCenterStage();
+        }
+        scrollNarrativeToBottomIfNear(true);
+      } else if (res && Array.isArray(res.messages)) {
+        if (!state.streaming && !state.streamCompleted) {
+          var lastMsg = res.messages[res.messages.length - 1];
+          if (lastMsg && lastMsg.role === "assistant") {
+            replaceStoryInList(res);
+            state.stories = await api().listStories();
+            state.isBusy = false;
+            state.pendingSendDraft = null;
+            renderAll();
+            scrollNarrativeToBottomIfNear(true);
+            return;
+          }
+        }
+      }
+      state.pendingSendDraft = null;
+    } catch (err) {
+      var draftToRestore = state.pendingSendDraft;
+      state.isBusy = false;
+      state.streaming = null;
+      state.pendingSendDraft = null;
+      if (isActorNotReadyError(err)) {
+        state.actorNeedsSetupAlert = true;
+        if (draftToRestore && !input.value) {
+          input.value = draftToRestore;
+        }
+        renderCenterStage();
+        showToast("L'AI Attore non è ancora pronta: configura un modello in «Modelli AI».");
+        return;
+      }
+      if (draftToRestore && !input.value) {
+        input.value = draftToRestore;
+      }
+      renderCenterStage();
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleRegenerateMessage(messageId) {
+    if (state.isBusy || state.streaming || !state.activeStoryId) {
+      return;
+    }
+    var actorReady = isActorReady();
+    var useSim = Boolean(state.simulationMode);
+    if (!actorReady && !useSim) {
+      state.actorNeedsSetupAlert = true;
+      renderCenterStage();
+      showToast("L'AI Attore non è ancora pronta: apri «Modelli AI» o attiva «Prova simulata».");
+      return;
+    }
+
+    state.isBusy = true;
+    state.streamCompleted = false;
+    state.pendingRegenMessageId = messageId;
+    renderCenterStage();
+
+    try {
+      var regenRes;
+      if (actorReady || !api().isTauriRuntime()) {
+        regenRes = await api().regenerateChatVariant(state.activeStoryId, messageId, useSim);
+      } else {
+        try {
+          regenRes = await api().regenerateChatVariant(state.activeStoryId, messageId, true);
+        } catch (simFallbackErr) {
+          if (isActorNotReadyError(simFallbackErr)) {
+            regenRes = await api().regenerateSimulatedVariant(state.activeStoryId, messageId);
+          } else {
+            throw simFallbackErr;
+          }
+        }
+      }
+
+      var resolvedMsg = (regenRes && regenRes.message) ? regenRes.message : (regenRes && Array.isArray(regenRes.variants) ? regenRes : null);
+      if (resolvedMsg && resolvedMsg.id) {
+        var story = getActiveStory();
+        if (story && Array.isArray(story.messages)) {
+          var idx = story.messages.findIndex(function (m) { return m.id === messageId; });
+          if (idx >= 0) {
+            if (state.streaming && state.streaming.messageId === messageId && state.streaming.text) {
+              var rvIdx = clampInt(resolvedMsg.active_variant, 0, Math.max(0, (resolvedMsg.variants || []).length - 1), 0);
+              resolvedMsg.variants[rvIdx] = state.streaming.text;
+            }
+            story.messages[idx] = resolvedMsg;
+          }
+        }
+        if (state.streamCompleted && !state.streaming) {
+          state.isBusy = false;
+          state.pendingRegenMessageId = null;
+          renderCenterStage();
+        } else if (!state.streaming && !state.streamCompleted) {
+          var variants = Array.isArray(resolvedMsg.variants) ? resolvedMsg.variants : [];
+          var activeText = variants[resolvedMsg.active_variant || 0] || "";
+          if (activeText) {
+            state.isBusy = false;
+            state.pendingRegenMessageId = null;
+            renderCenterStage();
+            showToast("Nuova variante salvata: usa ‹ › per confrontarle.");
+          }
+        } else {
+          renderCenterStage();
+        }
+      }
+    } catch (err) {
+      state.isBusy = false;
+      state.streaming = null;
+      state.pendingRegenMessageId = null;
+      if (isActorNotReadyError(err)) {
+        state.actorNeedsSetupAlert = true;
+      }
+      renderCenterStage();
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleStopGeneration() {
+    if (!state.activeStoryId || (!state.isBusy && !state.streaming)) {
+      return;
+    }
+    if (state.streaming) {
+      state.streaming.stoppedRequested = true;
+      renderCenterStage();
+    }
+    try {
+      await api().stopGeneration(state.activeStoryId);
+    } catch (err) {
+      state.isBusy = false;
+      state.streaming = null;
+      renderCenterStage();
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleSaveEditMessage(messageId, newContent) {
+    if (!state.activeStoryId) {
+      return;
+    }
+    try {
+      var updatedMsg = await api().editMessage(state.activeStoryId, messageId, newContent);
+      var story = getActiveStory();
+      if (story && Array.isArray(story.messages)) {
+        var idx = story.messages.findIndex(function (m) { return m.id === messageId; });
+        if (idx >= 0) {
+          story.messages[idx] = updatedMsg;
+        }
+      }
+      state.editingMsgId = null;
+      renderCenterStage();
+      showToast("Messaggio modificato e salvato.");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleChangeVariant(messageId, variantIndex) {
+    if (!state.activeStoryId) {
+      return;
+    }
+    try {
+      var updatedMsg = await api().setMessageVariant(state.activeStoryId, messageId, variantIndex);
+      var story = getActiveStory();
+      if (story && Array.isArray(story.messages)) {
+        var idx = story.messages.findIndex(function (m) { return m.id === messageId; });
+        if (idx >= 0) {
+          story.messages[idx] = updatedMsg;
+        }
+      }
+      renderCenterStage();
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  function handleRequestRewind(story, msgId, msgIndex) {
+    var toRemove = (story.messages ? story.messages.length : 0) - 1 - msgIndex;
+    if (toRemove <= 0) {
+      showToast("Questo è già l'ultimo messaggio della storia.");
+      return;
+    }
+    openConfirmModal(
+      "Torna a questo punto",
+      "Vuoi riportare la storia a questo messaggio? Verranno eliminati definitivamente gli ultimi " + toRemove + " turni successivi.",
+      "Ripristina questo punto",
+      async function () {
+        var updated = await api().rewindStory(story.id, msgId);
+        replaceStoryInList(updated);
+        state.stories = await api().listStories();
+        renderAll();
+        showToast("Storia riportata al punto scelto.");
+      }
+    );
+  }
+
+  async function handleSaveMemory(summary, directorNotes, lockedByUser) {
+    if (!state.activeStoryId) {
+      return;
+    }
+    try {
+      var mem = await api().updateMemory(state.activeStoryId, {
+        summary: summary,
+        director_notes: directorNotes,
+        locked_by_user: Boolean(lockedByUser)
+      });
+      var story = getActiveStory();
+      if (story) {
+        story.memory = mem;
+      }
+      renderRightPanel();
+      showToast("Memoria e appunti di regia salvati.");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleToggleLoreEntry(entry, enabled) {
+    if (!state.activeStoryId) {
+      return;
+    }
+    try {
+      var updated = await api().updateLorebookEntry(state.activeStoryId, entry.id, {
+        title: entry.title,
+        keywords: entry.keywords || [],
+        content: entry.content || "",
+        enabled: Boolean(enabled),
+        always_active: Boolean(entry.always_active)
+      });
+      var story = getActiveStory();
+      if (story && Array.isArray(story.lorebook)) {
+        var idx = story.lorebook.findIndex(function (e) { return e.id === entry.id; });
+        if (idx >= 0) {
+          story.lorebook[idx] = updated;
+        }
+      }
+      showToast(enabled ? "Voce Lorebook attivata." : "Voce Lorebook disattivata.");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+      renderRightPanel();
+    }
+  }
+
+  async function handleDeleteLoreEntry(entryId) {
+    if (!state.activeStoryId) {
+      return;
+    }
+    try {
+      await api().deleteLorebookEntry(state.activeStoryId, entryId);
+      var story = getActiveStory();
+      if (story && Array.isArray(story.lorebook)) {
+        story.lorebook = story.lorebook.filter(function (e) { return e.id !== entryId; });
+      }
+      renderRightPanel();
+      showToast("Voce Lorebook eliminata.");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleStartStoryFromScenario(scenario) {
+    try {
+      var defPersona = getDefaultPersona();
+      var created = await api().createStory({
+        title: scenario.title,
+        scenario_id: scenario.id,
+        user_persona_id: defPersona ? defPersona.id : null,
+        active_character_ids: Array.isArray(scenario.recommended_character_ids) ? scenario.recommended_character_ids : []
+      });
+      state.stories = await api().listStories();
+      state.activeStoryId = created.id;
+      state.activeStory = created;
+      state.composerTargetCharId = "";
+      state.preferences = await api().updatePreferences({ active_story_id: created.id });
+      closeDrawers();
+      renderAll();
+      showToast("Nuova storia avviata in «" + scenario.title + "».");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  function confirmDeleteStory(story) {
+    if (state.stories.length <= 1) {
+      showToast("Impossibile eliminare l'ultima storia rimasta.");
+      return;
+    }
+    openConfirmModal(
+      "Elimina storia",
+      "Vuoi eliminare definitivamente la storia «" + story.title + "» e tutti i suoi messaggi?",
+      "Elimina storia",
+      async function () {
+        await api().deleteStory(story.id);
+        state.stories = await api().listStories();
+        if (state.activeStoryId === story.id) {
+          state.activeStoryId = state.stories[0] ? state.stories[0].id : null;
+          state.activeStory = state.stories[0] ? await api().getStory(state.activeStoryId) : null;
+          if (state.activeStoryId) {
+            state.preferences = await api().updatePreferences({ active_story_id: state.activeStoryId });
+          }
+        }
+        renderAll();
+        showToast("Storia eliminata.");
+      }
+    );
+  }
+
+  function confirmDeletePersona(persona) {
+    if (state.personas.length <= 1) {
+      showToast("Devi mantenere almeno un personaggio utente.");
+      return;
+    }
+    openConfirmModal(
+      "Elimina personaggio utente",
+      "Vuoi eliminare «" + persona.name + "»? Le storie che lo usavano passeranno al profilo predefinito.",
+      "Elimina profilo",
+      async function () {
+        await api().deletePersona(persona.id);
+        state.personas = await api().listPersonas();
+        state.stories = await api().listStories();
+        if (state.activeStoryId) {
+          state.activeStory = await api().getStory(state.activeStoryId);
+        }
+        renderAll();
+        showToast("Profilo utente «" + persona.name + "» eliminato.");
+      }
+    );
+  }
+
+  function confirmDeleteCharacter(character) {
+    openConfirmModal(
+      "Elimina personaggio AI",
+      "Vuoi eliminare «" + character.name + "»? Verrà rimosso dai cast attivi delle storie e dagli scenari.",
+      "Elimina personaggio",
+      async function () {
+        await api().deleteCharacter(character.id);
+        state.characters = await api().listCharacters();
+        state.scenarios = await api().listScenarios();
+        state.stories = await api().listStories();
+        if (state.activeStoryId) {
+          state.activeStory = await api().getStory(state.activeStoryId);
+        }
+        renderAll();
+        showToast("Personaggio «" + character.name + "» eliminato.");
+      }
+    );
+  }
+
+  function confirmDeleteScenario(scenario) {
+    openConfirmModal(
+      "Elimina scenario",
+      "Vuoi eliminare lo scenario «" + scenario.title + "»? Le storie già create resteranno intatte.",
+      "Elimina scenario",
+      async function () {
+        await api().deleteScenario(scenario.id);
+        state.scenarios = await api().listScenarios();
+        if (state.activeStoryId) {
+          state.activeStory = await api().getStory(state.activeStoryId);
+        }
+        renderAll();
+        showToast("Scenario «" + scenario.title + "» eliminato.");
+      }
+    );
+  }
+
+  /* ========================================================================
+     Modali Editor CRUD (Storia, Personaggio AI, Persona Utente, Scenario, Lore)
+     ======================================================================== */
+  function openNewStoryModal() {
+    var defaultPersona = getDefaultPersona();
+    var titleInput = el("input", {
+      id: "fStoryTitle",
+      className: "input",
+      required: true,
+      placeholder: "Es. Lettere dal Faro di Trieste"
+    });
+
+    var personaSelect = el("select", { id: "fStoryUserPersona", className: "select" });
+    state.personas.forEach(function (p) {
+      personaSelect.appendChild(el("option", {
+        value: p.id,
+        text: p.name + (p.role_summary ? " — " + p.role_summary : ""),
+        selected: defaultPersona && p.id === defaultPersona.id
+      }));
+    });
+
+    var scenSelect = el("select", { id: "fStoryScenario", className: "select" });
+    scenSelect.appendChild(el("option", { value: "", text: "Nessuno scenario (scena libera)" }));
+    state.scenarios.forEach(function (sc) {
+      scenSelect.appendChild(el("option", { value: sc.id, text: sc.title }));
+    });
+
+    var charChecks = [];
+    var charList = el("div", { className: "list-stack" });
+    if (state.characters.length === 0) {
+      charList.appendChild(el("p", {
+        className: "help-note",
+        text: "Nessun personaggio AI ancora presente: potrai crearne uno dopo."
+      }));
+    } else {
+      state.characters.forEach(function (c, idx) {
+        var cb = el("input", {
+          type: "checkbox",
+          name: "fStoryChars",
+          value: c.id,
+          checked: idx === 0
+        });
+        charChecks.push(cb);
+        charList.appendChild(el("label", { className: "checkbox-row" }, [
+          cb,
+          doc.createTextNode(c.name + (c.subtitle ? " (" + c.subtitle + ")" : ""))
+        ]));
+      });
+    }
+
+    openDynamicEditor(
+      "Nuova Storia",
+      function (body) {
+        body.appendChild(el("div", { className: "field" }, [
+          el("label", { htmlFor: "fStoryTitle", text: "Titolo della storia" }),
+          titleInput
+        ]));
+        body.appendChild(el("div", { className: "field" }, [
+          el("label", { htmlFor: "fStoryUserPersona", text: "Chi interpreti tu (Tuo Personaggio)" }),
+          personaSelect
+        ]));
+        body.appendChild(el("div", { className: "field" }, [
+          el("label", { htmlFor: "fStoryScenario", text: "Scenario iniziale" }),
+          scenSelect
+        ]));
+        body.appendChild(el("div", { className: "field" }, [
+          el("label", { text: "Personaggi AI iniziali in scena" }),
+          charList
+        ]));
+      },
+      async function () {
+        var selectedChars = charChecks
+          .filter(function (cb) { return cb.checked; })
+          .map(function (cb) { return cb.value; });
+        var created = await api().createStory({
+          title: titleInput.value.trim(),
+          scenario_id: scenSelect.value || null,
+          user_persona_id: personaSelect.value || null,
+          active_character_ids: selectedChars
+        });
+        state.stories = await api().listStories();
+        state.activeStoryId = created.id;
+        state.activeStory = created;
+        state.composerTargetCharId = "";
+        state.preferences = await api().updatePreferences({ active_story_id: created.id });
+        closeDrawers();
+        renderAll();
+        showToast("Storia «" + created.title + "» creata.");
+      },
+      null
+    );
+  }
+
+  function openCharacterModal(existing) {
+    var ch = existing || {
+      name: "", subtitle: "", appearance: "", personality: "",
+      speech_style: "", boundaries: "", opening_message: "", tags: []
+    };
+
+    var fName = el("input", { id: "fCharName", className: "input", required: true, value: ch.name || "", placeholder: "Es. Beatrice Rinaldi" });
+    var fSub = el("input", { id: "fCharSub", className: "input", value: ch.subtitle || "", placeholder: "Es. Pittrice solitaria" });
+    var fApp = el("textarea", { id: "fCharApp", className: "textarea", value: ch.appearance || "" });
+    var fPers = el("textarea", { id: "fCharPers", className: "textarea", value: ch.personality || "" });
+    var fSpeech = el("input", { id: "fCharSpeech", className: "input", value: ch.speech_style || "", placeholder: "Es. Italiano raffinato, pause calcolate" });
+    var fBound = el("input", { id: "fCharBound", className: "input", value: ch.boundaries || "", placeholder: "Es. Coerenza psicologica, consenso esplicito" });
+    var fOpen = el("textarea", { id: "fCharOpen", className: "textarea", value: ch.opening_message || "", placeholder: "*Azione* «Prima battuta...»" });
+    var fTags = el("input", { id: "fCharTags", className: "input", value: (ch.tags || []).join(", "), placeholder: "Gotico, Mistero, Venezia" });
+
+    openDynamicEditor(
+      existing ? ("Modifica — " + existing.name) : "Nuovo Personaggio AI",
+      function (body) {
+        body.appendChild(el("div", { className: "two-col-form" }, [
+          el("div", { className: "field" }, [el("label", { htmlFor: "fCharName", text: "Nome" }), fName]),
+          el("div", { className: "field" }, [el("label", { htmlFor: "fCharSub", text: "Ruolo breve" }), fSub])
+        ]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fCharApp", text: "Aspetto fisico" }), fApp]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fCharPers", text: "Personalità" }), fPers]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fCharSpeech", text: "Modo di parlare" }), fSpeech]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fCharBound", text: "Confini e preferenze (paletti)" }), fBound]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fCharOpen", text: "Messaggio iniziale" }), fOpen]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fCharTags", text: "Etichette (separate da virgola)" }), fTags]));
+      },
+      async function () {
+        var tags = fTags.value.split(",").map(function (t) { return t.trim(); }).filter(Boolean);
+        var payload = {
+          name: fName.value.trim(),
+          subtitle: fSub.value.trim(),
+          appearance: fApp.value.trim(),
+          personality: fPers.value.trim(),
+          speech_style: fSpeech.value.trim(),
+          boundaries: fBound.value.trim(),
+          opening_message: fOpen.value.trim(),
+          tags: tags,
+          avatar_accent: existing ? existing.avatar_accent : null
+        };
+        if (existing) {
+          await api().updateCharacter(existing.id, payload);
+        } else {
+          await api().createCharacter(payload);
+        }
+        state.characters = await api().listCharacters();
+        if (state.activeStoryId) {
+          state.activeStory = await api().getStory(state.activeStoryId);
+        }
+        renderAll();
+        showToast(existing ? "Scheda personaggio aggiornata." : "Nuovo personaggio AI salvato.");
+      },
+      existing ? {
+        label: "Elimina personaggio",
+        onDelete: function () {
+          closeModal("modalEditor");
+          confirmDeleteCharacter(existing);
+        }
+      } : null
+    );
+  }
+
+  function openPersonaModal(existing) {
+    var p = existing || {
+      name: "", role_summary: "", appearance: "",
+      notes: "L'AI non deve mai parlare o agire al posto di questo personaggio.",
+      is_default: false
+    };
+
+    var fName = el("input", { id: "fPersName", className: "input", required: true, value: p.name || "", placeholder: "Es. Marco Bellavista" });
+    var fRole = el("textarea", { id: "fPersRole", className: "textarea", value: p.role_summary || "", placeholder: "Es. Investigatore privato rientrato in città..." });
+    var fApp = el("textarea", { id: "fPersApp", className: "textarea", value: p.appearance || "" });
+    var fNotes = el("input", { id: "fPersNotes", className: "input", value: p.notes || "" });
+    var fDefault = el("input", { type: "checkbox", id: "fPersDefault", checked: Boolean(p.is_default) });
+
+    openDynamicEditor(
+      existing ? ("Modifica Profilo — " + existing.name) : "Nuovo Tuo Personaggio (Utente)",
+      function (body) {
+        body.appendChild(el("p", {
+          className: "help-note",
+          text: "Puoi creare più identità tue. L'AI non parlerà né agirà mai al posto del tuo personaggio."
+        }));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fPersName", text: "Nome del tuo personaggio" }), fName]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fPersRole", text: "Ruolo / descrizione breve" }), fRole]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fPersApp", text: "Aspetto" }), fApp]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fPersNotes", text: "Note per la regia (facoltative)" }), fNotes]));
+        body.appendChild(el("label", { className: "checkbox-row" }, [
+          fDefault,
+          doc.createTextNode("Imposta come predefinito per le nuove storie")
+        ]));
+      },
+      async function () {
+        var payload = {
+          name: fName.value.trim(),
+          role_summary: fRole.value.trim(),
+          appearance: fApp.value.trim(),
+          notes: fNotes.value.trim(),
+          is_default: Boolean(fDefault.checked),
+          avatar_accent: existing ? existing.avatar_accent : null
+        };
+        var saved;
+        if (existing) {
+          saved = await api().updatePersona(existing.id, payload);
+        } else {
+          saved = await api().createPersona(payload);
+        }
+        state.personas = await api().listPersonas();
+        if (!existing && saved && state.activeStoryId) {
+          var updated = await api().updateStorySettings(state.activeStoryId, { user_persona_id: saved.id });
+          replaceStoryInList(updated);
+        }
+        renderAll();
+        showToast(existing ? "Profilo utente aggiornato." : "Creato «" + saved.name + "» e attivato nella storia.");
+      },
+      existing ? {
+        label: "Elimina profilo",
+        disabled: state.personas.length <= 1,
+        title: state.personas.length <= 1 ? "Devi mantenere almeno un personaggio utente" : "",
+        onDelete: function () {
+          closeModal("modalEditor");
+          confirmDeletePersona(existing);
+        }
+      } : null
+    );
+  }
+
+  function openScenarioModal(existing) {
+    var sc = existing || {
+      title: "", setting: "", atmosphere: "", opening_premise: "",
+      default_style: "gotico", default_explicit: false, recommended_character_ids: []
+    };
+    var normalizedDefaultStyle = normalizeStyleKey(sc.default_style);
+
+    var fTitle = el("input", { id: "fScenTitle", className: "input", required: true, value: sc.title || "", placeholder: "Es. Villa abbandonata sul Lago di Como" });
+    var fSetting = el("textarea", { id: "fScenSetting", className: "textarea", value: sc.setting || "" });
+    var fAtmo = el("input", { id: "fScenAtmo", className: "input", value: sc.atmosphere || "" });
+    var fPremise = el("textarea", { id: "fScenPremise", className: "textarea", value: sc.opening_premise || "" });
+    var fStyle = el("select", { id: "fScenStyle", className: "select" });
+    LITERARY_STYLES.forEach(function (st) {
+      fStyle.appendChild(el("option", {
+        value: st.id,
+        text: st.label,
+        selected: normalizedDefaultStyle === st.id
+      }));
+    });
+    var fExplicit = el("input", { type: "checkbox", id: "fScenExplicit", checked: Boolean(sc.default_explicit) });
+
+    var recChecks = [];
+    var recList = el("div", { className: "list-stack" });
+    state.characters.forEach(function (c) {
+      var checked = Array.isArray(sc.recommended_character_ids) && sc.recommended_character_ids.indexOf(c.id) !== -1;
+      var cb = el("input", { type: "checkbox", value: c.id, checked: checked });
+      recChecks.push(cb);
+      recList.appendChild(el("label", { className: "checkbox-row" }, [cb, doc.createTextNode(c.name)]));
+    });
+
+    openDynamicEditor(
+      existing ? ("Modifica Scenario — " + existing.title) : "Nuovo Scenario",
+      function (body) {
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fScenTitle", text: "Titolo dello scenario" }), fTitle]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fScenSetting", text: "Luogo e contesto" }), fSetting]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fScenAtmo", text: "Atmosfera" }), fAtmo]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fScenPremise", text: "Premessa iniziale" }), fPremise]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fScenStyle", text: "Stile consigliato" }), fStyle]));
+        body.appendChild(el("label", { className: "checkbox-row" }, [fExplicit, doc.createTextNode("Modalità Esplicita attiva di default")]));
+        if (state.characters.length > 0) {
+          body.appendChild(el("div", { className: "field" }, [
+            el("label", { text: "Personaggi consigliati" }),
+            recList
+          ]));
+        }
+      },
+      async function () {
+        var recIds = recChecks.filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.value; });
+        var payload = {
+          title: fTitle.value.trim(),
+          setting: fSetting.value.trim(),
+          atmosphere: fAtmo.value.trim(),
+          opening_premise: fPremise.value.trim(),
+          default_style: fStyle.value,
+          default_explicit: Boolean(fExplicit.checked),
+          recommended_character_ids: recIds
+        };
+        if (existing) {
+          await api().updateScenario(existing.id, payload);
+        } else {
+          await api().createScenario(payload);
+        }
+        state.scenarios = await api().listScenarios();
+        renderAll();
+        showToast("Scenario salvato.");
+      },
+      existing ? {
+        label: "Elimina scenario",
+        onDelete: function () {
+          closeModal("modalEditor");
+          confirmDeleteScenario(existing);
+        }
+      } : null
+    );
+  }
+
+  function openLoreModal(existing) {
+    var entry = existing || { title: "", keywords: [], content: "", enabled: true, always_active: false };
+    var fTitle = el("input", { id: "fLoreTitle", className: "input", required: true, value: entry.title || "", placeholder: "Es. La Chiave della Serra" });
+    var fKeys = el("input", { id: "fLoreKeys", className: "input", value: (entry.keywords || []).join(", "), placeholder: "serra, chiave, cancello" });
+    var fContent = el("textarea", { id: "fLoreContent", className: "textarea", required: true, value: entry.content || "" });
+    var fEnabled = el("input", { type: "checkbox", id: "fLoreEnabled", checked: entry.enabled !== false });
+    var fAlways = el("input", { type: "checkbox", id: "fLoreAlways", checked: Boolean(entry.always_active) });
+
+    openDynamicEditor(
+      existing ? ("Modifica Lorebook — " + existing.title) : "Nuova Voce Lorebook",
+      function (body) {
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fLoreTitle", text: "Titolo (luogo, oggetto, patto o segreto)" }), fTitle]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fLoreKeys", text: "Parole chiave di attivazione (separate da virgola)" }), fKeys]));
+        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fLoreContent", text: "Dettaglio che l'AI deve ricordare" }), fContent]));
+        body.appendChild(el("label", { className: "checkbox-row" }, [fEnabled, doc.createTextNode("Voce attiva")]));
+        body.appendChild(el("label", { className: "checkbox-row" }, [fAlways, doc.createTextNode("Sempre attiva (anche senza parole chiave)")]));
+      },
+      async function () {
+        if (!state.activeStoryId) {
+          return;
+        }
+        var keywords = fKeys.value.split(",").map(function (k) { return k.trim(); }).filter(Boolean);
+        var payload = {
+          title: fTitle.value.trim(),
+          keywords: keywords,
+          content: fContent.value.trim(),
+          enabled: Boolean(fEnabled.checked),
+          always_active: Boolean(fAlways.checked)
+        };
+        if (existing) {
+          await api().updateLorebookEntry(state.activeStoryId, existing.id, payload);
+        } else {
+          await api().createLorebookEntry(state.activeStoryId, payload);
+        }
+        var story = getActiveStory();
+        if (story) {
+          story.lorebook = await api().listLorebook(state.activeStoryId);
+        }
+        renderRightPanel();
+        showToast("Voce Lorebook salvata.");
+      },
+      existing ? {
+        label: "Elimina voce",
+        onDelete: function () {
+          closeModal("modalEditor");
+          handleDeleteLoreEntry(existing.id);
+        }
+      } : null
+    );
+  }
+
+  /* ========================================================================
+     Esportazione Storia (.md, .txt, .html)
+     ======================================================================== */
+  async function handleExportStory(format) {
+    if (!state.activeStoryId) {
+      showToast("Seleziona o importa prima una storia da esportare.");
+      return;
+    }
+    try {
+      var res = await api().exportStory(state.activeStoryId, format);
+      var resultBox = byId("exportResultBox");
+      if (resultBox) {
+        resultBox.classList.remove("is-hidden");
+      }
+      setText("exportSavedPath", "Salvato in: " + (res.saved_path || res.filename));
+
+      // Best-effort download Blob per comodità browser/WebView (protetto da try/catch)
+      try {
+        var blob = new Blob([res.content || ""], { type: res.media_type || "text/plain;charset=utf-8" });
+        var url = URL.createObjectURL(blob);
+        var link = doc.createElement("a");
+        link.href = url;
+        link.download = res.filename || ("storia." + format);
+        doc.body.appendChild(link);
+        link.click();
+        doc.body.removeChild(link);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      } catch (_blobErr) {
+        // Il salvataggio primario autoritativo su disco in data/exports/ è già avvenuto lato Rust
+      }
+
+      showToast("Esportato: " + (res.filename || "storia"));
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  /* ========================================================================
+     Importazione Chat (.json, .jsonl, .md, .txt, .html) (#modalImportChat)
+     ======================================================================== */
+  function formatFileSizeReadable(bytes) {
+    var num = Number(bytes);
+    if (!isFinite(num) || num < 0) {
+      return "0 B";
+    }
+    if (num < 1024) {
+      return Math.round(num) + " B";
+    }
+    if (num < 1024 * 1024) {
+      return (num / 1024).toFixed(1) + " KB";
+    }
+    return (num / (1024 * 1024)).toFixed(2) + " MB";
+  }
+
+  function resetChatImportState() {
+    state.chatImport = {
+      selectedPath: "",
+      selectedFilename: "",
+      exportsList: [],
+      isLoadingExports: false,
+      isInspecting: false,
+      isImporting: false,
+      inspection: null,
+      speakerRoles: {},
+      selectedCharIds: [],
+      errorMsg: ""
+    };
+  }
+
+  async function openImportChatModal() {
+    resetChatImportState();
+    state.chatImport.isLoadingExports = true;
+    openModal("modalImportChat");
+    renderImportChatModal();
+
+    if (!api() || typeof api().listExportFiles !== "function") {
+      state.chatImport.isLoadingExports = false;
+      renderImportExportsList();
+      return;
+    }
+
+    try {
+      var files = await api().listExportFiles();
+      state.chatImport.exportsList = Array.isArray(files) ? files : [];
+    } catch (_err) {
+      state.chatImport.exportsList = [];
+    } finally {
+      state.chatImport.isLoadingExports = false;
+      renderImportExportsList();
+    }
+  }
+
+  async function handleBrowseChatImport() {
+    if (!api() || typeof api().browseChatImportFile !== "function") {
+      return;
+    }
+    var ci = state.chatImport;
+    if (ci.isInspecting || ci.isImporting) {
+      return;
+    }
+    ci.errorMsg = "";
+    try {
+      var picked = await api().browseChatImportFile();
+      var chosenPath = null;
+      if (picked && typeof picked === "object" && !picked.cancelled) {
+        if (typeof picked.path === "string" && picked.path.trim()) {
+          chosenPath = picked.path.trim();
+        } else if (typeof picked.file_path === "string" && picked.file_path.trim()) {
+          chosenPath = picked.file_path.trim();
+        }
+      } else if (typeof picked === "string" && picked.trim()) {
+        chosenPath = picked.trim();
+      }
+      if (chosenPath) {
+        await inspectChatImportPath(chosenPath);
+      }
+    } catch (err) {
+      ci.errorMsg = getErrorMessage(err);
+      renderImportChatModal();
+      showToast(ci.errorMsg);
+    }
+  }
+
+  async function inspectChatImportPath(filePath) {
+    var cleanPath = String(filePath || "").trim();
+    if (!cleanPath || !api() || typeof api().inspectChatImportFile !== "function") {
+      return;
+    }
+    var ci = state.chatImport;
+    ci.selectedPath = cleanPath;
+    ci.selectedFilename = cleanPath.split(/[\\/]/).pop() || cleanPath;
+    ci.isInspecting = true;
+    ci.inspection = null;
+    ci.errorMsg = "";
+    renderImportChatModal();
+
+    try {
+      var insp = await api().inspectChatImportFile(cleanPath);
+      ci.inspection = insp;
+      ci.selectedFilename = (insp && insp.filename) || ci.selectedFilename;
+      ci.speakerRoles = {};
+      var speakers = Array.isArray(insp && insp.detected_speakers) ? insp.detected_speakers : [];
+      speakers.forEach(function (sp) {
+        if (sp && sp.name) {
+          ci.speakerRoles[sp.name] = sp.guessed_role === "user" ? "user" : "assistant";
+        }
+      });
+
+      var suggestedChars = Array.isArray(insp && insp.suggested_character_ids)
+        ? insp.suggested_character_ids.filter(function (id) {
+            return state.characters.some(function (c) { return c.id === id; });
+          })
+        : [];
+      if (suggestedChars.length === 0 && state.characters.length > 0) {
+        suggestedChars = [state.characters[0].id];
+      }
+      ci.selectedCharIds = suggestedChars;
+      ci.isInspecting = false;
+      renderImportChatModal();
+    } catch (err) {
+      ci.isInspecting = false;
+      ci.inspection = null;
+      ci.errorMsg = getErrorMessage(err);
+      renderImportChatModal();
+      showToast(ci.errorMsg);
+    }
+  }
+
+  function renderImportExportsList() {
+    var container = byId("importExportsList");
+    if (!container) {
+      return;
+    }
+    clearNode(container);
+    var ci = state.chatImport;
+
+    if (ci.isLoadingExports) {
+      container.appendChild(el("p", {
+        className: "help-note",
+        text: "Caricamento file in data/exports/…"
+      }));
+      return;
+    }
+
+    if (!ci.exportsList || ci.exportsList.length === 0) {
+      container.appendChild(el("p", {
+        className: "help-note",
+        text: "Nessun file già presente in data/exports/."
+      }));
+      return;
+    }
+
+    ci.exportsList.forEach(function (item) {
+      if (!item || !item.path) {
+        return;
+      }
+      var isActive = ci.selectedPath === item.path;
+      var extLabel = String(item.format || item.filename.split(".").pop() || "file").toUpperCase();
+      var sizeLabel = formatFileSizeReadable(item.size_bytes);
+      var dateLabel = item.modified_at ? (" · " + formatUpdateDate(item.modified_at)) : "";
+
+      container.appendChild(el("button", {
+        type: "button",
+        className: "import-export-item" + (isActive ? " active" : ""),
+        disabled: Boolean(ci.isInspecting || ci.isImporting),
+        onClick: function () { inspectChatImportPath(item.path); }
+      }, [
+        el("span", { className: "import-export-main" }, [
+          el("span", { className: "import-export-name", text: item.filename || item.path }),
+          el("span", { className: "import-export-meta", text: sizeLabel + dateLabel })
+        ]),
+        el("span", { className: "pill pill-sm", text: "." + extLabel.toLowerCase() })
+      ]));
+    });
+  }
+
+  function renderImportMessagesPreview() {
+    var previewBox = byId("importMessagesPreview");
+    if (!previewBox) {
+      return;
+    }
+    clearNode(previewBox);
+    var ci = state.chatImport;
+    var insp = ci.inspection;
+    var msgs = (insp && Array.isArray(insp.preview_messages)) ? insp.preview_messages.slice(0, 4) : [];
+
+    if (msgs.length === 0) {
+      previewBox.appendChild(el("p", {
+        className: "help-note",
+        text: "Nessun turno disponibile per l'anteprima."
+      }));
+      return;
+    }
+
+    msgs.forEach(function (m) {
+      var spkName = m.speaker_name || "Personaggio";
+      var effectiveRole = ci.speakerRoles[spkName] || m.role || "assistant";
+      var isUser = effectiveRole === "user";
+      previewBox.appendChild(el("article", {
+        className: "import-preview-card " + (isUser ? "import-preview-card-user" : "import-preview-card-ai")
+      }, [
+        el("div", { className: "row-between" }, [
+          el("strong", { className: "list-item-title", text: spkName }),
+          el("span", {
+            className: "pill pill-sm" + (isUser ? " pill-accent" : ""),
+            text: isUser ? "Tu (Utente)" : "AI"
+          })
+        ]),
+        el("p", { className: "import-preview-excerpt", text: m.excerpt || "" })
+      ]));
+    });
+  }
+
+  function renderImportChatModal() {
+    var ci = state.chatImport;
+    var insp = ci.inspection;
+
+    var fileLabel = byId("importSelectedFileLabel");
+    if (fileLabel) {
+      if (ci.isInspecting) {
+        fileLabel.textContent = "Analisi in corso: " + (ci.selectedFilename || "file") + "…";
+      } else if (insp && (insp.filename || insp.path)) {
+        fileLabel.textContent = insp.filename || insp.path;
+      } else if (ci.selectedPath) {
+        fileLabel.textContent = ci.selectedFilename || ci.selectedPath;
+      } else {
+        fileLabel.textContent = "Nessun file selezionato";
+      }
+    }
+
+    var formatBadge = byId("importFormatBadge");
+    if (formatBadge) {
+      if (insp && insp.format) {
+        formatBadge.textContent = String(insp.format).toUpperCase();
+        formatBadge.classList.remove("is-hidden");
+      } else {
+        formatBadge.classList.add("is-hidden");
+      }
+    }
+
+    var errorBox = byId("importErrorBox");
+    if (errorBox) {
+      if (ci.errorMsg) {
+        errorBox.textContent = ci.errorMsg;
+        errorBox.classList.remove("is-hidden");
+      } else {
+        errorBox.textContent = "";
+        errorBox.classList.add("is-hidden");
+      }
+    }
+
+    renderImportExportsList();
+
+    var previewSection = byId("importPreviewSection");
+    if (previewSection) {
+      previewSection.classList.toggle("is-hidden", !insp);
+    }
+
+    var btnBrowse = byId("btnBrowseChatImport");
+    if (btnBrowse) {
+      btnBrowse.disabled = Boolean(ci.isInspecting || ci.isImporting);
+    }
+
+    var btnConfirm = byId("btnConfirmChatImport");
+    if (btnConfirm) {
+      btnConfirm.disabled = Boolean(!insp || ci.isInspecting || ci.isImporting);
+      btnConfirm.textContent = ci.isImporting ? "Importazione in corso…" : "Importa come Nuova Storia";
+    }
+
+    if (!insp) {
+      return;
+    }
+
+    var titleInput = byId("importChatTitleInput");
+    if (titleInput) {
+      titleInput.value = insp.title || "";
+    }
+
+    var metaSummary = byId("importMetaSummary");
+    if (metaSummary) {
+      clearNode(metaSummary);
+      var msgCount = Number(insp.message_count || 0);
+      var loreCount = Number(insp.lorebook_count || 0);
+      metaSummary.appendChild(el("span", {
+        className: "pill pill-sm",
+        text: "Formato: ." + String(insp.format || "txt").toLowerCase()
+      }));
+      metaSummary.appendChild(el("span", {
+        className: "pill pill-sm pill-accent",
+        text: msgCount + (msgCount === 1 ? " messaggio" : " messaggi")
+      }));
+      if (insp.literary_style) {
+        metaSummary.appendChild(el("span", {
+          className: "pill pill-sm",
+          text: "Stile: " + getStyleMeta(insp.literary_style).label
+        }));
+      }
+      metaSummary.appendChild(el("span", {
+        className: "pill pill-sm" + (insp.explicit_mode ? " pill-explicit-on" : ""),
+        text: insp.explicit_mode ? "Esplicito ON" : "Esplicito OFF"
+      }));
+      if (insp.has_memory) {
+        metaSummary.appendChild(el("span", {
+          className: "pill pill-sm pill-ok",
+          text: "Memoria lunga inclusa"
+        }));
+      }
+      if (loreCount > 0) {
+        metaSummary.appendChild(el("span", {
+          className: "pill pill-sm pill-ok",
+          text: "Lorebook: " + loreCount + (loreCount === 1 ? " voce" : " voci")
+        }));
+      }
+    }
+
+    var warningsBox = byId("importWarningsBox");
+    if (warningsBox) {
+      clearNode(warningsBox);
+      var warnings = Array.isArray(insp.warnings) ? insp.warnings.filter(Boolean) : [];
+      if (warnings.length > 0) {
+        warningsBox.classList.remove("is-hidden");
+        warnings.forEach(function (w) {
+          warningsBox.appendChild(el("p", { className: "update-warning-note", text: String(w) }));
+        });
+      } else {
+        warningsBox.classList.add("is-hidden");
+      }
+    }
+
+    var personaSelect = byId("importPersonaSelect");
+    if (personaSelect) {
+      clearNode(personaSelect);
+      var defPersona = getDefaultPersona();
+      var chosenPersonaId = (insp.suggested_persona_id && state.personas.some(function (p) { return p.id === insp.suggested_persona_id; }))
+        ? insp.suggested_persona_id
+        : (defPersona ? defPersona.id : "");
+      state.personas.forEach(function (p) {
+        personaSelect.appendChild(el("option", {
+          value: p.id,
+          text: p.name + (p.role_summary ? " — " + p.role_summary : ""),
+          selected: p.id === chosenPersonaId
+        }));
+      });
+    }
+
+    var charsBox = byId("importCharactersBox");
+    if (charsBox) {
+      clearNode(charsBox);
+      if (state.characters.length === 0) {
+        charsBox.appendChild(el("p", {
+          className: "help-note",
+          text: "Nessun personaggio AI ancora presente in archivio."
+        }));
+      } else {
+        state.characters.forEach(function (c) {
+          var isChecked = ci.selectedCharIds.indexOf(c.id) !== -1;
+          var cb = el("input", {
+            type: "checkbox",
+            value: c.id,
+            checked: isChecked,
+            onChange: function (ev) {
+              var checked = Boolean(ev.currentTarget.checked);
+              var idx = ci.selectedCharIds.indexOf(c.id);
+              if (checked && idx === -1) {
+                ci.selectedCharIds.push(c.id);
+              } else if (!checked && idx >= 0) {
+                ci.selectedCharIds.splice(idx, 1);
+              }
+            }
+          });
+          charsBox.appendChild(el("label", { className: "checkbox-row" }, [
+            cb,
+            doc.createTextNode(c.name + (c.subtitle ? " (" + c.subtitle + ")" : ""))
+          ]));
+        });
+      }
+    }
+
+    var hasMem = Boolean(insp.has_memory);
+    var loreCountVal = Number(insp.lorebook_count || 0);
+    var extraOptions = byId("importExtraOptions");
+    var memRow = byId("importMemoryRow");
+    var memCheck = byId("importMemoryCheck");
+    var loreRow = byId("importLorebookRow");
+    var loreCheck = byId("importLorebookCheck");
+
+    if (memRow && memCheck) {
+      memRow.classList.toggle("is-hidden", !hasMem);
+      memCheck.checked = hasMem;
+    }
+    if (loreRow && loreCheck) {
+      loreRow.classList.toggle("is-hidden", loreCountVal <= 0);
+      loreCheck.checked = loreCountVal > 0;
+      setText("importLorebookLabel", "Importa voci del Lorebook (" + loreCountVal + ")");
+    }
+    if (extraOptions) {
+      extraOptions.classList.toggle("is-hidden", !hasMem && loreCountVal <= 0);
+    }
+
+    var speakersBox = byId("importSpeakersBox");
+    if (speakersBox) {
+      clearNode(speakersBox);
+      var speakers = Array.isArray(insp.detected_speakers) ? insp.detected_speakers : [];
+      if (speakers.length === 0) {
+        speakersBox.appendChild(el("p", {
+          className: "help-note",
+          text: "Nessun parlante distinto rilevato nel file."
+        }));
+      } else {
+        speakers.forEach(function (sp) {
+          var spName = sp.name || "Personaggio";
+          var count = Number(sp.count || 0);
+          var currentRole = ci.speakerRoles[spName] || (sp.guessed_role === "user" ? "user" : "assistant");
+
+          var btnUser = el("button", {
+            type: "button",
+            className: "segmented-btn" + (currentRole === "user" ? " active" : ""),
+            text: "Tu (Utente)",
+            attrs: { "aria-pressed": String(currentRole === "user") }
+          });
+          var btnAi = el("button", {
+            type: "button",
+            className: "segmented-btn" + (currentRole === "assistant" ? " active" : ""),
+            text: "AI (Personaggio)",
+            attrs: { "aria-pressed": String(currentRole === "assistant") }
+          });
+
+          function setSpeakerRole(nextRole) {
+            ci.speakerRoles[spName] = nextRole;
+            btnUser.classList.toggle("active", nextRole === "user");
+            btnUser.setAttribute("aria-pressed", String(nextRole === "user"));
+            btnAi.classList.toggle("active", nextRole === "assistant");
+            btnAi.setAttribute("aria-pressed", String(nextRole === "assistant"));
+            renderImportMessagesPreview();
+          }
+
+          btnUser.addEventListener("click", function () { setSpeakerRole("user"); });
+          btnAi.addEventListener("click", function () { setSpeakerRole("assistant"); });
+
+          speakersBox.appendChild(el("div", { className: "import-speaker-row" }, [
+            el("div", { className: "import-speaker-info" }, [
+              el("span", { className: "import-speaker-name", text: spName }),
+              el("span", {
+                className: "pill pill-sm",
+                text: count + (count === 1 ? " turno" : " turni")
+              })
+            ]),
+            el("div", { className: "segmented", attrs: { role: "group", "aria-label": "Ruolo per " + spName } }, [
+              btnUser,
+              btnAi
+            ])
+          ]));
+        });
+      }
+    }
+
+    renderImportMessagesPreview();
+  }
+
+  async function handleConfirmChatImport() {
+    var ci = state.chatImport;
+    if (!ci.inspection || !ci.selectedPath || ci.isImporting || ci.isInspecting) {
+      return;
+    }
+    var titleInput = byId("importChatTitleInput");
+    var personaSelect = byId("importPersonaSelect");
+    var memCheck = byId("importMemoryCheck");
+    var loreCheck = byId("importLorebookCheck");
+
+    var chosenTitle = titleInput && titleInput.value.trim()
+      ? titleInput.value.trim()
+      : (ci.inspection.title || "Chat importata");
+
+    var options = {
+      title: chosenTitle,
+      user_persona_id: (personaSelect && personaSelect.value) || ci.inspection.suggested_persona_id || null,
+      active_character_ids: ci.selectedCharIds.slice(),
+      speaker_roles: Object.assign({}, ci.speakerRoles),
+      import_memory: Boolean(ci.inspection.has_memory && memCheck && memCheck.checked),
+      import_lorebook: Boolean(Number(ci.inspection.lorebook_count || 0) > 0 && loreCheck && loreCheck.checked)
+    };
+
+    ci.isImporting = true;
+    ci.errorMsg = "";
+    renderImportChatModal();
+
+    try {
+      var importedStory = await api().importChatFromFile(ci.selectedPath, options);
+      state.stories = await api().listStories();
+      state.activeStoryId = importedStory.id;
+      state.activeStory = importedStory;
+      replaceStoryInList(importedStory);
+      state.composerTargetCharId = "";
+      state.editingMsgId = null;
+      state.preferences = await api().updatePreferences({ active_story_id: importedStory.id });
+
+      ci.isImporting = false;
+      closeModal("modalImportChat");
+      closeDrawers();
+      setArchiveTab("storie");
+      renderAll();
+      scrollNarrativeToBottomIfNear(true);
+
+      var importedCount = Array.isArray(importedStory.messages) ? importedStory.messages.length : 0;
+      showToast("Storia «" + importedStory.title + "» importata (" + importedCount + " messaggi).");
+    } catch (err) {
+      ci.isImporting = false;
+      ci.errorMsg = getErrorMessage(err);
+      renderImportChatModal();
+      showToast(ci.errorMsg);
+    }
+  }
+
+  /* ========================================================================
+     Gestore Modelli AI (.gguf) & Motore Locale llama-server (#modalModels)
+     ======================================================================== */
+  async function openModelsModal() {
+    openModal("modalModels");
+    renderModelsModalSections();
+    try {
+      await refreshAiRuntimeAndCatalog();
+      renderAppAndMigrationInfo();
+      renderRightPanel();
+      renderCenterStage();
+      renderModelsModalSections();
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  function renderModelsHardwareBanner() {
+    var container = byId("modelsHardwareSection");
+    if (!container) {
+      return;
+    }
+    clearNode(container);
+    var info = state.appInfo || {};
+    var hw = info.hardware || {};
+    var gpuName = hw.gpu_name || "Scheda Video CUDA (16 GB VRAM target)";
+    var vramLabel = formatMemPair(hw.vram_used_mb, hw.vram_total_mb, "Rilevata all'avvio .exe");
+    var ramLabel = formatMemPair(hw.ram_used_mb, hw.ram_total_mb, "Rilevata all'avvio .exe");
+
+    container.appendChild(el("div", { className: "hardware-banner-grid" }, [
+      el("div", { className: "diag-tile" }, [
+        el("span", { className: "diag-label", text: "Scheda Video (AI Attore)" }),
+        el("span", { className: "diag-value", text: gpuName })
+      ]),
+      el("div", { className: "diag-tile" }, [
+        el("span", { className: "diag-label", text: "Memoria Video (VRAM)" }),
+        el("span", { className: "diag-value", text: vramLabel })
+      ]),
+      el("div", { className: "diag-tile" }, [
+        el("span", { className: "diag-label", text: "Memoria PC (RAM · AI Regista)" }),
+        el("span", { className: "diag-value", text: ramLabel })
+      ])
+    ]));
+  }
+
+  function renderModelsRuntimeSection() {
+    var container = byId("modelsRuntimeSection");
+    if (!container) {
+      return;
+    }
+    clearNode(container);
+
+    var rt = state.runtimeStatus || {
+      status: "missing",
+      cuda_ready: false,
+      cpu_ready: false,
+      install_percent: 0,
+      step: "",
+      message: "Controllo del motore locale llama-server in runtime/…"
+    };
+    var prog = state.runtimeInstallProgress;
+    var isInstalling = rt.status === "installing" ||
+      rt.status === "running" ||
+      Boolean(prog && (prog.status === "running" || prog.status === "installing"));
+    var isUninstalling = Boolean(state.isUninstallingRuntime);
+    var pct = clampInt((prog && prog.percent != null ? prog.percent : rt.install_percent), 0, 100, 0);
+    var stepText = (prog && (prog.step || prog.message)) || rt.step || rt.message || "";
+    var cudaReady = Boolean((prog && prog.cuda_ready) || rt.cuda_ready);
+    var cpuReady = Boolean((prog && prog.cpu_ready) || rt.cpu_ready);
+    var bothReady = cudaReady && cpuReady && !isInstalling;
+
+    var cardChildren = [
+      el("div", { className: "panel-heading" }, [
+        el("h3", { className: "panel-title", text: "Motore Locale (llama-server in runtime/)" }),
+        el("span", {
+          className: bothReady ? "pill pill-sm pill-ok" : (isInstalling ? "pill pill-sm pill-accent" : "pill pill-sm pill-warn"),
+          text: bothReady ? "✓ Pronto" : (isInstalling ? "Installazione " + pct + "%" : (isUninstalling ? "Disinstallazione…" : "Da installare"))
+        })
+      ]),
+      el("div", { className: "row-wrap" }, [
+        el("span", {
+          className: cudaReady ? "pill pill-sm pill-ok" : "pill pill-sm pill-warn",
+          text: "Motore GPU (Attore): " + (cudaReady ? "✓ Pronto" : "Non installato")
+        }),
+        el("span", {
+          className: cpuReady ? "pill pill-sm pill-ok" : "pill pill-sm pill-warn",
+          text: "Motore CPU (Regista): " + (cpuReady ? "✓ Pronto" : "Non installato")
+        })
+      ]),
+      stepText ? el("p", { className: "help-note", text: stepText }) : null
+    ];
+
+    if (isInstalling) {
+      var rtDlMb = prog && prog.downloaded_mb != null ? Number(prog.downloaded_mb) : 0;
+      var rtTotMb = prog && prog.total_mb != null ? Number(prog.total_mb) : 0;
+      var rtSpeed = prog && prog.speed_mb_s ? (" · " + Number(prog.speed_mb_s).toFixed(1) + " MB/s") : "";
+      var rtSizeProg = rtTotMb > 0
+        ? (rtDlMb + " / " + rtTotMb + " MB")
+        : (rtDlMb > 0 ? rtDlMb + " MB" : "Preparazione binari in runtime/…");
+      var rtEtaSec = prog ? computeEtaSeconds(prog) : null;
+      var rtProgress = doc.createElement("progress");
+      rtProgress.className = "progress-bar";
+      rtProgress.max = 100;
+      rtProgress.value = pct;
+      cardChildren.push(el("div", { className: "progress-wrap" }, [
+        el("div", { className: "progress-meta" }, [
+          el("span", { text: rtSizeProg + rtSpeed }),
+          el("span", { text: pct + "%" })
+        ]),
+        rtProgress,
+        el("div", { className: "progress-meta" }, [
+          el("span", { text: formatEtaHoursMinutes(rtEtaSec) })
+        ])
+      ]));
+    }
+
+    var actionButtons = [
+      el("button", {
+        type: "button",
+        id: "btnInstallRuntime",
+        className: "btn btn-sm " + (bothReady ? "btn-soft" : "btn-primary"),
+        disabled: isInstalling || isUninstalling,
+        text: isInstalling
+          ? "Installazione in corso…"
+          : (bothReady ? "↻ Aggiorna / Reinstalla motore AI (llama.cpp)" : "Scarica e installa motore AI (llama.cpp)"),
+        onClick: handleInstallRuntime
+      })
+    ];
+    if ((cudaReady || cpuReady) && !isInstalling) {
+      actionButtons.push(el("button", {
+        type: "button",
+        id: "btnUninstallRuntime",
+        className: "btn btn-sm btn-danger",
+        disabled: isUninstalling,
+        text: isUninstalling ? "Disinstallazione…" : "Disinstalla motore",
+        onClick: handleUninstallRuntime
+      }));
+    }
+    actionButtons.push(el("button", {
+      type: "button",
+      className: "btn btn-sm btn-ghost",
+      disabled: isUninstalling,
+      text: "Apri runtime/",
+      onClick: function () { openFolderWithToast("runtime"); }
+    }));
+    var actionRow = el("div", { className: "row-wrap" }, actionButtons);
+    cardChildren.push(actionRow);
+
+    container.appendChild(el("section", {
+      className: "panel-card" + (!bothReady ? " panel-card-explicit" : "")
+    }, cardChildren));
+  }
+
+  function renderModelCard(m) {
+    var dl = state.modelDownloads[m.id] || null;
+    var status = dl && dl.status === "downloading" ? "downloading" : (m.status || "not_downloaded");
+    var activeRoles = Array.isArray(m.active_roles) ? m.active_roles.slice() : [];
+    var dual = getDualAiState();
+    if (dual.actor_model_id === m.id && activeRoles.indexOf("actor") === -1) {
+      activeRoles.push("actor");
+    }
+    if (dual.director_model_id === m.id && activeRoles.indexOf("director") === -1) {
+      activeRoles.push("director");
+    }
+    var isActiveActor = activeRoles.indexOf("actor") !== -1;
+    var isActiveDirector = activeRoles.indexOf("director") !== -1;
+    var isActiveAny = status === "active" || isActiveActor || isActiveDirector;
+    var isInstalled = status === "installed" || isActiveAny;
+    var isDownloading = status === "downloading";
+
+    var pct = clampInt(dl && dl.percent != null ? dl.percent : m.download_progress, 0, 100, 0);
+    var statusText = isActiveAny
+      ? "Attivo"
+      : (isDownloading ? "In scaricamento " + pct + "%" : (isInstalled ? "Installato" : "Non scaricato"));
+    var statusPillCls = isActiveAny
+      ? "pill pill-sm pill-ok"
+      : (isDownloading ? "pill pill-sm pill-accent" : (isInstalled ? "pill pill-sm" : "pill pill-sm pill-warn"));
+
+    var memMb = m.mem_estimated_mb || m.estimated_vram_mb || m.estimated_ram_mb || 0;
+    var memUnit = m.role === "director" ? "RAM" : "VRAM";
+    var memLabel = memMb > 0 ? ("~" + (Number(memMb) / 1024).toFixed(1) + " GB " + memUnit) : "Stima n/d";
+    var sizeLabel = m.size_gb ? (Number(m.size_gb).toFixed(2) + " GB") : "Dimensione n/d";
+
+    var metaChildren = [
+      el("span", { className: statusPillCls, text: statusText })
+    ];
+    if (m.recommended || m.badge) {
+      metaChildren.push(el("span", {
+        className: "pill pill-sm" + (m.recommended ? " pill-accent" : ""),
+        text: m.badge || "Consigliato"
+      }));
+    }
+    metaChildren.push(el("span", { text: "Peso: " + sizeLabel }));
+    metaChildren.push(el("span", { text: "Memoria stimata: " + memLabel }));
+
+    var actions = [];
+    if (isDownloading) {
+      var jobId = (dl && dl.job_id) || m.job_id;
+      if (jobId) {
+        actions.push(el("button", {
+          type: "button",
+          className: "btn btn-sm btn-danger",
+          text: "Annulla",
+          onClick: function () { handleCancelModelDownload(jobId, m.id); }
+        }));
+      }
+    } else if (!isInstalled) {
+      actions.push(el("button", {
+        type: "button",
+        className: "btn btn-sm btn-soft",
+        text: "Scarica" + (m.size_gb ? " (" + Number(m.size_gb).toFixed(1) + " GB)" : ""),
+        onClick: function () { handleDownloadModel(m.id); }
+      }));
+    } else {
+      var canActor = m.role === "actor" || m.role === "both";
+      var canDirector = m.role === "director" || m.role === "both";
+
+      if (canActor) {
+        if (isActiveActor) {
+          actions.push(el("span", { className: "pill pill-sm pill-ok", text: "✓ Attivo come Attore" }));
+        } else {
+          actions.push(el("button", {
+            type: "button",
+            className: "btn btn-sm btn-primary",
+            text: "Attiva come Attore",
+            onClick: function () { handleActivateModel(m.id, "actor"); }
+          }));
+        }
+      }
+      if (canDirector) {
+        if (isActiveDirector) {
+          actions.push(el("span", { className: "pill pill-sm pill-ok", text: "✓ Attivo come Regista" }));
+        } else {
+          actions.push(el("button", {
+            type: "button",
+            className: "btn btn-sm btn-primary",
+            text: "Attiva come Regista",
+            onClick: function () { handleActivateModel(m.id, "director"); }
+          }));
+        }
+      }
+      var isDeleting = Boolean(state.deletingModelIds[m.id]);
+      actions.push(el("button", {
+        type: "button",
+        className: "btn btn-sm btn-danger",
+        disabled: isDeleting,
+        text: isDeleting ? "Eliminazione…" : "Elimina",
+        onClick: function () { handleDeleteModelDirect(m); }
+      }));
+    }
+
+    var cardChildren = [
+      el("div", { className: "model-card-header" }, [
+        el("div", { className: "model-card-info" }, [
+          el("div", { className: "list-item-title", text: m.name }),
+          el("div", { className: "model-meta-row" }, metaChildren)
+        ]),
+        el("div", { className: "model-card-actions" }, actions)
+      ]),
+      m.description ? el("p", { className: "help-note", text: m.description }) : null
+    ];
+
+    if (isDownloading) {
+      var dlMb = dl && dl.downloaded_mb != null ? Number(dl.downloaded_mb) : 0;
+      var totMb = dl && dl.total_mb != null ? Number(dl.total_mb) : Math.round(Number(m.size_gb || 0) * 1024);
+      var speed = dl && dl.speed_mb_s ? (" · " + Number(dl.speed_mb_s).toFixed(1) + " MB/s") : "";
+      var sizeProg = totMb > 0 ? (dlMb + " / " + totMb + " MB") : (dlMb > 0 ? dlMb + " MB" : "");
+      var etaSec = dl ? computeEtaSeconds(dl) : null;
+      var progressNode = doc.createElement("progress");
+      progressNode.className = "progress-bar";
+      progressNode.max = 100;
+      progressNode.value = pct;
+      cardChildren.push(el("div", { className: "progress-wrap" }, [
+        el("div", { className: "progress-meta" }, [
+          el("span", { text: (sizeProg || "Scaricamento in corso…") + speed }),
+          el("span", { text: pct + "%" })
+        ]),
+        progressNode,
+        el("div", { className: "progress-meta" }, [
+          el("span", { text: formatEtaHoursMinutes(etaSec) })
+        ])
+      ]));
+    }
+
+    return el("div", { className: "model-card" + (isActiveAny ? " active" : "") }, cardChildren);
+  }
+
+  function renderModelsCatalogSection() {
+    var container = byId("modelsCatalogSection");
+    if (!container) {
+      return;
+    }
+    clearNode(container);
+
+    var models = Array.isArray(state.models) ? state.models : [];
+    var installedCount = models.filter(function (m) {
+      return m.status === "installed" || m.status === "active";
+    }).length;
+    var installedGb = models.reduce(function (acc, m) {
+      if (m.status === "installed" || m.status === "active") {
+        return acc + (Number(m.size_gb) || 0);
+      }
+      return acc;
+    }, 0);
+
+    var filterBar = el("div", { className: "models-filter-bar" }, [
+      el("div", { className: "row-wrap", attrs: { role: "group", "aria-label": "Filtra modelli per ruolo" } }, [
+        el("button", {
+          type: "button",
+          className: "chip" + (state.modelsFilter === "all" ? " active" : ""),
+          text: "Tutti (" + models.length + ")",
+          onClick: function () { state.modelsFilter = "all"; renderModelsCatalogSection(); }
+        }),
+        el("button", {
+          type: "button",
+          className: "chip" + (state.modelsFilter === "actor" ? " active" : ""),
+          text: "AI Attore (GPU VRAM)",
+          onClick: function () { state.modelsFilter = "actor"; renderModelsCatalogSection(); }
+        }),
+        el("button", {
+          type: "button",
+          className: "chip" + (state.modelsFilter === "director" ? " active" : ""),
+          text: "AI Regista (CPU + RAM)",
+          onClick: function () { state.modelsFilter = "director"; renderModelsCatalogSection(); }
+        })
+      ]),
+      el("span", {
+        className: "help-note",
+        text: "Installati sul PC: " + installedCount + " (" + installedGb.toFixed(2) + " GB)"
+      })
+    ]);
+    container.appendChild(filterBar);
+
+    var actorList = models.filter(function (m) {
+      return m.role === "actor" || m.role === "both";
+    });
+    var directorList = models.filter(function (m) {
+      return m.role === "director" || m.role === "both";
+    });
+
+    if (state.modelsFilter === "all" || state.modelsFilter === "actor") {
+      var actorStack = el("div", { className: "list-stack" });
+      if (actorList.length === 0) {
+        actorStack.appendChild(el("p", { className: "help-note", text: "Nessun modello AI Attore nel catalogo." }));
+      } else {
+        actorList.forEach(function (m) { actorStack.appendChild(renderModelCard(m)); });
+      }
+      container.appendChild(el("div", { className: "stack-sm mt-md" }, [
+        el("h3", { className: "models-section-title", text: "AI Attore — Scheda Video (GPU VRAM)" }),
+        el("p", {
+          className: "help-note",
+          text: "Scrive i dialoghi, le azioni e lo stile letterario della storia in italiano."
+        }),
+        actorStack
+      ]));
+    }
+
+    if (state.modelsFilter === "all" || state.modelsFilter === "director") {
+      var dirStack = el("div", { className: "list-stack" });
+      if (directorList.length === 0) {
+        dirStack.appendChild(el("p", { className: "help-note", text: "Nessun modello AI Regista nel catalogo." }));
+      } else {
+        directorList.forEach(function (m) { dirStack.appendChild(renderModelCard(m)); });
+      }
+      container.appendChild(el("div", { className: "stack-sm mt-md" }, [
+        el("h3", { className: "models-section-title", text: "AI Regista — Memoria del PC (CPU + RAM)" }),
+        el("p", {
+          className: "help-note",
+          text: "Aggiorna riassunti e appunti in background senza occupare la scheda video."
+        }),
+        dirStack
+      ]));
+    }
+  }
+
+  function renderModelsImportSection() {
+    var container = byId("modelsImportSection");
+    if (!container) {
+      return;
+    }
+    clearNode(container);
+
+    var pathInput = el("input", {
+      type: "text",
+      id: "importModelPath",
+      className: "input",
+      value: state.importForm.filePath || "",
+      placeholder: "C:\\Modelli\\mio-modello.gguf"
+    });
+    pathInput.addEventListener("input", function (ev) {
+      state.importForm.filePath = ev.currentTarget.value;
+    });
+
+    var roleSelect = el("select", {
+      id: "importModelRole",
+      className: "select",
+      onChange: function (ev) {
+        state.importForm.role = ev.currentTarget.value;
+      }
+    }, [
+      el("option", { value: "actor", text: "AI Attore — GPU VRAM", selected: state.importForm.role !== "director" }),
+      el("option", { value: "director", text: "AI Regista — CPU + RAM", selected: state.importForm.role === "director" })
+    ]);
+
+    var nameInput = el("input", {
+      type: "text",
+      id: "importModelName",
+      className: "input",
+      value: state.importForm.displayName || "",
+      placeholder: "Nome visualizzato (facoltativo)"
+    });
+    nameInput.addEventListener("input", function (ev) {
+      state.importForm.displayName = ev.currentTarget.value;
+    });
+
+    container.appendChild(el("section", { className: "panel-card" }, [
+      el("div", { className: "panel-heading" }, [
+        el("h3", { className: "panel-title", text: "Importa file .gguf dal PC" })
+      ]),
+      el("p", {
+        className: "help-note",
+        text: "Hai già scaricato un modello .gguf sul tuo computer? Selezionalo qui per copiarlo o collegarlo in models/."
+      }),
+      el("div", { className: "field" }, [
+        el("label", { htmlFor: "importModelPath", text: "Percorso del file .gguf" }),
+        el("div", { className: "import-path-row" }, [
+          pathInput,
+          el("button", {
+            type: "button",
+            id: "btnBrowseGguf",
+            className: "btn btn-sm",
+            text: "Scegli file .gguf dal PC…",
+            onClick: handleBrowseGgufFile
+          })
+        ])
+      ]),
+      el("div", { className: "two-col-form" }, [
+        el("div", { className: "field" }, [
+          el("label", { htmlFor: "importModelRole", text: "Ruolo del modello" }),
+          roleSelect
+        ]),
+        el("div", { className: "field" }, [
+          el("label", { htmlFor: "importModelName", text: "Nome personalizzato (facoltativo)" }),
+          nameInput
+        ])
+      ]),
+      el("div", { className: "row-wrap" }, [
+        el("button", {
+          type: "button",
+          id: "btnImportModelSubmit",
+          className: "btn btn-sm btn-primary",
+          text: "Importa modello",
+          onClick: handleImportLocalModel
+        }),
+        el("button", {
+          type: "button",
+          className: "btn btn-sm btn-ghost",
+          text: "Apri cartella models/",
+          onClick: function () { openFolderWithToast("models"); }
+        })
+      ])
+    ]));
+  }
+
+  function renderModelsModalSections() {
+    renderModelsHardwareBanner();
+    renderModelsRuntimeSection();
+    renderModelsCatalogSection();
+    renderModelsImportSection();
+  }
+
+  async function handleInstallRuntime() {
+    try {
+      state.runtimeInstallProgress = {
+        job_id: null,
+        status: "running",
+        percent: 5,
+        downloaded_mb: 0,
+        total_mb: 0,
+        speed_mb_s: 0,
+        eta_seconds: null,
+        message: "Avvio installazione motore AI…"
+      };
+      renderModelsRuntimeSection();
+      updateModelsButtonState();
+      var res = await api().installRuntime(true, true);
+      state.runtimeInstallProgress = Object.assign({}, state.runtimeInstallProgress || {}, {
+        job_id: (res && res.job_id) || null,
+        status: (res && res.status) || "running",
+        percent: 5,
+        message: (res && res.message) || "Avvio installazione motore AI…"
+      });
+      renderModelsRuntimeSection();
+      updateModelsButtonState();
+      showToast("Installazione motore AI avviata in background…");
+    } catch (err) {
+      state.runtimeInstallProgress = null;
+      renderModelsRuntimeSection();
+      updateModelsButtonState();
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleUninstallRuntime() {
+    if (state.isUninstallingRuntime) {
+      return;
+    }
+    state.isUninstallingRuntime = true;
+    renderModelsRuntimeSection();
+    try {
+      var res = await api().uninstallRuntime();
+      state.runtimeInstallProgress = null;
+      if (res && typeof res === "object") {
+        state.runtimeStatus = Object.assign({}, state.runtimeStatus || {}, {
+          status: res.status || "missing",
+          cuda_ready: Boolean(res.cuda_ready),
+          cpu_ready: Boolean(res.cpu_ready),
+          install_percent: 0,
+          step: res.message || "Motore llama-server non ancora installato in runtime/.",
+          message: res.message || "Motore llama-server disinstallato completamente senza tracce residue."
+        });
+      }
+      await refreshAiRuntimeAndCatalog();
+      renderAll();
+      if (isModalOpen("modalModels")) {
+        renderModelsHardwareBanner();
+        renderModelsRuntimeSection();
+      }
+      showToast((res && res.message) || "Motore llama-server disinstallato completamente senza tracce residue.");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    } finally {
+      state.isUninstallingRuntime = false;
+      if (isModalOpen("modalModels")) {
+        renderModelsRuntimeSection();
+      }
+    }
+  }
+
+  async function handleDownloadModel(modelId) {
+    try {
+      var res = await api().downloadModel(modelId);
+      if (res && res.job_id) {
+        state.modelDownloads[modelId] = Object.assign({
+          job_id: res.job_id,
+          status: "downloading",
+          percent: 0,
+          downloaded_mb: 0,
+          total_mb: 0,
+          speed_mb_s: 0,
+          eta_seconds: null
+        }, state.modelDownloads[modelId] || {});
+      }
+      renderModelsCatalogSection();
+      updateModelsButtonState();
+    } catch (err) {
+      delete state.modelDownloads[modelId];
+      renderModelsCatalogSection();
+      updateModelsButtonState();
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleCancelModelDownload(jobId, modelId) {
+    try {
+      await api().cancelModelDownload(jobId);
+      if (modelId) {
+        delete state.modelDownloads[modelId];
+      }
+      await refreshAiRuntimeAndCatalog();
+      renderAppAndMigrationInfo();
+      renderModelsCatalogSection();
+      showToast("Scaricamento del modello annullato.");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleActivateModel(modelId, role) {
+    try {
+      await api().activateModel(modelId, role);
+      await refreshAiRuntimeAndCatalog();
+      renderAll();
+      if (isModalOpen("modalModels")) {
+        renderModelsHardwareBanner();
+        renderModelsCatalogSection();
+      }
+      showToast(role === "director" ? "Modello attivato per l'AI Regista (RAM)." : "Modello attivato per l'AI Attore (GPU VRAM).");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleDeleteModelDirect(m) {
+    if (!m || !m.id || state.deletingModelIds[m.id]) {
+      return;
+    }
+    state.deletingModelIds[m.id] = true;
+    if (isModalOpen("modalModels")) {
+      renderModelsCatalogSection();
+    }
+    try {
+      await api().deleteModel(m.id);
+      delete state.modelDownloads[m.id];
+      delete state.deletingModelIds[m.id];
+      await refreshAiRuntimeAndCatalog();
+      renderAll();
+      if (isModalOpen("modalModels")) {
+        renderModelsHardwareBanner();
+        renderModelsCatalogSection();
+      }
+      showToast("Modello «" + m.name + "» eliminato.");
+    } catch (err) {
+      delete state.deletingModelIds[m.id];
+      if (isModalOpen("modalModels")) {
+        renderModelsCatalogSection();
+      }
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleBrowseGgufFile() {
+    try {
+      var selected = await api().browseGgufFile();
+      var chosenPath = null;
+      if (selected && typeof selected === "object" && !selected.cancelled && typeof selected.file_path === "string" && selected.file_path.trim()) {
+        chosenPath = selected.file_path.trim();
+      } else if (typeof selected === "string" && selected.trim()) {
+        chosenPath = selected.trim();
+      }
+      if (chosenPath) {
+        state.importForm.filePath = chosenPath;
+        renderModelsImportSection();
+      } else if (!api().isTauriRuntime()) {
+        showToast("Selettore file nativo disponibile in AI-Chara-Play.exe (puoi scrivere il percorso .gguf a mano).");
+      }
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleImportLocalModel() {
+    var filePath = String(state.importForm.filePath || "").trim();
+    if (!filePath) {
+      showToast("Seleziona o inserisci il percorso di un file .gguf.");
+      return;
+    }
+    try {
+      var imported = await api().importLocalModel(
+        filePath,
+        state.importForm.role || "actor",
+        String(state.importForm.displayName || "").trim() || null
       );
+      state.importForm.filePath = "";
+      state.importForm.displayName = "";
+      await refreshAiRuntimeAndCatalog();
+      renderModelsCatalogSection();
+      renderModelsImportSection();
+      showToast("Modello «" + ((imported && imported.name) || "locale") + "» importato e pronto per essere attivato.");
+    } catch (err) {
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  /* ========================================================================
+     Aggiornamenti Online (GitHub) & Offline (.zip) (#modalUpdates)
+     ======================================================================== */
+  function stripVersionPrefix(raw) {
+    return String(raw || "").trim().replace(/^v/i, "");
+  }
+
+  function parseSemverTuple(raw) {
+    var clean = stripVersionPrefix(raw);
+    var m = clean.match(/^(\d+)\.(\d+)\.(\d+)(?:-([a-zA-Z]+)\.?(\d+)?)?/);
+    if (!m) {
+      return null;
+    }
+    var tag = (m[4] || "").toLowerCase();
+    var rank = 4;
+    if (tag === "dev") { rank = 0; }
+    else if (tag === "alpha") { rank = 1; }
+    else if (tag === "beta") { rank = 2; }
+    else if (tag === "rc") { rank = 3; }
+    else if (tag) { rank = 1; }
+    return [
+      Number(m[1]),
+      Number(m[2]),
+      Number(m[3]),
+      rank,
+      m[5] ? Number(m[5]) : 0
+    ];
+  }
+
+  function compareVersions(candidate, current) {
+    var pa = parseSemverTuple(candidate);
+    var pb = parseSemverTuple(current);
+    if (!pa || !pb) {
+      return null;
+    }
+    for (var i = 0; i < pa.length; i += 1) {
+      if (pa[i] > pb[i]) { return 1; }
+      if (pa[i] < pb[i]) { return -1; }
+    }
+    return 0;
+  }
+
+  function formatUpdateDate(raw) {
+    if (!raw) {
+      return "Mai controllato";
+    }
+    var d = new Date(raw);
+    if (isNaN(d.getTime())) {
+      return String(raw);
+    }
+    try {
+      return d.toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" });
+    } catch (_err) {
+      return String(raw);
+    }
+  }
+
+  function isGithubJobActive(job) {
+    return Boolean(
+      job &&
+      (job.status === "queued" || job.status === "downloading" || job.status === "verifying")
+    );
+  }
+
+  function updateUpdatesButtonState() {
+    var btn = byId("btnOpenUpdates");
+    var dot = byId("btnUpdatesDot");
+    var label = byId("updatesBtnLabel");
+    var uState = state.updateState || {};
+    var info = uState.updatesInfo;
+    var job = uState.githubJob;
+
+    if (isGithubJobActive(job)) {
+      var rawPct = job.percent != null ? job.percent : (job.progress_percent != null ? job.progress_percent : 0);
+      var pct = clampInt(rawPct, 0, 100, 0);
+      var etaSec = computeEtaSeconds(job);
+      var compactEta = formatCompactEta(etaSec);
+      if (dot) {
+        dot.className = "dot dot-warn";
+      }
+      if (label) {
+        label.textContent = "Aggiornamenti · " + pct + "%" + (compactEta ? " (" + compactEta + ")" : "");
+      }
+      if (btn) {
+        btn.title = "Scaricamento aggiornamento in corso (" + pct + "%) — " + formatEtaHoursMinutes(etaSec);
+      }
+      return;
     }
 
-    var migrationCard = byId("archiveMigrationCard");
-    if (migrationCard) {
-      migrationCard.classList.toggle("detected", legacyDetected);
-    }
-    var migrationDot = byId("archiveMigrationDot");
-    if (migrationDot) {
-      migrationDot.className = legacyDetected ? "dot dot-ok" : "dot dot-warn";
+    if (label) {
+      label.textContent = "Aggiornamenti";
     }
 
-    // Schede Doppia AI Locale
-    var dualAi = (info && info.dual_ai) || {};
-    setText("actorDevice", dualAi.actor_device || "GPU CUDA — 16 GB VRAM");
-    setText("actorStatus", formatAiStatus(dualAi.actor_status));
-
-    setText("directorDevice", dualAi.director_device || "CPU + RAM — 32 GB RAM");
-    var directorText = formatAiStatus(dualAi.director_status);
-    if (dualAi.director_enabled === false) {
-      directorText = "Disattivato nelle preferenze (Fase 3)";
+    var hasReady = Boolean(job && job.status === "ready");
+    var hasUpdate = Boolean(info && (info.update_available || info.status === "update_available"));
+    if (dot) {
+      if (hasReady || hasUpdate) {
+        dot.className = "dot dot-ok";
+      } else {
+        dot.className = "dot dot-ok is-hidden";
+      }
     }
-    setText("directorStatus", directorText);
+    if (btn) {
+      btn.title = hasReady
+        ? "Aggiornamento scaricato e verificato: pronto per l'installazione"
+        : (hasUpdate
+          ? "Nuova versione disponibile su GitHub Releases"
+          : "Aggiornamenti online (GitHub) o locali (.zip) e cronologia versioni");
+    }
+  }
+
+  function getUpdateStatusMeta(upd, isChecking) {
+    if (isChecking) {
+      return { pillClass: "pill pill-sm pill-accent", label: "Controllo su GitHub in corso…" };
+    }
+    var st = (upd && upd.status) || "never_checked";
+    if (upd && (upd.update_available || st === "update_available")) {
+      var latestVer = upd.latest_version || (upd.latest_release && upd.latest_release.version) || "";
+      return {
+        pillClass: "pill pill-sm pill-ok",
+        label: latestVer ? ("Nuova versione disponibile (v" + stripVersionPrefix(latestVer) + ")") : "Nuova versione disponibile"
+      };
+    }
+    if (st === "up_to_date") {
+      return { pillClass: "pill pill-sm pill-ok", label: "Aggiornato" };
+    }
+    if (st === "private_or_unavailable" || st === "network_error" || st === "offline" || st === "unavailable" || st === "error") {
+      return { pillClass: "pill pill-sm pill-warn", label: "Repository privata / non raggiungibile" };
+    }
+    if (st === "no_releases") {
+      return { pillClass: "pill pill-sm pill-warn", label: "Nessuna release pubblicata" };
+    }
+    return { pillClass: "pill pill-sm", label: "In attesa di controllo" };
+  }
+
+  async function refreshUpdatesStatus(silent) {
+    if (!api() || typeof api().getUpdatesStatus !== "function") {
+      return null;
+    }
+    try {
+      var res = await api().getUpdatesStatus();
+      state.updateState.updatesInfo = res;
+      if (res && res.active_job && !state.updateState.githubJob) {
+        state.updateState.githubJob = res.active_job;
+      }
+      updateUpdatesButtonState();
+      return res;
+    } catch (err) {
+      if (!silent) {
+        state.updateState.errorMsg = getErrorMessage(err);
+      }
+      return null;
+    }
+  }
+
+  async function openUpdatesModal() {
+    openModal("modalUpdates");
+    renderUpdatesModalBody();
+    await refreshUpdatesStatus(false);
+    renderUpdatesModalBody();
+  }
+
+  async function handleCheckGithubUpdates() {
+    var uState = state.updateState;
+    if (uState.isChecking || uState.isApplying) {
+      return;
+    }
+    uState.isChecking = true;
+    uState.errorMsg = "";
+    renderUpdatesModalBody();
+
+    try {
+      var res = await api().checkGithubUpdates();
+      uState.updatesInfo = res;
+      uState.isChecking = false;
+      updateUpdatesButtonState();
+      renderUpdatesModalBody();
+      if (res && (res.update_available || res.status === "update_available")) {
+        showToast("Nuova versione disponibile: v" + stripVersionPrefix(res.latest_version || ""));
+      } else if (res && res.status === "up_to_date") {
+        showToast("AI Chara-Play è già aggiornato.");
+      } else if (res && res.status === "private_or_unavailable") {
+        showToast("Repository privata o non raggiungibile: puoi aggiornare da file .zip locale.");
+      }
+    } catch (err) {
+      uState.isChecking = false;
+      uState.errorMsg = getErrorMessage(err);
+      renderUpdatesModalBody();
+      showToast(uState.errorMsg);
+    }
+  }
+
+  async function handleDownloadGithubUpdate(tag) {
+    var uState = state.updateState;
+    if (uState.isApplying || isGithubJobActive(uState.githubJob)) {
+      return;
+    }
+    uState.errorMsg = "";
+    uState.githubJob = {
+      job_id: null,
+      tag: tag || null,
+      status: "downloading",
+      percent: 0,
+      downloaded_mb: 0,
+      total_mb: 0,
+      speed_mb_s: 0,
+      eta_seconds: null,
+      message: "Avvio download da GitHub Releases…"
+    };
+    updateUpdatesButtonState();
+    renderUpdatesModalBody();
+
+    try {
+      var res = await api().downloadGithubUpdate(tag || null);
+      if (res && typeof res === "object") {
+        var existing = uState.githubJob || {};
+        uState.githubJob = Object.assign({}, existing, res, {
+          status: res.status || existing.status || "downloading"
+        });
+      }
+      updateUpdatesButtonState();
+      renderUpdatesModalBody();
+    } catch (err) {
+      uState.githubJob = null;
+      uState.errorMsg = getErrorMessage(err);
+      updateUpdatesButtonState();
+      renderUpdatesModalBody();
+      showToast(uState.errorMsg);
+    }
+  }
+
+  async function handleCancelGithubUpdate(jobId) {
+    var uState = state.updateState;
+    var activeJobId = jobId || (uState.githubJob && uState.githubJob.job_id);
+    uState.githubJob = null;
+    updateUpdatesButtonState();
+    renderUpdatesModalBody();
+    if (activeJobId && typeof api().cancelGithubUpdate === "function") {
+      try {
+        await api().cancelGithubUpdate(activeJobId);
+      } catch (_err) {
+        // Ignora errori secondari in annullamento
+      }
+    }
+    showToast("Scaricamento aggiornamento annullato.");
+  }
+
+  function handleApplyGithubUpdate(jobId) {
+    var uState = state.updateState;
+    if (uState.isApplying || !jobId) {
+      return;
+    }
+    var targetVer = stripVersionPrefix((uState.githubJob && uState.githubJob.version) || "nuova");
+    openConfirmModal(
+      "Installa e riavvia",
+      "Vuoi installare AI Chara-Play v" + targetVer + " e riavviare il programma adesso? Le cartelle protette data/, models/ e runtime/ resteranno intatte.",
+      "Installa e riavvia",
+      async function () {
+        uState.isApplying = true;
+        uState.applyingMessage = "Installazione di AI Chara-Play v" + targetVer + " in corso… il programma si riavvierà tra pochi secondi.";
+        uState.errorMsg = "";
+        renderUpdatesModalBody();
+        try {
+          var res = await api().applyGithubUpdate(jobId, true);
+          uState.applyingMessage = (res && res.message) || uState.applyingMessage;
+          if (!api().isTauriRuntime()) {
+            uState.isApplying = false;
+          }
+          renderUpdatesModalBody();
+          showToast(uState.applyingMessage);
+        } catch (err) {
+          uState.isApplying = false;
+          uState.applyingMessage = "";
+          uState.errorMsg = getErrorMessage(err);
+          renderUpdatesModalBody();
+          showToast(uState.errorMsg);
+        }
+      }
+    );
+  }
+
+  async function handleBrowseUpdateZip() {
+    var uState = state.updateState;
+    if (uState.isApplying) {
+      return;
+    }
+    uState.errorMsg = "";
+    try {
+      var picked = await api().browseUpdateZip();
+      var chosenPath = null;
+      if (picked && typeof picked === "object" && !picked.cancelled && typeof picked.file_path === "string" && picked.file_path.trim()) {
+        chosenPath = picked.file_path.trim();
+      } else if (typeof picked === "string" && picked.trim()) {
+        chosenPath = picked.trim();
+      }
+      if (chosenPath) {
+        uState.localZipPath = chosenPath;
+        await handleInspectLocalUpdateZip(chosenPath);
+      } else if (!api().isTauriRuntime()) {
+        showToast("Selettore file nativo disponibile in AI-Chara-Play.exe (puoi scrivere il percorso .zip nel campo dedicato).");
+      }
+    } catch (err) {
+      uState.errorMsg = getErrorMessage(err);
+      renderUpdatesModalBody();
+      showToast(uState.errorMsg);
+    }
+  }
+
+  async function handleInspectLocalUpdateZip(pathOverride) {
+    var uState = state.updateState;
+    if (uState.isApplying || uState.isInspectingZip) {
+      return;
+    }
+    var targetPath = String(pathOverride !== undefined ? pathOverride : (uState.localZipPath || "")).trim();
+    if (!targetPath) {
+      showToast("Seleziona o inserisci il percorso di un file .zip.");
+      return;
+    }
+    uState.localZipPath = targetPath;
+    uState.isInspectingZip = true;
+    uState.errorMsg = "";
+    renderUpdatesModalBody();
+
+    try {
+      var summary = await api().inspectLocalUpdateZip(targetPath);
+      uState.localInspection = summary;
+      uState.isInspectingZip = false;
+      renderUpdatesModalBody();
+      showToast("Pacchetto .zip analizzato: v" + stripVersionPrefix((summary && summary.version) || ""));
+    } catch (err) {
+      uState.localInspection = null;
+      uState.isInspectingZip = false;
+      uState.errorMsg = getErrorMessage(err);
+      renderUpdatesModalBody();
+      showToast(uState.errorMsg);
+    }
+  }
+
+  function handleApplyLocalUpdateZip() {
+    var uState = state.updateState;
+    var loc = uState.localInspection;
+    var targetPath = (loc && loc.file_path) || uState.localZipPath;
+    if (uState.isApplying || !targetPath) {
+      return;
+    }
+    var targetVer = stripVersionPrefix((loc && loc.version) || "selezionata");
+    var fileName = (loc && loc.file_name) || targetPath.split(/[\\/]/).pop() || "pacchetto.zip";
+
+    openConfirmModal(
+      "Installa da ZIP e riavvia",
+      "Vuoi installare AI Chara-Play v" + targetVer + " dal file «" + fileName + "» e riavviare adesso? Le cartelle protette data/, models/ e runtime/ resteranno intatte.",
+      "Installa da ZIP e riavvia",
+      async function () {
+        uState.isApplying = true;
+        uState.applyingMessage = "Installazione da pacchetto «" + fileName + "» in corso… il programma si riavvierà tra pochi secondi.";
+        uState.errorMsg = "";
+        renderUpdatesModalBody();
+        try {
+          var res = await api().applyLocalUpdateZip(targetPath, true);
+          uState.applyingMessage = (res && res.message) || uState.applyingMessage;
+          if (!api().isTauriRuntime()) {
+            uState.isApplying = false;
+          }
+          renderUpdatesModalBody();
+          showToast(uState.applyingMessage);
+        } catch (err) {
+          uState.isApplying = false;
+          uState.applyingMessage = "";
+          uState.errorMsg = getErrorMessage(err);
+          renderUpdatesModalBody();
+          showToast(uState.errorMsg);
+        }
+      }
+    );
+  }
+
+  function buildGithubProgressBlock(job, isApplying) {
+    if (!job) {
+      return null;
+    }
+    if (isGithubJobActive(job)) {
+      var rawPct = job.percent != null ? job.percent : (job.progress_percent != null ? job.progress_percent : 0);
+      var pct = clampInt(rawPct, 0, 100, 0);
+      var dlMb = job.downloaded_mb != null
+        ? Number(job.downloaded_mb)
+        : (job.downloaded_bytes ? Math.round(job.downloaded_bytes / (1024 * 1024)) : 0);
+      var totMb = job.total_mb != null
+        ? Number(job.total_mb)
+        : (job.total_bytes ? Math.round(job.total_bytes / (1024 * 1024)) : 0);
+      var speed = job.speed_mb_s ? (" · " + Number(job.speed_mb_s).toFixed(1) + " MB/s") : "";
+      var sizeText = totMb > 0
+        ? (dlMb + " / " + totMb + " MB")
+        : (dlMb > 0 ? dlMb + " MB" : (job.message || "Scaricamento in corso…"));
+      var etaSec = computeEtaSeconds(job);
+
+      var progEl = doc.createElement("progress");
+      progEl.className = "progress-bar";
+      progEl.max = 100;
+      progEl.value = pct;
+
+      return el("div", { className: "update-detail-box" }, [
+        el("div", { className: "progress-wrap" }, [
+          el("div", { className: "progress-meta" }, [
+            el("span", { text: sizeText + speed }),
+            el("span", { text: pct + "%" })
+          ]),
+          progEl,
+          el("div", { className: "progress-meta" }, [
+            el("span", { text: formatEtaHoursMinutes(etaSec) }),
+            job.status === "verifying" ? el("span", { text: "Verifica SHA-256…" }) : null
+          ])
+        ]),
+        el("div", { className: "row-wrap" }, [
+          el("button", {
+            type: "button",
+            className: "btn btn-xs btn-danger",
+            disabled: Boolean(isApplying),
+            text: "Annulla",
+            onClick: function () { handleCancelGithubUpdate(job.job_id); }
+          })
+        ])
+      ]);
+    }
+
+    if (job.status === "ready") {
+      var sha = (job.inspection && job.inspection.sha256) || job.sha256 || job.checksum_sha256 || "";
+      var verText = job.version ? ("v" + stripVersionPrefix(job.version)) : "";
+      return el("div", { className: "update-detail-box update-detail-box-ok" }, [
+        el("div", { className: "row-between" }, [
+          el("strong", { text: "Pacchetto pronto" + (verText ? " (" + verText + ")" : "") }),
+          el("span", { className: "pill pill-sm pill-ok", text: "✓ SHA-256 verificato" })
+        ]),
+        sha ? el("div", { className: "update-sha-row" }, [
+          el("span", { text: "SHA-256:" }),
+          el("code", { className: "text-mono-sm", text: sha })
+        ]) : null,
+        el("div", { className: "row-wrap" }, [
+          el("button", {
+            type: "button",
+            id: "btnApplyGithubUpdate",
+            className: "btn btn-sm btn-primary",
+            disabled: Boolean(isApplying),
+            text: "Installa e riavvia",
+            onClick: function () { handleApplyGithubUpdate(job.job_id); }
+          }),
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            disabled: Boolean(isApplying),
+            text: "Annulla",
+            onClick: function () { handleCancelGithubUpdate(job.job_id); }
+          })
+        ])
+      ]);
+    }
+
+    return null;
+  }
+
+  function renderUpdatesModalBody() {
+    var body = byId("modalUpdatesBody");
+    if (!body) {
+      return;
+    }
+    clearNode(body);
+
+    var uState = state.updateState;
+    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.0.0");
+    var upd = uState.updatesInfo || {
+      app_name: "AI Chara-Play",
+      current_version: currentVer,
+      github_repo: "Blackstar90210/AI-Chara-Play",
+      status: "never_checked",
+      checked_at: null,
+      message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
+      update_available: false,
+      latest_version: currentVer,
+      latest_release: null,
+      remote_releases: [],
+      protected_dirs: ["data", "models", "runtime"],
+      local_history: []
+    };
+
+    var installedVer = stripVersionPrefix(upd.current_version || currentVer);
+    var statusMeta = getUpdateStatusMeta(upd, uState.isChecking);
+    var protectedDirs = Array.isArray(upd.protected_dirs) && upd.protected_dirs.length
+      ? upd.protected_dirs
+      : ["data", "models", "runtime"];
+    var protectedLabel = protectedDirs.map(function (d) {
+      return String(d).replace(/\/+$/, "") + "/";
+    }).join(", ");
+
+    // Banner applicazione in corso
+    if (uState.isApplying) {
+      body.appendChild(el("section", { className: "panel-card panel-card-explicit" }, [
+        el("div", { className: "panel-heading" }, [
+          el("h3", { className: "panel-title", text: "Applicazione aggiornamento in corso…" }),
+          el("span", { className: "pill pill-sm pill-accent", text: "Riavvio automatico" })
+        ]),
+        el("p", {
+          className: "help-note",
+          text: uState.applyingMessage || "Sostituzione file in corso senza toccare data/, models/ e runtime/…"
+        })
+      ]));
+    }
+
+    // 1. Stato attuale & Controllo Online (GitHub Releases)
+    var onlineChildren = [
+      el("div", { className: "panel-heading" }, [
+        el("h3", { className: "panel-title", text: "1. Stato attuale & Controllo Online (GitHub Releases)" }),
+        el("span", { className: statusMeta.pillClass, text: statusMeta.label })
+      ]),
+      el("div", { className: "update-meta-strip" }, [
+        el("span", { text: "Versione installata: v" + installedVer }),
+        el("span", { text: "Repository: " + (upd.github_repo || "Blackstar90210/AI-Chara-Play") }),
+        el("span", { text: "Ultimo controllo: " + formatUpdateDate(upd.checked_at) })
+      ]),
+      el("div", { className: "update-protected-box" }, [
+        el("span", { text: "Cartelle protette: " + protectedLabel }),
+        el("span", { className: "pill pill-sm pill-ok", text: "Dati e modelli al sicuro" })
+      ]),
+      upd.message ? el("p", { className: "help-note", text: upd.message }) : null
+    ];
+
+    var isPrivateOrOffline = upd.status === "private_or_unavailable" ||
+      upd.status === "network_error" ||
+      upd.status === "offline" ||
+      upd.status === "unavailable";
+    if (isPrivateOrOffline) {
+      onlineChildren.push(el("p", {
+        className: "update-info-note",
+        text: "La repository GitHub è privata o non raggiungibile al momento. Puoi aggiornare AI Chara-Play anche completamente offline usando la sezione «Aggiornamento Offline da pacchetto .zip» qui sotto."
+      }));
+    }
+
+    var remoteReleases = Array.isArray(upd.remote_releases) && upd.remote_releases.length
+      ? upd.remote_releases
+      : (Array.isArray(upd.releases) ? upd.releases : []);
+    var latestRel = upd.latest_release || (remoteReleases.length > 0 ? remoteReleases[0] : null);
+    var ghJob = uState.githubJob;
+
+    if ((upd.update_available || upd.status === "update_available") && latestRel) {
+      var relVer = stripVersionPrefix(latestRel.version || upd.latest_version || "");
+      var relSize = latestRel.download_size_mb || latestRel.size_mb;
+      var relBoxChildren = [
+        el("div", { className: "row-between" }, [
+          el("strong", { text: latestRel.name || ("Versione v" + relVer) }),
+          latestRel.published_at ? el("span", { className: "help-note", text: latestRel.published_at }) : null
+        ]),
+        latestRel.notes ? el("p", { className: "help-note", text: String(latestRel.notes).slice(0, 260) }) : null
+      ];
+
+      if (!ghJob || (!isGithubJobActive(ghJob) && ghJob.status !== "ready")) {
+        relBoxChildren.push(el("div", { className: "row-wrap" }, [
+          el("button", {
+            type: "button",
+            id: "btnStartGithubDownload",
+            className: "btn btn-sm btn-primary",
+            disabled: Boolean(uState.isApplying),
+            text: "Scarica e verifica (SHA-256)" + (relSize ? " (" + relSize + " MB)" : ""),
+            onClick: function () { handleDownloadGithubUpdate(latestRel.tag || (relVer ? "v" + relVer : null)); }
+          })
+        ]));
+      }
+      onlineChildren.push(el("div", { className: "update-detail-box update-detail-box-ok" }, relBoxChildren));
+    } else if (remoteReleases.length > 0 && !ghJob) {
+      var downloadableRel = remoteReleases.find(function (r) { return Boolean(r && (r.download_url || r.tag)); });
+      if (downloadableRel && upd.status !== "up_to_date") {
+        onlineChildren.push(el("div", { className: "row-wrap" }, [
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-soft",
+            disabled: Boolean(uState.isApplying),
+            text: "Scarica e verifica (SHA-256)",
+            onClick: function () { handleDownloadGithubUpdate(downloadableRel.tag || downloadableRel.version || null); }
+          })
+        ]));
+      }
+    }
+
+    var ghProgressNode = buildGithubProgressBlock(ghJob, uState.isApplying);
+    if (ghProgressNode) {
+      onlineChildren.push(ghProgressNode);
+    }
+
+    if (uState.errorMsg) {
+      onlineChildren.push(el("p", { className: "update-error-note", text: uState.errorMsg }));
+    }
+
+    var onlineCardClass = "panel-card" +
+      ((upd.update_available || (ghJob && ghJob.status === "ready")) ? " panel-card-ok" : "");
+    body.appendChild(el("section", { className: onlineCardClass }, onlineChildren));
+
+    // 2. Aggiornamento Offline da pacchetto .zip
+    var zipInput = el("input", {
+      type: "text",
+      id: "localUpdateZipPath",
+      className: "input",
+      value: uState.localZipPath || "",
+      placeholder: "C:\\Download\\AI-Chara-Play-v2.0.0-alpha.6-win64-portable.zip",
+      disabled: Boolean(uState.isApplying)
+    });
+    zipInput.addEventListener("input", function (ev) {
+      uState.localZipPath = ev.currentTarget.value;
+    });
+
+    var offlineChildren = [
+      el("div", { className: "panel-heading" }, [
+        el("h3", { className: "panel-title", text: "2. Aggiornamento Offline da pacchetto .zip" }),
+        el("span", { className: "pill pill-sm", text: "100% Offline" })
+      ]),
+      el("p", {
+        className: "help-note",
+        text: "Hai già scaricato un archivio .zip di AI Chara-Play sul PC? Selezionalo qui per controllarne integrità, versione e file prima di installare. Le cartelle data/, models/ e runtime/ restano intatte."
+      }),
+      el("div", { className: "field" }, [
+        el("label", { htmlFor: "localUpdateZipPath", text: "Percorso pacchetto .zip locale" }),
+        el("div", { className: "import-path-row" }, [
+          zipInput,
+          el("button", {
+            type: "button",
+            id: "btnBrowseUpdateZipCard",
+            className: "btn btn-sm",
+            disabled: Boolean(uState.isApplying || uState.isInspectingZip),
+            text: "Scegli file .zip dal PC…",
+            onClick: handleBrowseUpdateZip
+          }),
+          el("button", {
+            type: "button",
+            id: "btnInspectUpdateZip",
+            className: "btn btn-sm btn-soft",
+            disabled: Boolean(uState.isApplying || uState.isInspectingZip),
+            text: uState.isInspectingZip ? "Analisi…" : "Analizza pacchetto",
+            onClick: function () { handleInspectLocalUpdateZip(); }
+          })
+        ])
+      ])
+    ];
+
+    var loc = uState.localInspection;
+    if (loc) {
+      var locVer = stripVersionPrefix(loc.version || "");
+      var cmp = loc.comparison === "newer"
+        ? 1
+        : (loc.comparison === "same"
+          ? 0
+          : (loc.comparison === "older" ? -1 : compareVersions(locVer, installedVer)));
+      var cmpPillClass = cmp === 1 ? "pill pill-sm pill-ok" : "pill pill-sm pill-warn";
+      var cmpLabel = cmp === 1
+        ? "Versione più recente"
+        : (cmp === 0 ? "Stessa versione installata" : (cmp === -1 ? "Versione precedente" : "Versione rilevata"));
+      var autoWarning = "";
+      if (loc.warning) {
+        autoWarning = loc.warning;
+      } else if (cmp === 0) {
+        autoWarning = "Attenzione: questo pacchetto contiene la stessa versione già installata (v" + locVer + ").";
+      } else if (cmp === -1) {
+        autoWarning = "Attenzione: questo pacchetto (v" + locVer + ") è precedente alla versione installata (v" + installedVer + ").";
+      }
+
+      var locSha = loc.sha256 || loc.checksum_sha256 || "";
+      var locFiles = Array.isArray(loc.will_update)
+        ? loc.will_update
+        : (Array.isArray(loc.files)
+          ? loc.files
+          : (Array.isArray(loc.files_to_update)
+            ? loc.files_to_update
+            : (Array.isArray(loc.entries) ? loc.entries : [])));
+      var locFilesCount = loc.file_count != null ? loc.file_count : locFiles.length;
+
+      var inspectionChildren = [
+        el("div", { className: "row-between" }, [
+          el("strong", { text: loc.file_name || "Pacchetto .zip" }),
+          el("div", { className: "row-wrap" }, [
+            locVer ? el("span", { className: "pill pill-sm pill-accent", text: "v" + locVer }) : null,
+            el("span", { className: cmpPillClass, text: cmpLabel }),
+            loc.size_mb != null ? el("span", { className: "pill pill-sm", text: loc.size_mb + " MB" }) : null
+          ])
+        ]),
+        locSha ? el("div", { className: "update-sha-row" }, [
+          el("span", { text: "SHA-256:" }),
+          el("code", { className: "text-mono-sm", text: locSha })
+        ]) : null,
+        el("p", {
+          className: "help-note",
+          text: "File che verranno aggiornati: " + locFilesCount + " · Cartelle protette: " + protectedLabel
+        })
+      ];
+
+      if (locFiles.length > 0) {
+        inspectionChildren.push(el("ul", { className: "update-files-list" },
+          locFiles.slice(0, 40).map(function (f) {
+            return el("li", { text: String(f) });
+          })
+        ));
+      }
+
+      if (autoWarning) {
+        inspectionChildren.push(el("p", { className: "update-warning-note", text: autoWarning }));
+      }
+
+      inspectionChildren.push(el("div", { className: "row-wrap" }, [
+        el("button", {
+          type: "button",
+          id: "btnApplyLocalUpdateZip",
+          className: "btn btn-sm btn-primary",
+          disabled: Boolean(uState.isApplying),
+          text: "Installa da ZIP e riavvia",
+          onClick: handleApplyLocalUpdateZip
+        }),
+        el("button", {
+          type: "button",
+          className: "btn btn-sm btn-ghost",
+          disabled: Boolean(uState.isApplying),
+          text: "Pulisci selezione",
+          onClick: function () {
+            uState.localInspection = null;
+            uState.errorMsg = "";
+            renderUpdatesModalBody();
+          }
+        })
+      ]));
+
+      offlineChildren.push(el("div", {
+        className: "update-detail-box" + (cmp === 1 ? " update-detail-box-ok" : "")
+      }, inspectionChildren));
+    }
+
+    body.appendChild(el("section", { className: "panel-card" }, offlineChildren));
+
+    // 3. Cronologia Versioni
+    var historyItems = (Array.isArray(upd.changelog) && upd.changelog.length)
+      ? upd.changelog
+      : (Array.isArray(upd.local_history) && upd.local_history.length
+        ? upd.local_history
+        : (Array.isArray(upd.changelog_entries) && upd.changelog_entries.length
+          ? upd.changelog_entries
+          : remoteReleases));
+    var historySource = (Array.isArray(remoteReleases) && remoteReleases.length && historyItems === remoteReleases)
+      ? "GitHub Releases"
+      : "CHANGELOG.md locale";
+
+    var historyList = el("div", { className: "list-stack" });
+    if (!historyItems || historyItems.length === 0) {
+      historyList.appendChild(el("p", {
+        className: "help-note",
+        text: "Nessuna voce di cronologia disponibile al momento."
+      }));
+    } else {
+      historyItems.forEach(function (entry) {
+        if (typeof entry === "string") {
+          historyList.appendChild(el("div", { className: "list-item" }, [
+            el("p", { className: "help-note", text: entry })
+          ]));
+          return;
+        }
+        var relV = stripVersionPrefix(entry.version || "");
+        var isCurrent = relV && relV === installedVer;
+        var titleRow = el("div", { className: "list-item-row" }, [
+          el("div", { className: "row-wrap" }, [
+            el("span", { className: "list-item-title", text: entry.name || ("v" + relV) }),
+            isCurrent ? el("span", { className: "pill pill-sm pill-accent", text: "Installata" }) : null
+          ]),
+          el("span", { className: "help-note", text: entry.published_at || entry.date || "" })
+        ]);
+        var itemChildren = [titleRow];
+        if (Array.isArray(entry.highlights) && entry.highlights.length > 0) {
+          itemChildren.push(el("ul", { className: "update-changelog-highlights" },
+            entry.highlights.map(function (h) { return el("li", { text: String(h) }); })
+          ));
+        } else if (entry.notes || entry.summary) {
+          itemChildren.push(el("p", {
+            className: "help-note",
+            text: String(entry.notes || entry.summary).slice(0, 300)
+          }));
+        }
+        historyList.appendChild(el("div", { className: "list-item" }, itemChildren));
+      });
+    }
+
+    body.appendChild(el("section", { className: "panel-card" }, [
+      el("div", { className: "panel-heading" }, [
+        el("h3", { className: "panel-title", text: "3. Cronologia Versioni" }),
+        el("span", { className: "pill pill-sm", text: historySource })
+      ]),
+      historyList
+    ]));
+
+    // Aggiorna bottoni footer modale
+    var btnCheck = byId("btnCheckUpdatesNow");
+    if (btnCheck) {
+      btnCheck.disabled = Boolean(uState.isChecking || uState.isApplying);
+      btnCheck.textContent = uState.isChecking ? "Controllo in corso…" : "Controlla su GitHub";
+    }
+    var btnPickFooter = byId("btnPickLocalUpdateZip");
+    if (btnPickFooter) {
+      btnPickFooter.disabled = Boolean(uState.isApplying || uState.isInspectingZip);
+    }
+  }
+
+  /* ========================================================================
+     Listener Eventi Tauri v2 (Runtime, Download Modelli, Streaming Chat)
+     ======================================================================== */
+  async function setupTauriEventListeners() {
+    if (state.eventsBound || !api() || typeof api().onEvent !== "function") {
+      return;
+    }
+    state.eventsBound = true;
+
+    await api().onEvent("runtime_install_progress", function (payload) {
+      if (!payload || typeof payload !== "object") {
+        return;
+      }
+      var rtEtaSec = computeEtaSeconds(payload);
+      state.runtimeInstallProgress = Object.assign({}, payload, {
+        downloaded_mb: payload.downloaded_mb != null
+          ? payload.downloaded_mb
+          : (payload.downloaded_bytes ? Math.round(payload.downloaded_bytes / (1024 * 1024)) : 0),
+        total_mb: payload.total_mb != null
+          ? payload.total_mb
+          : (payload.total_bytes ? Math.round(payload.total_bytes / (1024 * 1024)) : 0),
+        speed_mb_s: payload.speed_mb_s || 0,
+        eta_seconds: rtEtaSec
+      });
+      if (state.runtimeStatus) {
+        if (payload.status) { state.runtimeStatus.status = payload.status; }
+        if (payload.percent != null) { state.runtimeStatus.install_percent = payload.percent; }
+        if (payload.step || payload.message) { state.runtimeStatus.step = payload.step || payload.message; }
+        if (typeof payload.cuda_ready === "boolean") { state.runtimeStatus.cuda_ready = payload.cuda_ready; }
+        if (typeof payload.cpu_ready === "boolean") { state.runtimeStatus.cpu_ready = payload.cpu_ready; }
+      }
+      updateModelsButtonState();
+      if (isModalOpen("modalModels")) {
+        renderModelsRuntimeSection();
+      }
+      if (payload.status === "completed" || payload.status === "error") {
+        state.runtimeInstallProgress = null;
+        updateModelsButtonState();
+        refreshAiRuntimeAndCatalog().then(function () {
+          renderAppAndMigrationInfo();
+          renderRightPanel();
+          renderCenterStage();
+          if (isModalOpen("modalModels")) {
+            renderModelsRuntimeSection();
+          }
+        }).catch(function () {});
+        if (payload.status === "completed") {
+          showToast(payload.message || "Motore AI pronto in runtime/.");
+        } else {
+          showToast(payload.message || payload.error || "Installazione motore non riuscita.");
+        }
+      }
+    });
+
+    await api().onEvent("model_download_progress", function (payload) {
+      if (!payload || !payload.model_id) {
+        return;
+      }
+      var mId = payload.model_id;
+      var st = payload.status || "downloading";
+      if (st === "completed" || st === "installed" || st === "cancelled" || st === "error") {
+        delete state.modelDownloads[mId];
+        updateModelsButtonState();
+        refreshAiRuntimeAndCatalog().then(function () {
+          renderAppAndMigrationInfo();
+          if (isModalOpen("modalModels")) {
+            renderModelsCatalogSection();
+          }
+        }).catch(function () {});
+        if (st === "completed" || st === "installed") {
+          showToast("Modello scaricato e pronto per essere attivato.");
+        } else if (st === "error") {
+          showToast(payload.message || payload.error || "Scaricamento modello non riuscito.");
+        }
+        return;
+      }
+
+      var dlMb = payload.downloaded_mb != null
+        ? payload.downloaded_mb
+        : (payload.downloaded_bytes ? Math.round(payload.downloaded_bytes / (1024 * 1024)) : 0);
+      var totMb = payload.total_mb != null
+        ? payload.total_mb
+        : (payload.total_bytes ? Math.round(payload.total_bytes / (1024 * 1024)) : 0);
+      var speedMbS = payload.speed_mb_s || 0;
+      var etaSeconds = computeEtaSeconds({
+        eta_seconds: payload.eta_seconds,
+        downloaded_mb: dlMb,
+        total_mb: totMb,
+        speed_mb_s: speedMbS
+      });
+
+      state.modelDownloads[mId] = {
+        job_id: payload.job_id || (state.modelDownloads[mId] && state.modelDownloads[mId].job_id) || null,
+        status: "downloading",
+        percent: payload.percent != null ? payload.percent : payload.progress,
+        downloaded_mb: dlMb,
+        total_mb: totMb,
+        speed_mb_s: speedMbS,
+        eta_seconds: etaSeconds
+      };
+      updateModelsButtonState();
+      if (isModalOpen("modalModels")) {
+        renderModelsCatalogSection();
+      }
+    });
+
+    await api().onEvent("update_download_progress", function (payload) {
+      if (!payload || typeof payload !== "object") {
+        return;
+      }
+      var uState = state.updateState;
+      var st = payload.status || "downloading";
+      if (st === "cancelled") {
+        uState.githubJob = null;
+        updateUpdatesButtonState();
+        if (isModalOpen("modalUpdates")) {
+          renderUpdatesModalBody();
+        }
+        return;
+      }
+      if (st === "error") {
+        uState.githubJob = null;
+        uState.errorMsg = payload.message || payload.error || "Scaricamento aggiornamento non riuscito.";
+        updateUpdatesButtonState();
+        if (isModalOpen("modalUpdates")) {
+          renderUpdatesModalBody();
+        }
+        showToast(uState.errorMsg);
+        return;
+      }
+
+      var dlMb = payload.downloaded_mb != null
+        ? payload.downloaded_mb
+        : (payload.downloaded_bytes ? Math.round(payload.downloaded_bytes / (1024 * 1024)) : 0);
+      var totMb = payload.total_mb != null
+        ? payload.total_mb
+        : (payload.total_bytes ? Math.round(payload.total_bytes / (1024 * 1024)) : 0);
+      var speedMbS = payload.speed_mb_s || 0;
+      var etaSeconds = computeEtaSeconds({
+        eta_seconds: payload.eta_seconds,
+        downloaded_mb: dlMb,
+        total_mb: totMb,
+        speed_mb_s: speedMbS
+      });
+      var pct = payload.percent != null
+        ? payload.percent
+        : (payload.progress_percent != null ? payload.progress_percent : payload.progress);
+
+      uState.githubJob = Object.assign({}, uState.githubJob || {}, payload, {
+        status: st,
+        percent: pct,
+        downloaded_mb: dlMb,
+        total_mb: totMb,
+        speed_mb_s: speedMbS,
+        eta_seconds: etaSeconds
+      });
+
+      updateUpdatesButtonState();
+      if (isModalOpen("modalUpdates")) {
+        renderUpdatesModalBody();
+      }
+      if (st === "ready") {
+        showToast(payload.message || "Aggiornamento scaricato e verificato (SHA-256).");
+      }
+    });
+
+    await api().onEvent("chat_stream_event", function (payload) {
+      if (!payload || typeof payload !== "object") {
+        return;
+      }
+      var evType = payload.type || payload.kind || payload.event;
+      var storyId = payload.story_id || state.activeStoryId;
+      var story = getActiveStory();
+
+      if (evType === "message_start") {
+        if (!story || story.id !== storyId) {
+          return;
+        }
+        var incomingMsg = payload.message || null;
+        var msgId = (incomingMsg && incomingMsg.id) || payload.message_id;
+        if (!msgId) {
+          return;
+        }
+        if (!Array.isArray(story.messages)) {
+          story.messages = [];
+        }
+        var existingIdx = story.messages.findIndex(function (m) { return m.id === msgId; });
+        var isRegen = Boolean(
+          payload.is_regeneration ||
+          state.pendingRegenMessageId === msgId ||
+          (existingIdx >= 0 && (Number(payload.variants_total || 0) > 1 || Number(payload.variant_index || 0) > 0))
+        );
+        if (existingIdx >= 0) {
+          var existing = story.messages[existingIdx];
+          if (incomingMsg && Array.isArray(incomingMsg.variants) && incomingMsg.variants.length > 0) {
+            story.messages[existingIdx] = incomingMsg;
+          } else if (isRegen) {
+            if (!Array.isArray(existing.variants)) { existing.variants = []; }
+            var targetIdx = payload.variant_index != null ? Number(payload.variant_index) : existing.variants.length;
+            while (existing.variants.length <= targetIdx) {
+              existing.variants.push("");
+            }
+            existing.active_variant = targetIdx;
+          }
+        } else {
+          var newMsg = incomingMsg || {
+            id: msgId,
+            role: "assistant",
+            speaker_id: payload.speaker_id || "",
+            speaker_name: payload.speaker_name || "Personaggio AI",
+            avatar_initials: payload.avatar_initials || "AI",
+            avatar_accent: payload.avatar_accent || "#D4A359",
+            active_variant: payload.variant_index != null ? Number(payload.variant_index) : 0,
+            variants: [""],
+            timestamp: payload.timestamp || ""
+          };
+          story.messages.push(newMsg);
+        }
+        state.streaming = {
+          storyId: storyId,
+          messageId: msgId,
+          text: "",
+          isRegeneration: isRegen,
+          stoppedRequested: false
+        };
+        state.isBusy = true;
+        renderCenterStage();
+        scrollNarrativeToBottomIfNear(true);
+        return;
+      }
+
+      if (evType === "token") {
+        if (!story || story.id !== storyId) {
+          return;
+        }
+        var tokMsgId = payload.message_id || (state.streaming && state.streaming.messageId);
+        if (!tokMsgId) {
+          return;
+        }
+        if (!state.streaming || state.streaming.messageId !== tokMsgId) {
+          state.streaming = {
+            storyId: storyId,
+            messageId: tokMsgId,
+            text: "",
+            isRegeneration: false,
+            stoppedRequested: false
+          };
+        }
+        var chunk = payload.token != null ? payload.token : (payload.delta != null ? payload.delta : payload.text);
+        if (payload.full_text != null) {
+          state.streaming.text = String(payload.full_text);
+        } else if (chunk != null) {
+          state.streaming.text += String(chunk);
+        }
+        var targetMsg = (story.messages || []).find(function (m) { return m.id === tokMsgId; });
+        if (targetMsg && Array.isArray(targetMsg.variants)) {
+          var vIdx = clampInt(targetMsg.active_variant, 0, Math.max(0, targetMsg.variants.length - 1), 0);
+          targetMsg.variants[vIdx] = state.streaming.text;
+        }
+        if (!applyStreamingTokenToDom(tokMsgId, state.streaming.text)) {
+          renderCenterStage();
+          scrollNarrativeToBottomIfNear(true);
+        }
+        return;
+      }
+
+      if (evType === "message_done") {
+        var doneMsg = payload.message || null;
+        var doneId = (doneMsg && doneMsg.id) || payload.message_id || (state.streaming && state.streaming.messageId);
+        var wasRegen = Boolean(
+          (state.streaming && state.streaming.isRegeneration) ||
+          payload.is_regeneration ||
+          (doneId && state.pendingRegenMessageId === doneId) ||
+          (payload.variants_total != null && Number(payload.variants_total) > 1) ||
+          (payload.variant_index != null && Number(payload.variant_index) > 0)
+        );
+        var stopped = Boolean(payload.stopped || payload.interrupted || payload.cancelled);
+
+        if (story && story.id === storyId && Array.isArray(story.messages) && doneId) {
+          var dIdx = story.messages.findIndex(function (m) { return m.id === doneId; });
+          var finalTxt = payload.full_text != null ? payload.full_text : payload.content;
+          if (doneMsg) {
+            if (dIdx >= 0) {
+              story.messages[dIdx] = doneMsg;
+            } else {
+              story.messages.push(doneMsg);
+            }
+          } else if (dIdx >= 0 && finalTxt != null) {
+            var mvIdx = payload.variant_index != null
+              ? Number(payload.variant_index)
+              : clampInt(story.messages[dIdx].active_variant, 0, Math.max(0, story.messages[dIdx].variants.length - 1), 0);
+            while (story.messages[dIdx].variants.length <= mvIdx) {
+              story.messages[dIdx].variants.push("");
+            }
+            story.messages[dIdx].variants[mvIdx] = String(finalTxt);
+            story.messages[dIdx].active_variant = mvIdx;
+          }
+        }
+
+        state.streaming = null;
+        state.isBusy = false;
+        state.streamCompleted = true;
+        state.pendingSendDraft = null;
+        state.pendingRegenMessageId = null;
+        renderCenterStage();
+        renderLeftPanel();
+        scrollNarrativeToBottomIfNear(true);
+
+        if (stopped) {
+          showToast("Generazione interrotta.");
+        } else if (wasRegen) {
+          showToast("Nuova variante salvata: usa ‹ › per confrontarle.");
+        }
+
+        if (api().isTauriRuntime() && storyId) {
+          Promise.all([api().getStory(storyId), api().listStories()]).then(function (syncRes) {
+            if (syncRes[0]) { replaceStoryInList(syncRes[0]); }
+            if (Array.isArray(syncRes[1])) { state.stories = syncRes[1]; }
+            renderCenterStage();
+            renderLeftPanel();
+          }).catch(function () {});
+        }
+        return;
+      }
+
+      if (evType === "director_status") {
+        state.directorStreamStatus = payload.status || null;
+        if (payload.status === "updating") {
+          setText("directorLiveLabel", "Regista (RAM): aggiornamento memoria...");
+          return;
+        }
+        if (payload.status === "ready") {
+          if (payload.memory && story && story.id === storyId) {
+            story.memory = payload.memory;
+          }
+          if (payload.memory_updated) {
+            if (api().isTauriRuntime() && storyId && !payload.memory) {
+              api().getStory(storyId).then(function (freshStory) {
+                replaceStoryInList(freshStory);
+                renderRightPanel();
+                renderCenterStage();
+              }).catch(function () {});
+            } else {
+              renderRightPanel();
+              renderCenterStage();
+            }
+            showToast("Regista (RAM): memoria e appunti aggiornati.");
+          } else {
+            renderCenterStage();
+          }
+          return;
+        }
+        if (payload.status === "error") {
+          renderCenterStage();
+          if (payload.message || payload.error) {
+            showToast("Regista (RAM): " + (payload.message || payload.error));
+          }
+        }
+        return;
+      }
+
+      if (evType === "error") {
+        var draft = state.pendingSendDraft;
+        state.streaming = null;
+        state.isBusy = false;
+        state.pendingSendDraft = null;
+        state.pendingRegenMessageId = null;
+        if (isActorNotReadyError(payload.message || payload.error, payload.code)) {
+          state.actorNeedsSetupAlert = true;
+          var composerNode = byId("composerInput");
+          if (composerNode && draft && !composerNode.value) {
+            composerNode.value = draft;
+          }
+        }
+        renderCenterStage();
+        showToast(payload.message || payload.error || "Errore durante la generazione.");
+      }
+    });
+  }
+
+  /* ========================================================================
+     Controlli Finestra Nativa & Eventi Globali
+     ======================================================================== */
+  function updateMaximizeButtonUI(maximized) {
+    state.isMaximized = Boolean(maximized);
+    doc.body.classList.toggle("window-maximized", state.isMaximized);
+
+    var iconMax = byId("iconWinMax");
+    var iconRestore = byId("iconWinRestore");
+    var btnMax = byId("btnWinMaximize");
+
+    if (iconMax) {
+      iconMax.classList.toggle("win-ctrl-icon-hidden", state.isMaximized);
+    }
+    if (iconRestore) {
+      iconRestore.classList.toggle("win-ctrl-icon-hidden", !state.isMaximized);
+    }
+    if (btnMax) {
+      var label = state.isMaximized ? "Ripristina finestra" : "Ingrandisci finestra";
+      btnMax.setAttribute("title", label);
+      btnMax.setAttribute("aria-label", label);
+    }
+  }
+
+  async function syncMaximizedState() {
+    if (!api()) {
+      return;
+    }
+    var maximized = await api().windowIsMaximized();
+    updateMaximizeButtonUI(maximized);
   }
 
   function bindWindowControls() {
@@ -523,199 +5653,402 @@
 
     if (btnMin) {
       btnMin.addEventListener("click", function () {
-        if (global.CharaTauri) {
-          global.CharaTauri.windowMinimize();
-        }
+        if (api()) { api().windowMinimize(); }
       });
     }
-
     if (btnMax) {
       btnMax.addEventListener("click", async function () {
-        if (!global.CharaTauri) {
-          return;
-        }
-        var nowMax = await global.CharaTauri.windowToggleMaximize();
+        if (!api()) { return; }
+        var nowMax = await api().windowToggleMaximize();
         updateMaximizeButtonUI(nowMax);
       });
     }
-
     if (btnClose) {
       btnClose.addEventListener("click", function () {
-        if (global.CharaTauri) {
-          global.CharaTauri.windowClose();
-        }
+        if (api()) { api().windowClose(); }
       });
     }
-
-    if (global.CharaTauri) {
-      global.CharaTauri.onWindowResized(function () {
+    if (api()) {
+      api().onWindowResized(function () {
         syncMaximizedState();
         applySidebars();
       });
     }
   }
 
+  async function openFolderWithToast(kind) {
+    if (!api()) {
+      return;
+    }
+    var labels = {
+      data: "Cartella dati (data/)",
+      exports: "Cartella esportazioni (data/exports/)",
+      models: "Cartella modelli (models/)",
+      runtime: "Cartella motore (runtime/)",
+      root: "Cartella principale portatile"
+    };
+    var res = await api().openPortableFolder(kind);
+    if (res && res.ok) {
+      showToast("Aperta: " + (labels[kind] || kind));
+    } else if (res && res.fallback) {
+      showToast("Disponibile nell'eseguibile nativo AI-Chara-Play.exe");
+    } else {
+      showToast((res && res.error) || "Impossibile aprire la cartella richiesta.");
+    }
+  }
+
   function bindUIEvents() {
-    // Colonne richiudibili
     var btnLeft = byId("btnToggleLeft");
     var btnRight = byId("btnToggleRight");
     var backdrop = byId("drawerBackdrop");
 
     if (btnLeft) {
-      btnLeft.addEventListener("click", function () {
-        toggleSidebar("left");
-      });
+      btnLeft.addEventListener("click", function () { toggleSidebar("left"); });
     }
-
     if (btnRight) {
-      btnRight.addEventListener("click", function () {
-        toggleSidebar("right");
-      });
+      btnRight.addEventListener("click", function () { toggleSidebar("right"); });
     }
-
     if (backdrop) {
       backdrop.addEventListener("click", closeDrawers);
     }
 
-    doc.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape") {
-        closeDrawers();
-      }
-    });
-
-    // Tab Archivio
+    // Tab Archivio e Regia
     var archiveTabs = doc.querySelectorAll("[data-archive-tab]");
     for (var i = 0; i < archiveTabs.length; i += 1) {
       archiveTabs[i].addEventListener("click", function (ev) {
-        var target = ev.currentTarget.getAttribute("data-archive-tab");
-        if (target) {
-          setArchiveTab(target);
+        var tab = ev.currentTarget.getAttribute("data-archive-tab");
+        if (tab) { setArchiveTab(tab); }
+      });
+    }
+
+    var rightTabs = doc.querySelectorAll("[data-right-tab]");
+    for (var j = 0; j < rightTabs.length; j += 1) {
+      rightTabs[j].addEventListener("click", function (ev) {
+        var tab = ev.currentTarget.getAttribute("data-right-tab");
+        if (tab) { setRightTab(tab); }
+      });
+    }
+
+    // Pillola Esplicito ON/OFF nella testata storia
+    var explicitPill = byId("headerExplicitPill");
+    if (explicitPill) {
+      explicitPill.addEventListener("click", function () {
+        var story = getActiveStory();
+        if (!story) { return; }
+        var next = !story.settings.explicit_mode;
+        handleUpdateStorySettings(
+          { explicit_mode: next },
+          next ? "Modalità Esplicita attivata." : "Modalità Esplicita disattivata."
+        );
+      });
+    }
+
+    // Bottone Importa / Esporta e Diagnostica
+    var btnExport = byId("btnOpenExport");
+    if (btnExport) {
+      btnExport.addEventListener("click", function () {
+        var resultBox = byId("exportResultBox");
+        if (resultBox) {
+          resultBox.classList.add("is-hidden");
         }
-      });
-    }
-
-    // Switch Modalità Esplicita
-    var toggleExplicit = byId("toggleExplicit");
-    if (toggleExplicit) {
-      toggleExplicit.addEventListener("change", function (ev) {
-        state.explicit = Boolean(ev.currentTarget.checked);
-        writeStorage("explicit", state.explicit);
-        applyThemeAndTypography();
-        showToast(state.explicit ? "Modalità Esplicita attivata (accento bordeaux)" : "Modalità Esplicita disattivata (accento oro)");
-      });
-    }
-
-    // Selettore Stile Letterario
-    var styleChips = doc.querySelectorAll("[data-style-option]");
-    for (var j = 0; j < styleChips.length; j += 1) {
-      styleChips[j].addEventListener("click", function (ev) {
-        var styleKey = ev.currentTarget.getAttribute("data-style-option");
-        if (hasOwn(STYLE_SAMPLES, styleKey)) {
-          state.style = styleKey;
-          writeStorage("style", state.style);
-          updateNarrativePreview();
-          showToast("Stile narrativo impostato su " + STYLE_SAMPLES[styleKey].label);
+        var hasActiveStory = Boolean(state.activeStoryId && getActiveStory());
+        var noStoryNotice = byId("exportNoStoryNotice");
+        if (noStoryNotice) {
+          noStoryNotice.classList.toggle("is-hidden", hasActiveStory);
         }
-      });
-    }
-
-    // Tema Scuro / Chiaro
-    var btnDark = byId("btnThemeDark");
-    var btnLight = byId("btnThemeLight");
-    if (btnDark) {
-      btnDark.addEventListener("click", function () {
-        state.theme = "dark";
-        writeStorage("theme", "dark");
-        applyThemeAndTypography();
-      });
-    }
-    if (btnLight) {
-      btnLight.addEventListener("click", function () {
-        state.theme = "light";
-        writeStorage("theme", "light");
-        applyThemeAndTypography();
-      });
-    }
-
-    // Font Serif / Sans
-    var btnSerif = byId("btnFontSerif");
-    var btnSans = byId("btnFontSans");
-    if (btnSerif) {
-      btnSerif.addEventListener("click", function () {
-        state.font = "serif";
-        writeStorage("font", "serif");
-        applyThemeAndTypography();
-      });
-    }
-    if (btnSans) {
-      btnSans.addEventListener("click", function () {
-        state.font = "sans";
-        writeStorage("font", "sans");
-        applyThemeAndTypography();
-      });
-    }
-
-    // Dimensione carattere A- / A+
-    var btnDec = byId("btnFontDec");
-    var btnInc = byId("btnFontInc");
-    if (btnDec) {
-      btnDec.addEventListener("click", function () {
-        if (state.fontSize > FONT_SIZE_MIN) {
-          state.fontSize -= 1;
-          writeStorage("font_size", state.fontSize);
-          applyThemeAndTypography();
+        var fmtBtns = doc.querySelectorAll("#modalExport [data-export-format]");
+        for (var eb = 0; eb < fmtBtns.length; eb += 1) {
+          fmtBtns[eb].disabled = !hasActiveStory;
         }
-      });
-    }
-    if (btnInc) {
-      btnInc.addEventListener("click", function () {
-        if (state.fontSize < FONT_SIZE_MAX) {
-          state.fontSize += 1;
-          writeStorage("font_size", state.fontSize);
-          applyThemeAndTypography();
+        var btnImportInModal = byId("btnOpenImportFromExport");
+        if (btnImportInModal) {
+          btnImportInModal.disabled = false;
         }
+        openModal("modalExport");
       });
     }
 
-    // Pulsanti rapidi apertura cartelle portatili
+    var btnDiagnostics = byId("btnOpenDiagnostics");
+    if (btnDiagnostics) {
+      btnDiagnostics.addEventListener("click", async function () {
+        if (api()) {
+          state.appInfo = await api().getAppInfo();
+          state.migration = await api().getMigrationStatus();
+          renderAppAndMigrationInfo();
+        }
+        openModal("modalDiagnostics");
+      });
+    }
+
+    var btnOpenModels = byId("btnOpenModels");
+    if (btnOpenModels) {
+      btnOpenModels.addEventListener("click", openModelsModal);
+    }
+
+    var btnOpenUpdates = byId("btnOpenUpdates");
+    if (btnOpenUpdates) {
+      btnOpenUpdates.addEventListener("click", openUpdatesModal);
+    }
+
+    var btnCheckUpdatesNow = byId("btnCheckUpdatesNow");
+    if (btnCheckUpdatesNow) {
+      btnCheckUpdatesNow.addEventListener("click", handleCheckGithubUpdates);
+    }
+
+    var btnPickLocalUpdateZip = byId("btnPickLocalUpdateZip");
+    if (btnPickLocalUpdateZip) {
+      btnPickLocalUpdateZip.addEventListener("click", handleBrowseUpdateZip);
+    }
+
+    var btnAlertOpenModels = byId("btnAlertOpenModels");
+    if (btnAlertOpenModels) {
+      btnAlertOpenModels.addEventListener("click", openModelsModal);
+    }
+
+    var btnAlertEnableSim = byId("btnAlertEnableSim");
+    if (btnAlertEnableSim) {
+      btnAlertEnableSim.addEventListener("click", function () {
+        handleToggleSimulationMode(true);
+      });
+    }
+
+    var chkSimulationMode = byId("chkSimulationMode");
+    if (chkSimulationMode) {
+      chkSimulationMode.addEventListener("change", function (ev) {
+        handleToggleSimulationMode(Boolean(ev.currentTarget.checked));
+      });
+    }
+
+    // Azioni esportazione
+    var exportButtons = doc.querySelectorAll("[data-export-format]");
+    for (var k = 0; k < exportButtons.length; k += 1) {
+      exportButtons[k].addEventListener("click", function (ev) {
+        var fmt = ev.currentTarget.getAttribute("data-export-format");
+        if (fmt) { handleExportStory(fmt); }
+      });
+    }
+
+    var btnOpenExportsFolder = byId("btnOpenExportsFolder");
+    if (btnOpenExportsFolder) {
+      btnOpenExportsFolder.addEventListener("click", function () {
+        openFolderWithToast("exports");
+      });
+    }
+
+    // Importazione Chat
+    var btnOpenImportFromExport = byId("btnOpenImportFromExport");
+    if (btnOpenImportFromExport) {
+      btnOpenImportFromExport.addEventListener("click", function () {
+        closeModal("modalExport");
+        openImportChatModal();
+      });
+    }
+
+    var btnBrowseChatImport = byId("btnBrowseChatImport");
+    if (btnBrowseChatImport) {
+      btnBrowseChatImport.addEventListener("click", handleBrowseChatImport);
+    }
+
+    var btnConfirmChatImport = byId("btnConfirmChatImport");
+    if (btnConfirmChatImport) {
+      btnConfirmChatImport.addEventListener("click", handleConfirmChatImport);
+    }
+
+    // Apertura cartelle portatili
     var folderButtons = doc.querySelectorAll("[data-open-folder]");
-    var folderLabels = {
-      data: "Cartella dati (data/)",
-      models: "Cartella modelli (models/)",
-      runtime: "Cartella motore (runtime/)",
-      root: "Cartella principale portatile"
-    };
-    for (var k = 0; k < folderButtons.length; k += 1) {
-      folderButtons[k].addEventListener("click", async function (ev) {
-        var kind = ev.currentTarget.getAttribute("data-open-folder") || "root";
-        if (!global.CharaTauri) {
-          return;
-        }
-        var res = await global.CharaTauri.openPortableFolder(kind);
-        if (res && res.ok) {
-          var label = hasOwn(folderLabels, kind) ? folderLabels[kind] : kind;
-          showToast("Aperta: " + label);
-        } else if (res && res.fallback) {
-          showToast("Disponibile nell'eseguibile nativo AI-Chara-Play.exe");
-        } else {
-          showToast(res && res.error ? res.error : "Impossibile aprire la cartella richiesta");
+    for (var f = 0; f < folderButtons.length; f += 1) {
+      folderButtons[f].addEventListener("click", function (ev) {
+        openFolderWithToast(ev.currentTarget.getAttribute("data-open-folder") || "root");
+      });
+    }
+
+    // Composer: invio, *Azione*, «Dialogo», selettore persona
+    var composer = byId("composerInput");
+    if (composer) {
+      composer.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" && !ev.shiftKey) {
+          ev.preventDefault();
+          handleSendMessage();
         }
       });
     }
+
+    var btnSend = byId("btnSend");
+    if (btnSend) {
+      btnSend.addEventListener("click", handleSendMessage);
+    }
+
+    var btnStopGeneration = byId("btnStopGeneration");
+    if (btnStopGeneration) {
+      btnStopGeneration.addEventListener("click", handleStopGeneration);
+    }
+
+    var btnInsertAction = byId("btnInsertAction");
+    if (btnInsertAction && composer) {
+      btnInsertAction.addEventListener("click", function () {
+        var start = composer.selectionStart || 0;
+        var end = composer.selectionEnd || 0;
+        var sel = composer.value.slice(start, end) || "descrivi un gesto o un'azione";
+        composer.setRangeText("*" + sel + "* ", start, end, "end");
+        composer.focus();
+      });
+    }
+
+    var btnInsertDialogue = byId("btnInsertDialogue");
+    if (btnInsertDialogue && composer) {
+      btnInsertDialogue.addEventListener("click", function () {
+        var start = composer.selectionStart || 0;
+        var end = composer.selectionEnd || 0;
+        var sel = composer.value.slice(start, end) || "scrivi la tua battuta";
+        composer.setRangeText("«" + sel + "» ", start, end, "end");
+        composer.focus();
+      });
+    }
+
+    var userPersonaSelect = byId("userPersonaSelect");
+    if (userPersonaSelect) {
+      userPersonaSelect.addEventListener("change", function (ev) {
+        handleSetStoryUserPersona(ev.currentTarget.value);
+      });
+    }
+
+    var speakerTargetSelect = byId("speakerTargetSelect");
+    if (speakerTargetSelect) {
+      speakerTargetSelect.addEventListener("change", function (ev) {
+        state.composerTargetCharId = ev.currentTarget.value || "";
+        renderCenterStage();
+      });
+    }
+
+    // Form Modale Editor
+    var editorForm = byId("modalEditorForm");
+    if (editorForm) {
+      editorForm.addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        try {
+          if (state.editorSubmitHandler) {
+            await state.editorSubmitHandler();
+          }
+          closeModal("modalEditor");
+        } catch (err) {
+          showToast(getErrorMessage(err));
+        }
+      });
+    }
+
+    var btnEditorDelete = byId("btnEditorDelete");
+    if (btnEditorDelete) {
+      btnEditorDelete.addEventListener("click", function () {
+        if (state.editorDeleteHandler) {
+          state.editorDeleteHandler();
+        }
+      });
+    }
+
+    var btnConfirmOk = byId("btnConfirmOk");
+    if (btnConfirmOk) {
+      btnConfirmOk.addEventListener("click", async function () {
+        var handler = state.confirmHandler;
+        state.confirmHandler = null;
+        closeModal("modalConfirm");
+        if (handler) {
+          try {
+            await handler();
+          } catch (err) {
+            showToast(getErrorMessage(err));
+          }
+        }
+      });
+    }
+
+    // Chiusura modali e cassetti
+    var closeBtns = doc.querySelectorAll("[data-close-modal]");
+    for (var c = 0; c < closeBtns.length; c += 1) {
+      closeBtns[c].addEventListener("click", function (ev) {
+        closeModal(ev.currentTarget.getAttribute("data-close-modal"));
+      });
+    }
+
+    var backdrops = doc.querySelectorAll(".modal-backdrop");
+    for (var b = 0; b < backdrops.length; b += 1) {
+      backdrops[b].addEventListener("click", function (ev) {
+        if (ev.target === ev.currentTarget) {
+          ev.currentTarget.classList.remove("open");
+        }
+      });
+    }
+
+    doc.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") {
+        closeAllModals();
+        closeDrawers();
+      }
+    });
+  }
+
+  function renderAll() {
+    applyVisualPreferences();
+    applySidebars();
+    renderAppAndMigrationInfo();
+    renderLeftPanel();
+    renderCenterStage();
+    renderRightPanel();
   }
 
   async function init() {
-    loadPreferences();
-    applyThemeAndTypography();
-    setArchiveTab(state.activeTab);
-    applySidebars();
     bindWindowControls();
     bindUIEvents();
+    readLegacyPhase1Style();
+    state.simulationMode = loadSimulationPreference();
 
-    if (global.CharaTauri) {
-      var info = await global.CharaTauri.getAppInfo();
-      renderAppInfo(info);
+    if (!api()) {
+      return;
+    }
+
+    try {
+      await setupTauriEventListeners();
+
+      var results = await Promise.all([
+        api().getAppInfo(),
+        api().getMigrationStatus(),
+        api().getPreferences(),
+        api().getDirectorEnabled(),
+        api().listPersonas(),
+        api().listCharacters(),
+        api().listScenarios(),
+        api().listStories(),
+        typeof api().getRuntimeStatus === "function"
+          ? api().getRuntimeStatus().catch(function () { return null; })
+          : Promise.resolve(null),
+        typeof api().listModelsCatalog === "function"
+          ? api().listModelsCatalog().catch(function () { return []; })
+          : Promise.resolve([])
+      ]);
+
+      state.appInfo = results[0];
+      state.migration = results[1];
+      state.preferences = results[2] || state.preferences;
+      state.directorEnabled = Boolean(results[3]);
+      state.personas = Array.isArray(results[4]) ? results[4] : [];
+      state.characters = Array.isArray(results[5]) ? results[5] : [];
+      state.scenarios = Array.isArray(results[6]) ? results[6] : [];
+      state.stories = Array.isArray(results[7]) ? results[7] : [];
+      state.runtimeStatus = results[8];
+      state.models = Array.isArray(results[9]) ? results[9] : [];
+
+      var preferredStoryId = state.preferences.active_story_id;
+      var hasPreferred = preferredStoryId && state.stories.some(function (s) { return s.id === preferredStoryId; });
+      state.activeStoryId = hasPreferred ? preferredStoryId : (state.stories[0] ? state.stories[0].id : null);
+      if (state.activeStoryId) {
+        state.activeStory = await api().getStory(state.activeStoryId);
+        replaceStoryInList(state.activeStory);
+      }
+
+      renderAll();
       await syncMaximizedState();
+      refreshUpdatesStatus(true).catch(function () {});
+    } catch (err) {
+      showToast(getErrorMessage(err));
     }
   }
 

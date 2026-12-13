@@ -15,6 +15,7 @@ pub enum PortableFolderKind {
     Data,
     Models,
     Runtime,
+    Exports,
 }
 
 /// Esito del rilevamento non invasivo di un database V1 esistente.
@@ -30,6 +31,9 @@ pub struct PortablePaths {
     pub root_dir: PathBuf,
     pub data_dir: PathBuf,
     pub webview_data_dir: PathBuf,
+    pub backups_dir: PathBuf,
+    pub exports_dir: PathBuf,
+    pub db_path: PathBuf,
     pub models_dir: PathBuf,
     pub runtime_dir: PathBuf,
 }
@@ -46,6 +50,9 @@ impl PortablePaths {
     pub fn from_root(root_dir: PathBuf) -> Self {
         let data_dir = root_dir.join("data");
         let webview_data_dir = data_dir.join("webview2");
+        let backups_dir = data_dir.join("backups");
+        let exports_dir = data_dir.join("exports");
+        let db_path = data_dir.join(LEGACY_DB_PRIMARY);
         let models_dir = root_dir.join("models");
         let runtime_dir = root_dir.join("runtime");
 
@@ -53,6 +60,9 @@ impl PortablePaths {
             root_dir,
             data_dir,
             webview_data_dir,
+            backups_dir,
+            exports_dir,
+            db_path,
             models_dir,
             runtime_dir,
         }
@@ -63,6 +73,8 @@ impl PortablePaths {
         fs::create_dir_all(&self.root_dir)?;
         fs::create_dir_all(&self.data_dir)?;
         fs::create_dir_all(&self.webview_data_dir)?;
+        fs::create_dir_all(&self.backups_dir)?;
+        fs::create_dir_all(&self.exports_dir)?;
         fs::create_dir_all(&self.models_dir)?;
         fs::create_dir_all(&self.runtime_dir)?;
         Ok(())
@@ -92,13 +104,14 @@ impl PortablePaths {
         }
     }
 
-    /// Restituisce il percorso corrispondente a una delle 4 cartelle whitelisted.
+    /// Restituisce il percorso corrispondente a una delle cartelle whitelisted.
     pub fn resolve_folder(&self, kind: PortableFolderKind) -> &Path {
         match kind {
             PortableFolderKind::Root => &self.root_dir,
             PortableFolderKind::Data => &self.data_dir,
             PortableFolderKind::Models => &self.models_dir,
             PortableFolderKind::Runtime => &self.runtime_dir,
+            PortableFolderKind::Exports => &self.exports_dir,
         }
     }
 
@@ -162,6 +175,112 @@ pub fn resolve_portable_root_from_exe(exe_path: &Path) -> PathBuf {
     }
 
     exe_dir
+}
+
+/// Risultato della finestra nativa Windows di selezione file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BrowseFileResult {
+    pub cancelled: bool,
+    pub file_path: Option<String>,
+}
+
+/// Codifica le coppie `(descrizione, pattern)` nel formato UTF-16 double-NUL richiesto da `OPENFILENAMEW`.
+pub fn encode_win32_filter(filter_pairs: &[(&str, &str)]) -> Vec<u16> {
+    let pairs: &[(&str, &str)] = if filter_pairs.is_empty() {
+        &[("Tutti i file (*.*)", "*.*")]
+    } else {
+        filter_pairs
+    };
+
+    let mut out = Vec::new();
+    for (label, pattern) in pairs {
+        let clean_label = label.replace('\0', "");
+        let clean_pattern = pattern.replace('\0', "");
+        out.extend(clean_label.encode_utf16());
+        out.push(0);
+        out.extend(clean_pattern.encode_utf16());
+        out.push(0);
+    }
+    out.push(0);
+    out
+}
+
+/// Apre una finestra nativa Win32 `GetOpenFileNameW` associata all'eventuale finestra proprietaria.
+#[cfg(windows)]
+pub fn browse_win32_file_with_owner(
+    owner_hwnd: isize,
+    title: &str,
+    filter_pairs: &[(&str, &str)],
+) -> Result<BrowseFileResult, String> {
+    use std::ffi::OsStr;
+    use std::mem;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+
+    let filter = encode_win32_filter(filter_pairs);
+    let clean_title = title.replace('\0', "");
+    let title_wide: Vec<u16> = OsStr::new(&clean_title)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut file_buf = vec![0u16; 32768];
+
+    let mut ofn: OPENFILENAMEW = unsafe { mem::zeroed() };
+    ofn.lStructSize = mem::size_of::<OPENFILENAMEW>() as u32;
+    ofn.hwndOwner = owner_hwnd as HWND;
+    ofn.lpstrFilter = filter.as_ptr();
+    ofn.nFilterIndex = 1;
+    ofn.lpstrFile = file_buf.as_mut_ptr();
+    ofn.nMaxFile = file_buf.len() as u32;
+    ofn.lpstrTitle = title_wide.as_ptr();
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+    let ok = unsafe { GetOpenFileNameW(&mut ofn) };
+    if ok == 0 {
+        return Ok(BrowseFileResult {
+            cancelled: true,
+            file_path: None,
+        });
+    }
+
+    let len = file_buf
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(file_buf.len());
+    let chosen = String::from_utf16_lossy(&file_buf[..len])
+        .trim()
+        .to_string();
+    if chosen.is_empty() {
+        Ok(BrowseFileResult {
+            cancelled: true,
+            file_path: None,
+        })
+    } else {
+        Ok(BrowseFileResult {
+            cancelled: false,
+            file_path: Some(chosen),
+        })
+    }
+}
+
+#[cfg(not(windows))]
+pub fn browse_win32_file_with_owner(
+    _owner_hwnd: isize,
+    _title: &str,
+    _filter_pairs: &[(&str, &str)],
+) -> Result<BrowseFileResult, String> {
+    Err("Selettore file nativo disponibile solo su Windows.".to_string())
+}
+
+/// Apre la finestra nativa Win32 di selezione file senza finestra padre esplicita.
+pub fn browse_win32_file(
+    title: &str,
+    filter_pairs: &[(&str, &str)],
+) -> Result<BrowseFileResult, String> {
+    browse_win32_file_with_owner(0, title, filter_pairs)
 }
 
 /// Formatta un percorso Windows rimuovendo l'eventuale prefisso verbatim `\\?\`
@@ -249,6 +368,8 @@ mod tests {
         assert!(paths.root_dir.is_dir());
         assert!(paths.data_dir.is_dir());
         assert!(paths.webview_data_dir.is_dir());
+        assert!(paths.backups_dir.is_dir());
+        assert!(paths.exports_dir.is_dir());
         assert!(paths.models_dir.is_dir());
         assert!(paths.runtime_dir.is_dir());
 
@@ -257,6 +378,7 @@ mod tests {
             PortableFolderKind::Data,
             PortableFolderKind::Models,
             PortableFolderKind::Runtime,
+            PortableFolderKind::Exports,
         ] {
             let validated = paths
                 .validated_canonical_folder(kind)
@@ -311,6 +433,10 @@ mod tests {
             serde_json::from_str::<PortableFolderKind>("\"runtime\"").unwrap(),
             PortableFolderKind::Runtime
         );
+        assert_eq!(
+            serde_json::from_str::<PortableFolderKind>("\"exports\"").unwrap(),
+            PortableFolderKind::Exports
+        );
 
         for forbidden in [
             "\"../\"",
@@ -340,6 +466,20 @@ mod tests {
         assert_eq!(
             path_to_display_string(Path::new(r"C:\AI-Chara-Play\models")),
             r"C:\AI-Chara-Play\models"
+        );
+    }
+
+    #[test]
+    fn encodes_win32_filter_with_double_nul_termination() {
+        let encoded = encode_win32_filter(&[("Pacchetto ZIP (*.zip)", "*.zip")]);
+        assert!(encoded.ends_with(&[0, 0]));
+        let decoded = String::from_utf16_lossy(&encoded);
+        assert_eq!(decoded, "Pacchetto ZIP (*.zip)\0*.zip\0\0");
+
+        let fallback = encode_win32_filter(&[]);
+        assert_eq!(
+            String::from_utf16_lossy(&fallback),
+            "Tutti i file (*.*)\0*.*\0\0"
         );
     }
 }
