@@ -1291,7 +1291,7 @@ mod tests {
 
         assert_eq!(json["app_name"], "AI Chara-Play");
         assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(json["version"], "2.1.0-rc.9");
+        assert_eq!(json["version"], "2.1.0-rc.10");
         assert_eq!(json["runtime_mode"], "tauri-native-portable");
         assert_eq!(
             json["phase"],

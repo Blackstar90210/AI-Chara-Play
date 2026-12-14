@@ -2,6 +2,14 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.1.0-rc.10] - 14.12.2026
+### Risolto (UX Desktop PC — Ripristino Auto-Scroll Chat su Invio & Streaming)
+- **Corretto il blocco dello scroll automatico all'invio di un messaggio (`desktop/ui/js/app.js`):**
+  - Risolta la race condition introdotta in `rc.8` tra `scroll-behavior: smooth` (`layout.css`) e i ridisegni sincroni di `renderCenterStage()` su `handleSendMessage`, `stories_changed`, `message_start`, `director_status` e `message_done`, che azzeravano l'animazione verso il basso lasciando la chat immobile.
+  - Introdotti `scrollNarrativeToBottomImmediate()` (scorrimento sincrono con bypass temporaneo di `scroll-behavior: smooth`), `pendingScrollToBottom` e `autoFollowBottom` con rilevamento dello scroll manuale verso l'alto (`narrativeScroll` listener) per seguire ogni token della risposta finché l'utente non risale a rileggere messaggi precedenti.
+  - Preservata integralmente la stabilità di scroll su **✎ Modifica**, **Annulla**, **Salva modifica**, cambio variante e attivazione/arresto AI dalla colonna destra.
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla **`v2.1.0-rc.10`** (`versionCode = 11` su Android).
+
 ## [2.1.0-rc.9] - 14.12.2026
 ### Migliorato & Aggiunto (Regista Semantico 7B, Scheda di Scena Strutturata & Filtro Sensoriale)
 - **Nuovo modello Regista Semantico 7B in catalogo (`model_manager.rs`):**

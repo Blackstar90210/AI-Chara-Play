@@ -76,6 +76,9 @@
     rightTab: "regia",
     editingMsgId: null,
     lastScrollAnchorMsgId: null,
+    pendingScrollToBottom: false,
+    autoFollowBottom: false,
+    lastAppliedBottomScrollTop: 0,
     isBusy: false,
     isMaximized: false,
     runtimeStatus: null,
@@ -1071,7 +1074,7 @@
   function renderAppAndMigrationInfo() {
     var info = state.appInfo || {};
     var mig = state.migration || info.migration || {};
-    var version = info.version ? String(info.version) : "2.1.0-rc.9";
+    var version = info.version ? String(info.version) : "2.1.0-rc.10";
     var versionLabel = version.charAt(0) === "v" ? version : "v" + version;
     var isNative = Boolean(!info._is_fallback && api() && api().isTauriRuntime());
 
@@ -1464,6 +1467,11 @@
     // Preserva la posizione di scroll (e l'ancoraggio del messaggio in modifica) quando restiamo sulla stessa storia.
     var prevStoryId = container.getAttribute("data-rendered-story-id") || "";
     var sameStory = Boolean(story && prevStoryId === story.id);
+    if (!sameStory) {
+      state.pendingScrollToBottom = false;
+      state.autoFollowBottom = false;
+      state.lastAppliedBottomScrollTop = 0;
+    }
     var prevScrollTop = (scroller && sameStory) ? scroller.scrollTop : null;
     var anchorMsgId = sameStory ? (state.editingMsgId || state.lastScrollAnchorMsgId || null) : null;
     var anchorRelTop = null;
@@ -1831,8 +1839,18 @@
 
     container.setAttribute("data-rendered-story-id", story.id);
 
-    // Ripristina la posizione di scroll in modo sincrono (bypassando temporaneamente scroll-behavior: smooth)
-    if (sameStory && scroller && prevScrollTop !== null) {
+    // Scroll al fondo quando l'utente ha inviato/avviato un turno (e sta ancora seguendo il fondo);
+    // altrimenti ripristina la posizione di scroll in modo sincrono (bypassando scroll-behavior: smooth).
+    var shouldSnapToBottom = Boolean(
+      !state.editingMsgId &&
+      !anchorMsgId &&
+      (state.pendingScrollToBottom || (sameStory && state.autoFollowBottom && (state.isBusy || state.streaming)))
+    );
+
+    if (shouldSnapToBottom && scroller) {
+      scrollNarrativeToBottomImmediate(scroller);
+      state.pendingScrollToBottom = false;
+    } else if (sameStory && scroller && prevScrollTop !== null) {
       var prevScrollBehavior = scroller.style.scrollBehavior;
       scroller.style.scrollBehavior = "auto";
       scroller.scrollTop = prevScrollTop;
@@ -2496,6 +2514,9 @@
       state.composerTargetCharId = "";
       replaceStoryInList(loaded);
       state.editingMsgId = null;
+      state.pendingScrollToBottom = false;
+      state.autoFollowBottom = false;
+      state.lastAppliedBottomScrollTop = 0;
       state.preferences = await api().updatePreferences({ active_story_id: loaded.id });
       closeDrawers();
       renderAll();
@@ -2693,13 +2714,35 @@
     return runRoleStartTransition(role, true);
   }
 
+  function isNarrativeNearBottom(scroller) {
+    if (!scroller) {
+      return true;
+    }
+    return (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight) < 160;
+  }
+
+  function scrollNarrativeToBottomImmediate(scroller) {
+    if (!scroller) {
+      return;
+    }
+    var prevScrollBehavior = scroller.style.scrollBehavior;
+    scroller.style.scrollBehavior = "auto";
+    scroller.scrollTop = scroller.scrollHeight;
+    void scroller.offsetTop;
+    state.lastAppliedBottomScrollTop = scroller.scrollTop;
+    scroller.style.scrollBehavior = prevScrollBehavior;
+  }
+
   function scrollNarrativeToBottomIfNear(forceScroll) {
     var scroller = byId("narrativeScroll");
     if (!scroller) {
       return;
     }
-    if (forceScroll || (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 150)) {
-      scroller.scrollTop = scroller.scrollHeight;
+    var shouldScroll = forceScroll ||
+      state.autoFollowBottom ||
+      (!(state.isBusy || state.streaming) && isNarrativeNearBottom(scroller));
+    if (shouldScroll) {
+      scrollNarrativeToBottomImmediate(scroller);
     }
   }
 
@@ -2757,6 +2800,8 @@
     state.streamCompleted = false;
     state.pendingSendDraft = null;
     state.pendingRegenMessageId = null;
+    state.pendingScrollToBottom = true;
+    state.autoFollowBottom = true;
     renderCenterStage();
 
     try {
@@ -2774,19 +2819,27 @@
         }
         replaceStoryInList(nextStory);
         state.activeStory = nextStory;
+        var shouldFollowRes = Boolean(state.autoFollowBottom);
         if (state.streamCompleted && !state.streaming) {
           state.isBusy = false;
+          state.autoFollowBottom = false;
+          state.pendingScrollToBottom = shouldFollowRes;
           state.stories = await api().listStories();
           renderCenterStage();
           renderLeftPanel();
         } else {
+          state.pendingScrollToBottom = shouldFollowRes;
           renderCenterStage();
         }
-        scrollNarrativeToBottomIfNear(true);
+        if (shouldFollowRes) {
+          scrollNarrativeToBottomIfNear(true);
+        }
       }
     } catch (err) {
       state.isBusy = false;
       state.streaming = null;
+      state.pendingScrollToBottom = false;
+      state.autoFollowBottom = false;
       if (isActorNotReadyError(err)) {
         state.actorNeedsSetupAlert = true;
         renderCenterStage();
@@ -2836,6 +2889,9 @@
     state.streamCompleted = false;
     state.pendingSendDraft = prevDraft;
     state.pendingRegenMessageId = null;
+    state.editingMsgId = null;
+    state.pendingScrollToBottom = true;
+    state.autoFollowBottom = true;
     input.value = "";
     renderCenterStage();
 
@@ -2875,25 +2931,36 @@
         }
         replaceStoryInList(nextStory);
         state.activeStory = nextStory;
+        var shouldFollowSend = Boolean(state.autoFollowBottom);
         if (state.streamCompleted && !state.streaming) {
           state.isBusy = false;
+          state.autoFollowBottom = false;
+          state.pendingScrollToBottom = shouldFollowSend;
           state.stories = await api().listStories();
           renderCenterStage();
           renderLeftPanel();
         } else {
+          state.pendingScrollToBottom = shouldFollowSend;
           renderCenterStage();
         }
-        scrollNarrativeToBottomIfNear(true);
+        if (shouldFollowSend) {
+          scrollNarrativeToBottomIfNear(true);
+        }
       } else if (res && Array.isArray(res.messages)) {
         if (!state.streaming && !state.streamCompleted) {
           var lastMsg = res.messages[res.messages.length - 1];
           if (lastMsg && lastMsg.role === "assistant") {
+            var shouldFollowSync = Boolean(state.autoFollowBottom);
             replaceStoryInList(res);
             state.stories = await api().listStories();
             state.isBusy = false;
             state.pendingSendDraft = null;
+            state.autoFollowBottom = false;
+            state.pendingScrollToBottom = shouldFollowSync;
             renderAll();
-            scrollNarrativeToBottomIfNear(true);
+            if (shouldFollowSync) {
+              scrollNarrativeToBottomIfNear(true);
+            }
             return;
           }
         }
@@ -2904,6 +2971,8 @@
       state.isBusy = false;
       state.streaming = null;
       state.pendingSendDraft = null;
+      state.pendingScrollToBottom = false;
+      state.autoFollowBottom = false;
       if (isActorNotReadyError(err)) {
         state.actorNeedsSetupAlert = true;
         if (draftToRestore && !input.value) {
@@ -2937,6 +3006,8 @@
     state.isBusy = true;
     state.streamCompleted = false;
     state.pendingRegenMessageId = messageId;
+    state.autoFollowBottom = isNarrativeNearBottom(byId("narrativeScroll"));
+    state.pendingScrollToBottom = state.autoFollowBottom;
     renderCenterStage();
 
     try {
@@ -2989,6 +3060,8 @@
       state.isBusy = false;
       state.streaming = null;
       state.pendingRegenMessageId = null;
+      state.pendingScrollToBottom = false;
+      state.autoFollowBottom = false;
       if (isActorNotReadyError(err)) {
         state.actorNeedsSetupAlert = true;
       }
@@ -5325,7 +5398,7 @@
     clearNode(body);
 
     var uState = state.updateState;
-    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.1.0-rc.9");
+    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.1.0-rc.10");
     var upd = uState.updatesInfo || {
       app_name: "AI Chara-Play",
       current_version: currentVer,
@@ -6323,6 +6396,11 @@
           };
           story.messages.push(newMsg);
         }
+        var shouldFollowStart = Boolean(
+          state.pendingScrollToBottom ||
+          state.autoFollowBottom ||
+          (!isRegen && isNarrativeNearBottom(byId("narrativeScroll")))
+        );
         state.streaming = {
           storyId: storyId,
           messageId: msgId,
@@ -6331,8 +6409,14 @@
           stoppedRequested: false
         };
         state.isBusy = true;
+        if (shouldFollowStart) {
+          state.autoFollowBottom = true;
+          state.pendingScrollToBottom = true;
+        }
         renderCenterStage();
-        scrollNarrativeToBottomIfNear(true);
+        if (shouldFollowStart) {
+          scrollNarrativeToBottomIfNear(true);
+        }
         return;
       }
 
@@ -6366,7 +6450,7 @@
         }
         if (!applyStreamingTokenToDom(tokMsgId, state.streaming.text)) {
           renderCenterStage();
-          scrollNarrativeToBottomIfNear(true);
+          scrollNarrativeToBottomIfNear(false);
         }
         return;
       }
@@ -6404,14 +6488,19 @@
           }
         }
 
+        var shouldFollowDone = Boolean(state.autoFollowBottom);
         state.streaming = null;
         state.isBusy = false;
         state.streamCompleted = true;
         state.pendingSendDraft = null;
         state.pendingRegenMessageId = null;
+        state.autoFollowBottom = false;
+        state.pendingScrollToBottom = shouldFollowDone;
         renderCenterStage();
         renderLeftPanel();
-        scrollNarrativeToBottomIfNear(true);
+        if (shouldFollowDone) {
+          scrollNarrativeToBottomIfNear(true);
+        }
 
         if (stopped) {
           showToast("Generazione interrotta.");
@@ -6423,6 +6512,12 @@
           Promise.all([api().getStory(storyId), api().listStories()]).then(function (syncRes) {
             if (syncRes[0]) { replaceStoryInList(syncRes[0]); }
             if (Array.isArray(syncRes[1])) { state.stories = syncRes[1]; }
+            if (shouldFollowDone) {
+              var scDone = byId("narrativeScroll");
+              if (scDone && scDone.scrollTop >= state.lastAppliedBottomScrollTop - 20) {
+                state.pendingScrollToBottom = true;
+              }
+            }
             renderCenterStage();
             renderLeftPanel();
           }).catch(function () {});
@@ -6476,6 +6571,8 @@
         state.isBusy = false;
         state.pendingSendDraft = null;
         state.pendingRegenMessageId = null;
+        state.pendingScrollToBottom = false;
+        state.autoFollowBottom = false;
         if (isActorNotReadyError(payload.message || payload.error, payload.code)) {
           state.actorNeedsSetupAlert = true;
           var composerNode = byId("composerInput");
@@ -6513,6 +6610,9 @@
         }
         if (changedId && state.activeStoryId === changedId) {
           return api().getStory(changedId).then(function (fresh) {
+            if (state.streaming) {
+              return;
+            }
             if (fresh) {
               replaceStoryInList(fresh);
             }
@@ -6734,6 +6834,20 @@
     if (chkSimulationMode) {
       chkSimulationMode.addEventListener("change", function (ev) {
         handleToggleSimulationMode(Boolean(ev.currentTarget.checked));
+      });
+    }
+
+    // Rileva lo scroll manuale dell'utente verso l'alto durante la generazione per non forzare il fondo
+    var narrativeScroll = byId("narrativeScroll");
+    if (narrativeScroll) {
+      narrativeScroll.addEventListener("scroll", function () {
+        var distFromBottom = narrativeScroll.scrollHeight - narrativeScroll.scrollTop - narrativeScroll.clientHeight;
+        if (narrativeScroll.scrollTop < state.lastAppliedBottomScrollTop - 20 && distFromBottom > 24) {
+          state.autoFollowBottom = false;
+          state.pendingScrollToBottom = false;
+        } else if ((state.isBusy || state.streaming) && distFromBottom <= 24) {
+          state.autoFollowBottom = true;
+        }
       });
     }
 

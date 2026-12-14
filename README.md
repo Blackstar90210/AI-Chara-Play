@@ -1,10 +1,10 @@
-# AI Chara-Play v2.1.0-rc.9 — Edizione Nativa Portatile
+# AI Chara-Play v2.1.0-rc.10 — Edizione Nativa Portatile
 
 Applicazione desktop **100% portatile e gratuita per Windows** (zero installazione, zero file `.bat`, zero Python) per roleplay narrativo in italiano con **Doppia AI locale** (**Attore in VRAM GPU** + **Regista in RAM/CPU** via `llama.cpp`), database locale privato, interfaccia letteraria curata (**Salotto Letterario**) e **App Companion Android 15+ (`.apk`)** sulla sola rete Wi-Fi di casa.
 
-> **Stato del progetto (`v2.1.0-rc.9`):**
-> - **Desktop Windows (`AI-Chara-Play.exe`):** `v2.0.0` stabile pubblicata su GitHub; in Release Candidate **`v2.1.0-rc.9`** (allineata alla Companion Android) con **Regista Semantico 7B** in catalogo (`Qwen 2.5 7B Abliterated` in RAM), **Scheda Semantica Strutturata + Filtro Sensoriale Anti-Metagaming** per barriere fisiche/visive, normalizzazione automatica virgolette `«...»`, **Regia Pre-Turno «Coerenza Massima»**, **Pensieri Privati `((...))`** e server Wi-Fi LAN integrato.
-> - **Companion Android (`android/`):** Release Candidate **`v2.1.0-rc.9`** (`.apk` nativo Kotlin + Jetpack Compose per Android 15+ / API 35+, stile unificato *Salotto Letterario*, pulsante rapido `((Pensiero))`, toggle **Coerenza Massima (Regia Pre-Turno)**, stato live verifica scena, campo PIN sempre visibile sopra la tastiera).
+> **Stato del progetto (`v2.1.0-rc.10`):**
+> - **Desktop Windows (`AI-Chara-Play.exe`):** `v2.0.0` stabile pubblicata su GitHub; in Release Candidate **`v2.1.0-rc.10`** (allineata alla Companion Android) con auto-scroll reattivo su invio/streaming (preservando la lettura manuale verso l'alto e la stabilità su Modifica/Attivazione AI), **Regista Semantico 7B** in catalogo (`Qwen 2.5 7B Abliterated` in RAM), **Scheda Semantica Strutturata + Filtro Sensoriale Anti-Metagaming** per barriere fisiche/visive, normalizzazione automatica virgolette `«...»`, **Regia Pre-Turno «Coerenza Massima»**, **Pensieri Privati `((...))`** e server Wi-Fi LAN integrato.
+> - **Companion Android (`android/`):** Release Candidate **`v2.1.0-rc.10`** (`.apk` nativo Kotlin + Jetpack Compose per Android 15+ / API 35+, stile unificato *Salotto Letterario*, pulsante rapido `((Pensiero))`, toggle **Coerenza Massima (Regia Pre-Turno)**, stato live verifica scena, campo PIN sempre visibile sopra la tastiera).
 
 ---
 
