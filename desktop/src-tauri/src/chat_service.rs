@@ -119,8 +119,11 @@ impl PromptBuildContext {
         })
     }
 
-    fn build_actor_prompt(&self, pre_turn_brief: Option<&str>) -> prompt_builder::BuiltPrompt {
-        prompt_builder::build_actor_prompt_with_brief(
+    fn build_actor_prompt(
+        &self,
+        pre_turn_analysis: Option<&prompt_builder::PreTurnAnalysis>,
+    ) -> prompt_builder::BuiltPrompt {
+        prompt_builder::build_actor_prompt_with_analysis(
             &self.story,
             &self.speaker,
             &self.active_chars,
@@ -128,7 +131,7 @@ impl PromptBuildContext {
             &self.all_personas,
             self.scenario.as_ref(),
             ACTOR_CONTEXT_TOKENS,
-            pre_turn_brief,
+            pre_turn_analysis,
         )
     }
 }
@@ -158,7 +161,7 @@ async fn maybe_run_pre_turn_brief(
     story_id: &str,
     prompt_ctx: &PromptBuildContext,
     cancel_flag: &AtomicBool,
-) -> Option<String> {
+) -> Option<prompt_builder::PreTurnAnalysis> {
     if cancel_flag.load(Ordering::SeqCst)
         || prompt_ctx.story.messages.is_empty()
         || !prompt_ctx.story.settings.pre_turn_director
@@ -179,13 +182,16 @@ async fn maybe_run_pre_turn_brief(
         &prompt_ctx.user_persona,
         prompt_builder::DEFAULT_PRE_TURN_RECENT_TURNS,
     );
-    let brief = orch.run_pre_turn_director_brief(&pre_msgs, cancel_flag).await;
+    let last_user_visible = prompt_builder::last_visible_user_message(&prompt_ctx.story);
+    let analysis = orch
+        .run_pre_turn_director_brief(&pre_msgs, last_user_visible.as_deref(), cancel_flag)
+        .await;
 
     let mut ready_ev = make_chat_event(story_id, "director_status");
     ready_ev.status = Some("ready".to_string());
     events.emit_chat(ready_ev);
 
-    brief
+    analysis
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -279,9 +285,9 @@ fn spawn_actor_stream_and_director(
         events.emit_chat(start_ev);
 
         let built = if let Some(ctx) = prompt_ctx {
-            let brief =
+            let analysis =
                 maybe_run_pre_turn_brief(&events, &db, &orch, &story_id, &ctx, &cancel_flag).await;
-            ctx.build_actor_prompt(brief.as_deref())
+            ctx.build_actor_prompt(analysis.as_ref())
         } else {
             prebuilt.expect("prebuilt prompt required when prompt_ctx is None")
         };
@@ -683,7 +689,7 @@ pub fn regenerate_chat_variant_shared(
     spawn_bg(async move {
         let cancel_flag = gen_guard.cancel_flag();
         events.emit_chat(start_ev);
-        let brief = maybe_run_pre_turn_brief(
+        let analysis = maybe_run_pre_turn_brief(
             &events,
             &db,
             &orchestrator,
@@ -692,7 +698,7 @@ pub fn regenerate_chat_variant_shared(
             &cancel_flag,
         )
         .await;
-        let built = prompt_ctx.build_actor_prompt(brief.as_deref());
+        let built = prompt_ctx.build_actor_prompt(analysis.as_ref());
         let _ = stream_actor_response_and_emit(
             &events,
             &db,

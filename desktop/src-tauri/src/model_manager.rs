@@ -32,7 +32,7 @@ pub struct CatalogModelSpec {
     pub description: &'static str,
 }
 
-pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 5] = [
+pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 6] = [
     CatalogModelSpec {
         id: "nemomix-unleashed-12b-q5km",
         role: "actor",
@@ -67,10 +67,21 @@ pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 5] = [
         description: "Versione abliterated (senza censure) di Gemma 3 12B: molto espressivo nei dialoghi in italiano e nelle scene intimiste o passionali.",
     },
     CatalogModelSpec {
+        id: "qwen25-7b-abliterated-regista-q4km",
+        role: "director",
+        name: "Qwen 2.5 7B Abliterated — Regista Semantico (Q4_K_M)",
+        badge: "Consigliato Regista (32 GB RAM)",
+        size_gb: 4.36,
+        mem_estimated_mb: 5373,
+        filename: "Qwen2.5-7B-Instruct-abliterated.Q4_K_M.gguf",
+        download_url: "https://huggingface.co/mradermacher/Qwen2.5-7B-Instruct-abliterated-GGUF/resolve/main/Qwen2.5-7B-Instruct-abliterated.Q4_K_M.gguf",
+        description: "Regista semantico uncensored ad alta comprensione di spazi, barriere visive e percezione in italiano (~5,4 GB RAM su CPU, zero impatto sui 16 GB VRAM).",
+    },
+    CatalogModelSpec {
         id: "qwen25-3b-abliterated-regista-q4km",
         role: "director",
         name: "Qwen 2.5 3B Abliterated — Regista Uncensored (Q4_K_M)",
-        badge: "Consigliato Regista",
+        badge: "Leggero (Veloce)",
         size_gb: 1.8,
         mem_estimated_mb: 2537,
         filename: "Qwen2.5-3B-Instruct-abliterated.Q4_K_M.gguf",
@@ -186,6 +197,21 @@ pub fn estimate_memory_mb_from_bytes(size_bytes: u64, role: &str) -> u64 {
 
 pub fn find_catalog_spec(model_id: &str) -> Option<&'static CatalogModelSpec> {
     RECOMMENDED_CATALOG.iter().find(|m| m.id == model_id)
+}
+
+pub fn validate_catalog_model_spec(spec: &CatalogModelSpec) -> Result<(), String> {
+    if !spec.download_url.starts_with("https://huggingface.co/") {
+        return Err("Origine download modello non autorizzata (ammesso solo https://huggingface.co/).".to_string());
+    }
+    if spec.filename.is_empty()
+        || spec.filename.contains('/')
+        || spec.filename.contains('\\')
+        || spec.filename.contains("..")
+        || !spec.filename.to_lowercase().ends_with(".gguf")
+    {
+        return Err("Nome file modello nel catalogo non valido.".to_string());
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -707,9 +733,7 @@ async fn run_model_download_worker(
     let started_at = Instant::now();
 
     let res: Result<bool, String> = async {
-        if !spec.download_url.starts_with("https://") {
-            return Err("Origine download modello non HTTPS bloccata.".to_string());
-        }
+        validate_catalog_model_spec(spec)?;
 
         let client = build_https_only_client(None)?;
         let resp = client
@@ -908,8 +932,8 @@ mod tests {
     }
 
     #[test]
-    fn catalog_matches_exact_five_v1_models() {
-        assert_eq!(RECOMMENDED_CATALOG.len(), 5);
+    fn catalog_matches_expected_six_models_with_7b_director() {
+        assert_eq!(RECOMMENDED_CATALOG.len(), 6);
         let ids: Vec<&str> = RECOMMENDED_CATALOG.iter().map(|m| m.id).collect();
         assert_eq!(
             ids,
@@ -917,12 +941,18 @@ mod tests {
                 "nemomix-unleashed-12b-q5km",
                 "cydonia-24b-v41-q4ks",
                 "gemma3-12b-abliterated-q5km",
+                "qwen25-7b-abliterated-regista-q4km",
                 "qwen25-3b-abliterated-regista-q4km",
                 "dolphin3-llama32-3b-regista-q4km",
             ]
         );
         assert_eq!(RECOMMENDED_CATALOG[0].role, "actor");
         assert_eq!(RECOMMENDED_CATALOG[3].role, "director");
+        assert_eq!(RECOMMENDED_CATALOG[4].role, "director");
+        assert_eq!(RECOMMENDED_CATALOG[5].role, "director");
+        for spec in &RECOMMENDED_CATALOG {
+            validate_catalog_model_spec(spec).expect("catalog spec url & filename valid");
+        }
     }
 
     #[test]
@@ -964,8 +994,8 @@ mod tests {
         db.set_active_model("nemomix-unleashed-12b-q5km", "actor")
             .unwrap();
         let view = mgr.get_catalog_view().unwrap();
-        // 5 catalog entries + 1 local custom entry
-        assert_eq!(view.len(), 6);
+        // 6 catalog entries + 1 local custom entry
+        assert_eq!(view.len(), 7);
 
         let nemo = view
             .iter()

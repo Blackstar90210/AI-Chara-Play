@@ -102,23 +102,23 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.1.0-rc.8",
+        current_version: "2.1.0-rc.9",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.1.0-rc.8",
+        latest_version: "2.1.0-rc.9",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         local_history: [
           {
-            version: "2.1.0-rc.8",
-            name: "v2.1.0-rc.8 — Fix UX Desktop: Scroll Stabile su Modifica/Attivazione AI & Copia Formattata dai Fumetti",
-            published_at: "13.12.2026",
+            version: "2.1.0-rc.9",
+            name: "v2.1.0-rc.9 — Regista Semantico 7B, Scheda di Scena Strutturata & Filtro Sensoriale",
+            published_at: "14.12.2026",
             highlights: [
-              "Rimosso DETACHED_PROCESS in conflitto con CREATE_NO_WINDOW nell'avvio di PowerShell (updater.rs): ora l'helper sostituisce i file e riavvia AI-Chara-Play.exe correttamente."
+              "Nuovo Regista Semantico Qwen 2.5 7B Abliterated in RAM, Scheda di Scena JSON e Filtro Sensoriale anti-metagaming dietro barriere visive."
             ]
           },
           {
@@ -328,11 +328,27 @@
           job_id: null
         },
         {
+          id: "qwen25-7b-abliterated-regista-q4km",
+          name: "Qwen 2.5 7B Abliterated — Regista Semantico (Q4_K_M)",
+          role: "director",
+          recommended: true,
+          badge: "Consigliato Regista (32 GB RAM)",
+          size_gb: 4.36,
+          mem_estimated_mb: 5373,
+          description: "Regista semantico uncensored ad alta comprensione di spazi, barriere visive e percezione in italiano (~5,4 GB RAM su CPU, zero impatto sui 16 GB VRAM).",
+          status: "not_downloaded",
+          active_roles: [],
+          is_custom: false,
+          filename: "Qwen2.5-7B-Instruct-abliterated.Q4_K_M.gguf",
+          download_progress: 0,
+          job_id: null
+        },
+        {
           id: "qwen25-3b-abliterated-regista-q4km",
           name: "Qwen 2.5 3B Abliterated — Regista Uncensored (Q4_K_M)",
           role: "director",
-          recommended: true,
-          badge: "Consigliato Regista",
+          recommended: false,
+          badge: "Leggero (Veloce)",
           size_gb: 1.8,
           mem_estimated_mb: 2537,
           description: "Regista uncensored leggero in RAM e veloce su CPU Ryzen 5800X: aggiorna memoria e Lorebook anche con scene esplicite senza toccare la GPU.",
@@ -833,7 +849,7 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.1.0-rc.8",
+      version: "2.1.0-rc.9",
       phase: "Fase 5 — Server LAN QR+PIN & Companion Android 15",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",

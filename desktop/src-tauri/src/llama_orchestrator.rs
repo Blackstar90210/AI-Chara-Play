@@ -1,6 +1,6 @@
 use crate::db::DatabaseManager;
 use crate::prompt_builder::{
-    build_director_prompt, sanitize_pre_turn_brief, BuiltPrompt, ChatMessage,
+    build_director_prompt, parse_pre_turn_analysis, BuiltPrompt, ChatMessage, PreTurnAnalysis,
     DEFAULT_DIRECTOR_RECENT_TURNS,
 };
 use crate::runtime_manager::find_llama_server_binary;
@@ -875,13 +875,15 @@ impl DualAIOrchestrator {
             .await
     }
 
-    /// Esegue un briefing lampo pre-turno sull'AI Regista (CPU/RAM) con timeout breve (8s)
-    /// e fallback trasparente in caso di errore, timeout o interruzione utente.
+    /// Esegue l'analisi semantica e il Filtro Sensoriale pre-turno sull'AI Regista (CPU/RAM)
+    /// con timeout adeguato (25s) per modelli 7B/8B, attesa breve (fino a 4s) se il post-turno
+    /// precedente sta terminando, e fallback trasparente su errore, timeout o interruzione utente.
     pub async fn run_pre_turn_director_brief(
         &self,
         messages: &[ChatMessage],
+        last_user_visible_text: Option<&str>,
         cancel_flag: &AtomicBool,
-    ) -> Option<String> {
+    ) -> Option<PreTurnAnalysis> {
         if cancel_flag.load(Ordering::SeqCst) || !self.db.get_director_enabled().unwrap_or(true) {
             return None;
         }
@@ -895,14 +897,24 @@ impl DualAIOrchestrator {
             format!("{}/v1/chat/completions", pair.director.base_url())
         };
 
-        if self
-            .director_updating
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            // Se il Regista CPU è già impegnato nel post-turno precedente, evita code su porta 8772
-            // e cede subito il passo all'Attore con fallback trasparente (0 ms).
-            return None;
+        // Se il Regista CPU sta finendo il post-turno precedente, attende fino a 4s (interrompibile subito)
+        // invece di saltare a 0 ms, evitando che la verifica semantica vada persa nei turni rapidi.
+        let acquire_deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            if cancel_flag.load(Ordering::SeqCst) {
+                return None;
+            }
+            if self
+                .director_updating
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                break;
+            }
+            if Instant::now() >= acquire_deadline {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
         struct UpdatingGuard<'a>(&'a AtomicBool);
         impl Drop for UpdatingGuard<'_> {
@@ -925,12 +937,12 @@ impl DualAIOrchestrator {
             _ = cancel_fut => return None,
         };
 
-        let cleaned = sanitize_pre_turn_brief(&raw)?;
+        let analysis = parse_pre_turn_analysis(&raw, last_user_visible_text)?;
         let elapsed_ms = started.elapsed().as_millis() as u64;
         if let Ok(mut pair) = self.instances.lock() {
             pair.director.last_update_ms = elapsed_ms;
         }
-        Some(cleaned)
+        Some(analysis)
     }
 
     pub async fn run_director_memory_update(&self, story_id: &str) -> bool {
@@ -1184,34 +1196,56 @@ where
     Ok(full_text)
 }
 
-pub async fn request_pre_turn_director_from_url(
+async fn post_director_json_with_fallback(
     http_client: &reqwest::Client,
     url: &str,
     messages: &[ChatMessage],
+    max_tokens: u32,
+    temperature: f32,
+    timeout: Duration,
+    label: &str,
 ) -> Result<String, String> {
-    let payload = json!({
+    let structured_payload = json!({
         "messages": messages,
-        "max_tokens": 180,
-        "temperature": 0.12,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "response_format": { "type": "json_object" },
         "stream": false,
     });
 
-    let resp = http_client
+    let mut resp = http_client
         .post(url)
-        .timeout(Duration::from_secs(8))
-        .json(&payload)
+        .timeout(timeout)
+        .json(&structured_payload)
         .send()
         .await
-        .map_err(|e| format!("Errore chiamata Regista Pre-Turno: {e}"))?;
+        .map_err(|e| format!("Errore chiamata {label}: {e}"))?;
+
+    // Fallback automatico per build legacy di llama-server che rifiutano `response_format` con 400/422.
+    if resp.status().as_u16() == 400 || resp.status().as_u16() == 422 {
+        let plain_payload = json!({
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": false,
+        });
+        resp = http_client
+            .post(url)
+            .timeout(timeout)
+            .json(&plain_payload)
+            .send()
+            .await
+            .map_err(|e| format!("Errore chiamata {label} (fallback): {e}"))?;
+    }
 
     if !resp.status().is_success() {
-        return Err(format!("Regista Pre-Turno HTTP {}", resp.status()));
+        return Err(format!("{label} HTTP {}", resp.status()));
     }
 
     let body: Value = resp
         .json()
         .await
-        .map_err(|e| format!("JSON Regista Pre-Turno non valido: {e}"))?;
+        .map_err(|e| format!("JSON {label} non valido: {e}"))?;
 
     let content = body
         .get("choices")
@@ -1226,46 +1260,38 @@ pub async fn request_pre_turn_director_from_url(
     Ok(content)
 }
 
+pub async fn request_pre_turn_director_from_url(
+    http_client: &reqwest::Client,
+    url: &str,
+    messages: &[ChatMessage],
+) -> Result<String, String> {
+    post_director_json_with_fallback(
+        http_client,
+        url,
+        messages,
+        460,
+        0.10,
+        Duration::from_secs(25),
+        "Regista Pre-Turno",
+    )
+    .await
+}
+
 pub async fn request_director_completion_from_url(
     http_client: &reqwest::Client,
     url: &str,
     messages: &[ChatMessage],
 ) -> Result<String, String> {
-    let payload = json!({
-        "messages": messages,
-        "max_tokens": 440,
-        "temperature": 0.18,
-        "stream": false,
-    });
-
-    let resp = http_client
-        .post(url)
-        .timeout(Duration::from_secs(40))
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| format!("Errore chiamata Regista: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("Regista HTTP {}", resp.status()));
-    }
-
-    let body: Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("JSON Regista non valido: {e}"))?;
-
-    let content = body
-        .get("choices")
-        .and_then(|c| c.get(0))
-        .and_then(|c0| c0.get("message"))
-        .and_then(|m| m.get("content"))
-        .and_then(|s| s.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
-
-    Ok(content)
+    post_director_json_with_fallback(
+        http_client,
+        url,
+        messages,
+        520,
+        0.16,
+        Duration::from_secs(55),
+        "Regista",
+    )
+    .await
 }
 
 pub fn extract_director_memory_json(
@@ -1307,6 +1333,7 @@ pub fn extract_director_memory_json(
 mod tests {
     use super::*;
     use crate::db::{configure_connection, init_schema_conn, seed_if_empty_conn};
+    use crate::prompt_builder::sanitize_pre_turn_brief;
     use rusqlite::Connection;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -1672,6 +1699,71 @@ mod tests {
         let sanitized = sanitize_pre_turn_brief(&raw).expect("sanitized brief");
         assert!(sanitized.contains("POSIZIONI: Clara vicino alla finestra."));
         assert!(sanitized.contains("GENERE GRAMMATICALE: Femminile."));
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn director_json_request_falls_back_cleanly_on_http_400_and_parses_barrier() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            // 1a richiesta (con response_format): risponde 400 per simulare llama-server legacy
+            let (mut sock1, _) = listener.accept().await.unwrap();
+            let mut buf1 = [0u8; 4096];
+            let n1 = sock1.read(&mut buf1).await.unwrap_or(0);
+            let req1 = String::from_utf8_lossy(&buf1[..n1]);
+            assert!(req1.contains("response_format"));
+            let resp1 = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            sock1.write_all(resp1.as_bytes()).await.unwrap();
+            sock1.shutdown().await.unwrap();
+
+            // 2a richiesta (fallback senza response_format): risponde 200 OK con JSON semantico
+            let (mut sock2, _) = listener.accept().await.unwrap();
+            let mut buf2 = [0u8; 4096];
+            let n2 = sock2.read(&mut buf2).await.unwrap_or(0);
+            let req2 = String::from_utf8_lossy(&buf2[..n2]);
+            assert!(!req2.contains("response_format"));
+            let inner = json!({
+                "posizioni": "Clara in doccia; Jeanne fuori tenda",
+                "barriera_attiva": true,
+                "descrizione_barriera": "tenda doccia chiusa",
+                "stato_fisico": "Doccia attiva",
+                "genere_grammaticale": "Femminile",
+                "percepibile_da_ai": "«E cosa ne pensi?»",
+                "nascosto_da_barriera": "Azione privata",
+                "vincoli_turno": "Non aprire la tenda"
+            })
+            .to_string();
+            let body = json!({
+                "choices": [{ "message": { "content": inner } }]
+            })
+            .to_string();
+            let resp2 = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock2.write_all(resp2.as_bytes()).await.unwrap();
+            sock2.shutdown().await.unwrap();
+        });
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("http://{addr}/v1/chat/completions");
+        let msgs = vec![ChatMessage {
+            role: "user".to_string(),
+            content: "Analizza".to_string(),
+        }];
+        let raw = request_pre_turn_director_from_url(&client, &url, &msgs)
+            .await
+            .expect("fallback 200 ok");
+        let parsed = parse_pre_turn_analysis(&raw, Some("«E cosa ne pensi?»")).expect("parsed");
+        assert!(parsed.barrier_active);
+        assert_eq!(
+            parsed.filtered_last_user_turn.as_deref(),
+            Some("«E cosa ne pensi?»")
+        );
 
         server.await.unwrap();
     }

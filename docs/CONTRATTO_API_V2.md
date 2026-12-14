@@ -1,6 +1,6 @@
 # AI Chara-Play v2.0 — Contratto API & Architettura Nativa
 
-**Versione contratto:** `2.1.0-rc.8` (Fase 5 — Server LAN `axum` + Companion Android 15 `.apk`)  
+**Versione contratto:** `2.1.0-rc.9` (Fase 5 — Server LAN `axum` + Companion Android 15 `.apk`)  
 **Responsabile Backend:** Dario (`dario-motore-ai_locale`)  
 **Destinatari:** Viola (`desktop/ui/`), Divisione Android (`android/`), Pietro (QA), Maria Grazia (Sicurezza)
 
@@ -309,7 +309,7 @@ Tutti i 40 comandi delle Fasi 1–2 restano invariati e retrocompatibili (inclus
   - `event: "message_start"`: `{ story_id, event, message_id, speaker_id, speaker_name, variant_index, variants_total, is_regeneration }`
   - `event: "token"`: `{ story_id, event, message_id, delta }`
   - `event: "message_done"`: `{ story_id, event, message_id, full_text, variant_index, tokens_generated, tokens_per_sec, is_regeneration }`
-  - `event: "director_status"`: `{ story_id, event, status: "updating" \| "ready", memory_updated?, activated_lore_ids? }`
+  - `event: "director_status"`: `{ story_id, event, status: "checking" \| "updating" \| "ready", memory_updated?, activated_lore_ids? }`
   - `event: "error"`: `{ story_id, event, message_id?, code, message }`
 
 ---
@@ -391,7 +391,7 @@ Salva in `data/exports/<slug>.json` (`media_type`: `"application/json; charset=u
 
 ---
 
-## 10. Contratto Server LAN `axum` & Companion Android 15+ (Fase 5 — `v2.1.0-alpha.1` → `v2.1.0-rc.8`)
+## 10. Contratto Server LAN `axum` & Companion Android 15+ (Fase 5 — `v2.1.0-alpha.1` → `v2.1.0-rc.9`)
 
 Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente le API JSON/SSE per l'applicazione companion nativa Android (`.apk`, Android 15 / API 35+)** sulla rete Wi-Fi privata locale. Non espone alcuna interfaccia web HTML/PWA.
 

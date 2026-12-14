@@ -1071,7 +1071,7 @@
   function renderAppAndMigrationInfo() {
     var info = state.appInfo || {};
     var mig = state.migration || info.migration || {};
-    var version = info.version ? String(info.version) : "2.1.0-rc.8";
+    var version = info.version ? String(info.version) : "2.1.0-rc.9";
     var versionLabel = version.charAt(0) === "v" ? version : "v" + version;
     var isNative = Boolean(!info._is_fallback && api() && api().isTauriRuntime());
 
@@ -2272,7 +2272,7 @@
               el("span", { className: "ai-slot-name", text: "Coerenza Massima (Regia Pre-Turno)" }),
               el("span", {
                 className: "ai-slot-device",
-                text: "Prima che l'Attore risponda, la Regista controlla posizioni, vestiti, oggetti e genere (~1–2s)."
+                text: "Prima che l'Attore risponda, la Regista verifica posizioni, barriere visive, percezione e stato fisico."
               })
             ]),
             el("label", { className: "switch switch-compact" }, [
@@ -5325,7 +5325,7 @@
     clearNode(body);
 
     var uState = state.updateState;
-    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.1.0-rc.8");
+    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.1.0-rc.9");
     var upd = uState.updatesInfo || {
       app_name: "AI Chara-Play",
       current_version: currentVer,

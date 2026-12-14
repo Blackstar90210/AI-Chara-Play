@@ -1,10 +1,10 @@
-# AI Chara-Play v2.1.0-rc.8 — Edizione Nativa Portatile
+# AI Chara-Play v2.1.0-rc.9 — Edizione Nativa Portatile
 
 Applicazione desktop **100% portatile e gratuita per Windows** (zero installazione, zero file `.bat`, zero Python) per roleplay narrativo in italiano con **Doppia AI locale** (**Attore in VRAM GPU** + **Regista in RAM/CPU** via `llama.cpp`), database locale privato, interfaccia letteraria curata (**Salotto Letterario**) e **App Companion Android 15+ (`.apk`)** sulla sola rete Wi-Fi di casa.
 
-> **Stato del progetto (`v2.1.0-rc.8`):**
-> - **Desktop Windows (`AI-Chara-Play.exe`):** `v2.0.0` stabile pubblicata su GitHub; in Release Candidate **`v2.1.0-rc.8`** (allineata alla Companion Android) con scroll stabile su modifica messaggi e attivazione AI, copia e incolla formattato (`*...*`, `«...»`, `((...))`) dai fumetti utente e AI, **Regia Pre-Turno «Coerenza Massima»**, **Muro della Percezione**, **Pensieri Privati `((...))`** e server Wi-Fi LAN integrato.
-> - **Companion Android (`android/`):** Release Candidate **`v2.1.0-rc.8`** (`.apk` nativo Kotlin + Jetpack Compose per Android 15+ / API 35+, stile unificato *Salotto Letterario*, pulsante rapido `((Pensiero))`, toggle **Coerenza Massima (Regia Pre-Turno)**, stato live verifica scena, campo PIN sempre visibile sopra la tastiera).
+> **Stato del progetto (`v2.1.0-rc.9`):**
+> - **Desktop Windows (`AI-Chara-Play.exe`):** `v2.0.0` stabile pubblicata su GitHub; in Release Candidate **`v2.1.0-rc.9`** (allineata alla Companion Android) con **Regista Semantico 7B** in catalogo (`Qwen 2.5 7B Abliterated` in RAM), **Scheda Semantica Strutturata + Filtro Sensoriale Anti-Metagaming** per barriere fisiche/visive, normalizzazione automatica virgolette `«...»`, **Regia Pre-Turno «Coerenza Massima»**, **Pensieri Privati `((...))`** e server Wi-Fi LAN integrato.
+> - **Companion Android (`android/`):** Release Candidate **`v2.1.0-rc.9`** (`.apk` nativo Kotlin + Jetpack Compose per Android 15+ / API 35+, stile unificato *Salotto Letterario*, pulsante rapido `((Pensiero))`, toggle **Coerenza Massima (Regia Pre-Turno)**, stato live verifica scena, campo PIN sempre visibile sopra la tastiera).
 
 ---
 
@@ -31,7 +31,7 @@ Applicazione desktop **100% portatile e gratuita per Windows** (zero installazio
 ### Motore Doppia AI & Gestore Modelli integrato
 - **Separazione VRAM / RAM:** `AI Attore` su GPU NVIDIA CUDA (`127.0.0.1:8771`) per risposte narrative fluide in streaming; `AI Regista` opzionale su CPU/RAM (`127.0.0.1:8772`) che aggiorna in background riassunto e appunti di regia.
 - **Installazione guidata del motore (`llama-server`):** scarica automaticamente la build CUDA/CPU ufficiale da `llama.cpp` dentro `runtime/` e consente la **disinstallazione completa con 1 clic** senza lasciare tracce.
-- **Gestore Modelli `.gguf`:** catalogo con 5 modelli consigliati, importazione diretta di file `.gguf` già presenti sul tuo PC, **stima dei download in ore e minuti** ed **eliminazione modelli con 1 clic**.
+- **Gestore Modelli `.gguf`:** catalogo con 6 modelli consigliati (incluso il Regista Semantico 7B in RAM), importazione diretta di file `.gguf` già presenti sul tuo PC, **stima dei download in ore e minuti** ed **eliminazione modelli con 1 clic**.
 
 ### Salotto Letterario & Regia Narrativa
 - **Scelta esplicita della prima mossa:** ogni nuova storia nasce pulita senza messaggi automatici; puoi scrivere subito il tuo turno oppure premere **Cedi la prima mossa all'AI**.

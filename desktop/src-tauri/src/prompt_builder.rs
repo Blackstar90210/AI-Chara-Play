@@ -329,6 +329,112 @@ pub fn build_user_stop_sequences(
     stops
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PreTurnAnalysis {
+    pub brief_text: String,
+    pub barrier_active: bool,
+    pub barrier_description: String,
+    pub filtered_last_user_turn: Option<String>,
+    pub hidden_behind_barrier: Option<String>,
+}
+
+/// Rimuove da `director_notes` eventuali segmenti `Nascosto...` (sia separati da `|` sia su righe `\n`,
+/// anche con prefissi Markdown/elenco `-`, `*`, `•`, `[`) prima di iniettarli nell'AI Attore,
+/// così i dettagli dietro una barriera chiusa restano in memoria Regista ma non trapelano all'Attore.
+pub fn strip_hidden_director_notes(notes: &str) -> String {
+    let trimmed = notes.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let kept: Vec<&str> = trimmed
+        .split(['|', '\n'])
+        .map(str::trim)
+        .filter(|seg| {
+            if seg.is_empty() {
+                return false;
+            }
+            let cleaned_prefix = seg
+                .trim_start_matches(|c: char| {
+                    c.is_whitespace() || matches!(c, '-' | '*' | '•' | '[' | '_' | '#')
+                })
+                .to_lowercase();
+            !cleaned_prefix.starts_with("nascosto")
+                && !cleaned_prefix.starts_with("dietro barriera")
+                && !cleaned_prefix.contains("nascosto_da_barriera")
+        })
+        .collect();
+    kept.join(" | ")
+}
+
+/// Estrae eventuali battute pronunciate ad alta voce (`«...»`, `“...”` o `"..."`) in tempo strettamente O(N)
+/// come fallback sicuro quando è attiva una barriera visiva ma `percepibile_da_ai` è assente o troncato.
+fn extract_spoken_dialogues(text: &str) -> Vec<String> {
+    let mut dialogues = Vec::new();
+    let chars: Vec<char> = text.chars().collect();
+    let len = chars.len();
+    let mut i = 0usize;
+    let mut guillemet_dead = false;
+    let mut curly_dead_until = 0usize;
+    let mut straight_dead_until = 0usize;
+
+    while i < len {
+        if chars[i] == '«' && !guillemet_dead {
+            let mut j = i + 1;
+            while j < len && chars[j] != '»' {
+                j += 1;
+            }
+            if j < len {
+                let inner: String = chars[i + 1..j].iter().collect();
+                let clean = inner.trim();
+                if !clean.is_empty() {
+                    dialogues.push(format!("«{clean}»"));
+                }
+                i = j + 1;
+                continue;
+            } else {
+                guillemet_dead = true;
+            }
+        } else if chars[i] == '“' && i >= curly_dead_until {
+            let mut j = i + 1;
+            while j < len && chars[j] != '”' && chars[j] != '\n' {
+                j += 1;
+            }
+            if j < len && chars[j] == '”' {
+                let inner: String = chars[i + 1..j].iter().collect();
+                let clean = inner.trim();
+                if !clean.is_empty() {
+                    dialogues.push(format!("«{clean}»"));
+                }
+                i = j + 1;
+                continue;
+            } else {
+                curly_dead_until = j;
+            }
+        } else if chars[i] == '"'
+            && i >= straight_dead_until
+            && !(i > 0 && chars[i - 1].is_ascii_digit())
+        {
+            let mut j = i + 1;
+            while j < len && chars[j] != '"' && chars[j] != '\n' {
+                j += 1;
+            }
+            if j < len && chars[j] == '"' {
+                let inner: String = chars[i + 1..j].iter().collect();
+                let clean = inner.trim();
+                if !clean.is_empty() {
+                    dialogues.push(format!("«{clean}»"));
+                }
+                i = j + 1;
+                continue;
+            } else {
+                straight_dead_until = j;
+            }
+        }
+        i += 1;
+    }
+    dialogues
+}
+
 /// Compone il prompt deterministico per l'AI Attore rispettando paletti, stili, Lorebook e budget token.
 pub fn build_actor_prompt(
     story: &Story,
@@ -339,7 +445,7 @@ pub fn build_actor_prompt(
     scenario: Option<&Scenario>,
     context_budget_tokens: usize,
 ) -> BuiltPrompt {
-    build_actor_prompt_with_brief(
+    build_actor_prompt_with_analysis(
         story,
         speaker,
         active_characters,
@@ -351,7 +457,7 @@ pub fn build_actor_prompt(
     )
 }
 
-/// Variante completa di `build_actor_prompt` che accetta un eventuale briefing lampo pre-turno dell'AI Regista.
+/// Variante di compatibilità di `build_actor_prompt` che accetta un briefing testuale pre-turno.
 #[allow(clippy::too_many_arguments)]
 pub fn build_actor_prompt_with_brief(
     story: &Story,
@@ -362,6 +468,39 @@ pub fn build_actor_prompt_with_brief(
     scenario: Option<&Scenario>,
     context_budget_tokens: usize,
     pre_turn_brief: Option<&str>,
+) -> BuiltPrompt {
+    let analysis = pre_turn_brief.and_then(|b| {
+        sanitize_pre_turn_brief(b).map(|clean| PreTurnAnalysis {
+            brief_text: clean,
+            barrier_active: false,
+            barrier_description: String::new(),
+            filtered_last_user_turn: None,
+            hidden_behind_barrier: None,
+        })
+    });
+    build_actor_prompt_with_analysis(
+        story,
+        speaker,
+        active_characters,
+        user_persona,
+        all_user_personas,
+        scenario,
+        context_budget_tokens,
+        analysis.as_ref(),
+    )
+}
+
+/// Variante completa di `build_actor_prompt` con analisi semantica pre-turno e Filtro Sensoriale.
+#[allow(clippy::too_many_arguments)]
+pub fn build_actor_prompt_with_analysis(
+    story: &Story,
+    speaker: &Character,
+    active_characters: &[Character],
+    user_persona: &Persona,
+    all_user_personas: &[Persona],
+    scenario: Option<&Scenario>,
+    context_budget_tokens: usize,
+    pre_turn_analysis: Option<&PreTurnAnalysis>,
 ) -> BuiltPrompt {
     let settings = &story.settings;
     let (length_hint, max_tokens) = length_preset(&settings.response_length);
@@ -389,7 +528,7 @@ pub fn build_actor_prompt_with_brief(
     let mut sections: Vec<String> = vec![
         "Sei l'AI Attore di una sessione di roleplay narrativo in lingua italiana.".to_string(),
         "Scrivi SEMPRE in italiano naturale, curato e grammaticalmente impeccabile.".to_string(),
-        "Usa *corsivo tra asterischi* per azioni, gesti e descrizioni, e «virgolette caporali» per i dialoghi."
+        "FORMATO OBBLIGATORIO: racchiudi SEMPRE azioni, gesti e descrizioni in *corsivo tra asterischi* e i dialoghi parlati tra «virgolette caporali» (non usare virgolette inglesi \"...\")."
             .to_string(),
     ];
 
@@ -439,20 +578,14 @@ pub fn build_actor_prompt_with_brief(
 
     // 2b. Regola anti-metagaming (Muro della Percezione)
     sections.push(format!(
-        "REGOLA INVIOLABILE DI PERCEZIONE (ANTI-METAGAMING): {speaker_name} NON può leggere la mente di {persona_name}. \
-         {speaker_name} può conoscere, intuire e reagire ESCLUSIVAMENTE a parole pronunciate ad alta voce, gesti, suoni e dettagli \
-         fisicamente visibili dalla sua posizione attuale.\n\
-         - VIETATO reagire a pensieri interiori, ricordi, timori non espressi, segreti o intenzioni nascoste di {persona_name}.\n\
-         - VIETATO far comparire magicamente oggetti o dettagli che {persona_name} ha solo pensato o cercato di evitare.\n\
-         - VIETATO vedere o udire ciò che accade in un'altra stanza o dietro una porta chiusa se non arriva un suono/voce esplicita."
+        "REGOLA INVIOLABILE DI PERCEZIONE (ANTI-METAGAMING): {speaker_name} può reagire ESCLUSIVAMENTE a parole pronunciate ad alta voce, suoni reali e dettagli fisicamente visibili dalla sua posizione attuale.\n\
+         - VIETATO leggere pensieri o segreti non espressi di {persona_name}.\n\
+         - VIETATO vedere oltre una barriera chiusa (tenda, porta, parete) o inventare suoni non accaduti (porte che sbattono, sciacquoni, rumori improvvisi) per trovare una scusa per aprire una barriera e sbirciare."
     ));
 
     // 2c. Regola di continuità fisica, spaziale e causale (neutra rispetto al genere narrativo)
     sections.push(format!(
-        "REGOLA DI COERENZA FISICA E CAUSALE: Mantieni rigorosa continuità con i turni precedenti e con lo Stato Fisico di Scena.\n\
-         - Posizione e accessi: rispetta dove si trova {speaker_name} e se una porta o un passaggio è già aperto o chiuso (non ripetere come nuova un'azione già conclusa).\n\
-         - Abbigliamento, oggetti e dettagli: mantieni coerenti capi, oggetti tenuti o riposti e scelte già compiute nei turni precedenti senza contraddizioni improvvise.\n\
-         - Ordine logico delle azioni: completa sempre ogni azione preparatoria prima della sua conseguenza e rispetta causa ed effetto senza invertire i passaggi."
+        "REGOLA DI COERENZA FISICA E CAUSALE: Rispetta rigorosamente stanze, posizioni, accessi, abbigliamento, oggetti e azioni già compiute nei turni precedenti senza contraddizioni né ripetizioni."
     ));
 
     // 3. Modalità Esplicita ON / OFF
@@ -561,17 +694,17 @@ pub fn build_actor_prompt_with_brief(
         ));
     }
 
-    // 8. Memoria & Stato Fisico di Scena del Regista
+    // 8. Memoria & Stato Fisico di Scena del Regista (depurato da eventuali note `Nascosto` dietro barriera)
     let summary_trimmed = story.memory.summary.trim();
-    let notes_trimmed = story.memory.director_notes.trim();
-    if !summary_trimmed.is_empty() || !notes_trimmed.is_empty() {
+    let visible_notes = strip_hidden_director_notes(&story.memory.director_notes);
+    if !summary_trimmed.is_empty() || !visible_notes.is_empty() {
         let mut mem_lines = vec!["MEMORIA DELLA STORIA E STATO FISICO DI SCENA (VINCOLANTE):".to_string()];
         if !summary_trimmed.is_empty() {
             mem_lines.push(format!("- Eventi osservabili finora: {summary_trimmed}"));
         }
-        if !notes_trimmed.is_empty() {
+        if !visible_notes.is_empty() {
             mem_lines.push(format!(
-                "- Stato fisico attuale & regia (luoghi, accessi, abbigliamento, azioni in corso): {notes_trimmed}"
+                "- Stato fisico attuale & regia (luoghi, barriere, abbigliamento, azioni in corso): {visible_notes}"
             ));
         }
         sections.push(mem_lines.join("\n"));
@@ -596,11 +729,13 @@ pub fn build_actor_prompt_with_brief(
         ));
     }
 
-    // 9b-bis. Eventuale briefing lampo pre-turno prodotto dall'AI Regista (Coerenza Massima)
-    if let Some(brief) = pre_turn_brief.and_then(sanitize_pre_turn_brief) {
-        sections.push(format!(
-            "CONTROLLO REGIA PRE-TURNO (STATO ESATTO PRIMA DI RISPONDERE — RISPETTARE ALLA LETTERA):\n{brief}"
-        ));
+    // 9b-bis. Eventuale analisi semantica pre-turno prodotta dall'AI Regista (Coerenza Massima)
+    if let Some(analysis) = pre_turn_analysis {
+        if let Some(brief) = sanitize_pre_turn_brief(&analysis.brief_text) {
+            sections.push(format!(
+                "CONTROLLO REGIA PRE-TURNO (STATO ESATTO PRIMA DI RISPONDERE — RISPETTARE ALLA LETTERA):\n{brief}"
+            ));
+        }
     }
 
     // 9c. Ancora finale a fine system_prompt (recency bias per modelli locali)
@@ -630,10 +765,17 @@ pub fn build_actor_prompt_with_brief(
         .saturating_sub(system_tokens + reserved_for_reply)
         .max(600);
 
+    let last_user_idx = story.messages.iter().rposition(|m| m.role == "user");
+    let filtered_last_user = pre_turn_analysis
+        .filter(|a| a.barrier_active)
+        .and_then(|a| a.filtered_last_user_turn.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
     let mut history_msgs: Vec<ChatMessage> = Vec::new();
     let mut used_tokens = 0usize;
 
-    for msg in story.messages.iter().rev() {
+    for (idx, msg) in story.messages.iter().enumerate().rev() {
         let raw_text = msg
             .variants
             .get(msg.active_variant)
@@ -653,11 +795,24 @@ pub fn build_actor_prompt_with_brief(
                 cleaned
             }
         } else {
-            let visible_text = strip_private_thoughts(raw_text);
-            let effective_text = if visible_text.is_empty() {
-                "*resta in silenzio, senza dire o fare nulla di visibile.*".to_string()
+            let effective_text = if Some(idx) == last_user_idx {
+                if let Some(sensory_filtered) = filtered_last_user {
+                    sensory_filtered.to_string()
+                } else {
+                    let visible_text = strip_private_thoughts(raw_text);
+                    if visible_text.is_empty() {
+                        "*resta in silenzio, senza dire o fare nulla di visibile.*".to_string()
+                    } else {
+                        visible_text
+                    }
+                }
             } else {
-                visible_text
+                let visible_text = strip_private_thoughts(raw_text);
+                if visible_text.is_empty() {
+                    "*resta in silenzio, senza dire o fare nulla di visibile.*".to_string()
+                } else {
+                    visible_text
+                }
             };
             let speaker_prefix = if msg.speaker_name.trim().is_empty() {
                 "[Utente]: ".to_string()
@@ -723,7 +878,8 @@ pub fn build_actor_prompt_with_brief(
     }
 }
 
-/// Ripulisce e limita in lunghezza il briefing lampo pre-turno prodotto dall'AI Regista.
+/// Ripulisce e limita in lunghezza il briefing lampo pre-turno prodotto dall'AI Regista,
+/// scartando per difesa in profondità qualsiasi riga legata a `nascosto` / `nascosto_da_barriera`.
 pub fn sanitize_pre_turn_brief(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -732,11 +888,23 @@ pub fn sanitize_pre_turn_brief(raw: &str) -> Option<String> {
     let cleaned_lines: Vec<&str> = trimmed
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with("```"))
-        .take(8)
+        .filter(|l| {
+            if l.is_empty() || l.starts_with("```") {
+                return false;
+            }
+            let lower = l
+                .trim_start_matches(|c: char| {
+                    c.is_whitespace() || matches!(c, '-' | '*' | '•' | '[' | '_' | '"' | '\'')
+                })
+                .to_lowercase();
+            !lower.starts_with("nascosto")
+                && !lower.starts_with("dietro barriera")
+                && !lower.contains("nascosto_da_barriera")
+        })
+        .take(10)
         .collect();
     let joined = cleaned_lines.join("\n");
-    let capped = truncate_chars(joined.trim(), 900);
+    let capped = truncate_chars(joined.trim(), 1100);
     if capped.trim().is_empty() {
         None
     } else {
@@ -744,8 +912,230 @@ pub fn sanitize_pre_turn_brief(raw: &str) -> Option<String> {
     }
 }
 
-/// Compone il prompt ultra-compatto per il Controllo Regia Pre-Turno (Coerenza Massima) su CPU/RAM.
-/// Filtra rigorosamente i pensieri privati `((...))` dell'utente prima della lettura.
+fn looks_like_structured_pre_turn_json(trimmed: &str) -> bool {
+    let stripped = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .unwrap_or(trimmed)
+        .trim_start();
+    if stripped.starts_with('{') {
+        return true;
+    }
+    let lower = stripped.to_lowercase();
+    lower.contains("\"barriera_attiva\"")
+        || lower.contains("\"nascosto_da_barriera\"")
+        || lower.contains("\"percepibile_da_ai\"")
+}
+
+fn detect_truncated_barrier_active(trimmed: &str) -> bool {
+    let lower = trimmed.to_lowercase();
+    let Some(pos) = lower.find("\"barriera_attiva\"") else {
+        return false;
+    };
+    let rest = &lower[pos + "\"barriera_attiva\"".len()..];
+    let after_colon = rest.trim_start().strip_prefix(':').unwrap_or("").trim_start();
+    after_colon.starts_with("true")
+        || after_colon.starts_with("\"true\"")
+        || after_colon.starts_with("\"si\"")
+        || after_colon.starts_with("\"sì\"")
+}
+
+fn build_barrier_fallback_text(last_user_visible_text: Option<&str>) -> String {
+    let spoken = last_user_visible_text
+        .map(extract_spoken_dialogues)
+        .unwrap_or_default();
+    if !spoken.is_empty() {
+        truncate_chars(
+            &format!(
+                "*Attraverso la barriera chiusa si sente la voce:* {}",
+                spoken.join(" ")
+            ),
+            600,
+        )
+    } else {
+        "*Oltre la barriera chiusa non giungono parole né suoni forti chiaramente distinguibili.*"
+            .to_string()
+    }
+}
+
+/// Analizza la risposta JSON strutturata (o fallback testuale legacy) del Regista Semantico Pre-Turno.
+/// Quando `barriera_attiva` è `true`, costruisce una versione sensorialmente filtrata dell'ultimo turno utente
+/// escludendo categoricamente `nascosto_da_barriera` dal briefing consegnato all'AI Attore.
+/// Su JSON troncato o malformato non inietta mai payload grezzi verso l'Attore.
+pub fn parse_pre_turn_analysis(
+    raw: &str,
+    last_user_visible_text: Option<&str>,
+) -> Option<PreTurnAnalysis> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
+        if end > start {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&trimmed[start..=end]) {
+                if let Some(obj) = val.as_object() {
+                    let find_val = |key: &str| -> Option<&serde_json::Value> {
+                        obj.get(key).or_else(|| {
+                            obj.iter()
+                                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                                .map(|(_, v)| v)
+                        })
+                    };
+                    let get_str = |key: &str| -> String {
+                        let Some(val) = find_val(key) else {
+                            return String::new();
+                        };
+                        match val {
+                            serde_json::Value::String(s) => s.trim().to_string(),
+                            serde_json::Value::Array(arr) => arr
+                                .iter()
+                                .filter_map(|item| item.as_str().map(str::trim))
+                                .filter(|s| !s.is_empty())
+                                .collect::<Vec<_>>()
+                                .join("; "),
+                            _ => String::new(),
+                        }
+                    };
+
+                    let posizioni = get_str("posizioni");
+                    let barrier_active = find_val("barriera_attiva")
+                        .and_then(|v| {
+                            v.as_bool().or_else(|| {
+                                v.as_str().map(|s| {
+                                    matches!(
+                                        s.trim().to_lowercase().as_str(),
+                                        "true" | "si" | "sì" | "yes" | "1"
+                                    )
+                                })
+                            })
+                        })
+                        .unwrap_or(false);
+                    let barrier_description = get_str("descrizione_barriera");
+                    let stato_fisico = get_str("stato_fisico");
+                    let genere = get_str("genere_grammaticale");
+                    let percepibile_raw = get_str("percepibile_da_ai");
+                    let nascosto_raw = get_str("nascosto_da_barriera");
+                    let vincoli = get_str("vincoli_turno");
+
+                    let mut brief_lines: Vec<String> = Vec::new();
+                    if !posizioni.is_empty() {
+                        brief_lines.push(format!("POSIZIONI: {}", truncate_chars(&posizioni, 260)));
+                    }
+                    if barrier_active {
+                        let desc = if barrier_description.is_empty()
+                            || barrier_description.eq_ignore_ascii_case("nessuna")
+                        {
+                            "barriera visiva chiusa tra i personaggi".to_string()
+                        } else {
+                            truncate_chars(&barrier_description, 180)
+                        };
+                        brief_lines.push(format!(
+                            "BARRIERA ATTIVA: {desc} — visuale bloccata. Reagisci SOLO a ciò che arriva ai sensi (voce/suoni reali). VIETATO inventare rumori inesistenti (porte, sciacquoni, colpi) per sbirciare; se decidi di aprire la barriera, FERMATI sul gesto di aprirla senza descrivere cosa c'è oltre."
+                        ));
+                    } else if !barrier_description.is_empty()
+                        && !barrier_description.eq_ignore_ascii_case("nessuna")
+                    {
+                        brief_lines.push(format!(
+                            "VISIBILITÀ: {}",
+                            truncate_chars(&barrier_description, 180)
+                        ));
+                    }
+                    if !stato_fisico.is_empty() {
+                        brief_lines.push(format!(
+                            "STATO FISICO: {}",
+                            truncate_chars(&stato_fisico, 260)
+                        ));
+                    }
+                    if !genere.is_empty() {
+                        brief_lines.push(format!(
+                            "GENERE GRAMMATICALE: {}",
+                            truncate_chars(&genere, 140)
+                        ));
+                    }
+                    if !vincoli.is_empty() {
+                        brief_lines.push(format!(
+                            "VINCOLI TURNO: {}",
+                            truncate_chars(&vincoli, 240)
+                        ));
+                    }
+
+                    let filtered_last_user_turn = if barrier_active {
+                        let cleaned_percep = strip_private_thoughts(&percepibile_raw);
+                        if !cleaned_percep.is_empty() {
+                            Some(truncate_chars(&cleaned_percep, 600))
+                        } else {
+                            Some(build_barrier_fallback_text(last_user_visible_text))
+                        }
+                    } else {
+                        None
+                    };
+
+                    let hidden_behind_barrier = if barrier_active && !nascosto_raw.is_empty() {
+                        Some(truncate_chars(&nascosto_raw, 300))
+                    } else {
+                        None
+                    };
+
+                    let brief_text = brief_lines.join("\n");
+                    if !brief_text.is_empty() || filtered_last_user_turn.is_some() {
+                        return Some(PreTurnAnalysis {
+                            brief_text,
+                            barrier_active,
+                            barrier_description,
+                            filtered_last_user_turn,
+                            hidden_behind_barrier,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Se l'output ha forma JSON ma è troncato o malformato, NON iniettare mai il JSON grezzo nell'Attore
+    // (potrebbe contenere `nascosto_da_barriera`). Se `barriera_attiva` risultava true, applica il filtro sicuro.
+    if looks_like_structured_pre_turn_json(trimmed) {
+        if detect_truncated_barrier_active(trimmed) {
+            return Some(PreTurnAnalysis {
+                brief_text: "BARRIERA ATTIVA: barriera visiva chiusa tra i personaggi — visuale bloccata. Reagisci SOLO a ciò che arriva ai sensi (voce/suoni reali). VIETATO inventare rumori inesistenti per sbirciare; se decidi di aprire la barriera, FERMATI sul gesto di aprirla senza descrivere cosa c'è oltre.".to_string(),
+                barrier_active: true,
+                barrier_description: "barriera visiva chiusa".to_string(),
+                filtered_last_user_turn: Some(build_barrier_fallback_text(last_user_visible_text)),
+                hidden_behind_barrier: None,
+            });
+        }
+        return None;
+    }
+
+    // Fallback trasparente per eventuali modelli legacy che rispondono in testo libero a 4 righe.
+    sanitize_pre_turn_brief(trimmed).map(|brief_text| PreTurnAnalysis {
+        brief_text,
+        barrier_active: false,
+        barrier_description: String::new(),
+        filtered_last_user_turn: None,
+        hidden_behind_barrier: None,
+    })
+}
+
+/// Restituisce l'ultimo messaggio utente visibile (già depurato dai pensieri privati `((...))`).
+pub fn last_visible_user_message(story: &Story) -> Option<String> {
+    story.messages.iter().rev().find_map(|m| {
+        if m.role != "user" {
+            return None;
+        }
+        let raw = m.variants.get(m.active_variant).map(String::as_str)?;
+        let visible = strip_private_thoughts(raw);
+        if visible.is_empty() {
+            None
+        } else {
+            Some(visible)
+        }
+    })
+}
+
+/// Compone il prompt semantico strutturato per il Controllo Regia Pre-Turno (Coerenza Massima) su CPU/RAM.
+/// Filtra rigorosamente i pensieri privati `((...))` dell'utente e istruisce il Regista a rilevare
+/// barriere visive (tende, porte, stanze diverse) applicando il Filtro Sensoriale sull'ultimo turno utente.
 pub fn build_pre_turn_director_prompt(
     story: &Story,
     speaker: &Character,
@@ -799,22 +1189,27 @@ pub fn build_pre_turn_director_prompt(
         prev_state.to_string()
     };
 
-    let system_msg = "Sei il Supervisore di Continuità (AI Regista Pre-Turno) di un roleplay narrativo in italiano. \
-        Prima che l'AI Attore scriva la risposta, produci una scheda telegrafica di SOLI 4 punti in italiano \
-        (senza prosa, senza dialoghi, senza markdown/codice) basata ESCLUSIVAMENTE sui fatti fisicamente osservabili:\n\
-        POSIZIONI: dove si trova esattamente ciascun personaggio ora e la distanza/accessi (porte aperte o chiuse).\n\
-        STATO FISICO: abbigliamento indossato ora, oggetti ed elementi di scena attivi e azioni in corso o ancora da compiere.\n\
-        GENERE GRAMMATICALE: genere grammaticale coerente in italiano per ogni personaggio.\n\
-        VINCOLI TURNO: cosa NON fare in questo turno (non invertire causa-effetto, non inventare gesti dell'utente, non ripetere cliché/descrizioni usati nell'ultimo turno).\n\
-        DIVIETO ASSOLUTO di inserire pensieri interiori o segreti non pronunciati ad alta voce."
-        .to_string();
+    let system_msg = format!(
+        "Sei il Regista Semantico e Filtro Sensoriale (AI Regista Pre-Turno) di un roleplay narrativo in italiano.\n\
+         Prima che l'AI Attore ({speaker_name}) risponda, analizza con precisione spazio, barriere visive e percezione reale.\n\
+         Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con queste 8 chiavi esatte:\n\
+         - \"posizioni\": stanza e posizione fisica precisa di {speaker_name} e ultima posizione nota di {persona_name} (non confondere mai le stanze; se barriera_attiva è true, NON inserire qui spostamenti avvenuti dietro la barriera non visti da {speaker_name}).\n\
+         - \"barriera_attiva\": booleano (true/false). Metti true se tra {speaker_name} e {persona_name} c'è un ostacolo che impedisce a {speaker_name} di vedere chiaramente {persona_name} (es. tenda della doccia chiusa, porta chiusa, stanze diverse, buio totale, muro/separé). Metti false se si vedono direttamente.\n\
+         - \"descrizione_barriera\": se barriera_attiva è true, descrivi la barriera e cosa lascia passare (es. \"tenda della doccia chiusa: blocca la vista, fa passare la voce\"); se false scrivi \"nessuna\".\n\
+         - \"stato_fisico\": abbigliamento e stato fisicamente noti a {speaker_name}, oggetti attivi e azioni già concluse da NON ripetere (se barriera_attiva è true, NON citare qui cambi di vestiti o gesti compiuti da {persona_name} dietro la barriera: mettili solo in nascosto_da_barriera).\n\
+         - \"genere_grammaticale\": genere grammaticale coerente in italiano per ciascun personaggio.\n\
+         - \"percepibile_da_ai\": SOLO se barriera_attiva è true, riscrivi l'ultimo turno di {persona_name} riportando ESCLUSIVAMENTE ciò che {speaker_name} può realmente udire o percepire da dietro la barriera: copia LETTERALMENTE eventuali dialoghi parlati ad alta voce tra «...» e cita solo eventuali suoni realmente scritti dall'utente. DIVIETO ASSOLUTO di inventare suoni (come sciacquoni o porte che sbattono) e DIVIETO ASSOLUTO di citare azioni visive, corpo o movimenti nascosti dietro la barriera! Se barriera_attiva è false lascia stringa vuota \"\".\n\
+         - \"nascosto_da_barriera\": SOLO se barriera_attiva è true, annota brevemente ciò che {persona_name} sta facendo dietro la barriera (uso interno Regista, non sarà mostrato all'Attore). Se false lascia \"\".\n\
+         - \"vincoli_turno\": 1-2 divieti mirati per {speaker_name} (non inventare rumori/gesti utente, non ripetere azioni concluse, non aprire barriere senza un vero motivo).\n\
+         Restituisci SOLO il JSON valido, senza testo extra né blocchi markdown."
+    );
 
     let user_msg = format!(
         "Personaggio AI che sta per rispondere: {speaker_name} ({})\n\
          Interlocutore umano: {persona_name} (Ruolo: {}; Aspetto: {})\n\n\
          Stato fisico registrato in precedenza:\n{state_block}\n\n\
-         Ultimi scambi osservabili:\n{transcript}\n\n\
-         Scrivi ora SOLO le 4 righe schematiche (POSIZIONI / STATO FISICO / GENERE GRAMMATICALE / VINCOLI TURNO), massimo 450 caratteri totali.",
+         Ultimi scambi della scena:\n{transcript}\n\n\
+         Restituisci ora SOLO il JSON strutturato con le 8 chiavi (posizioni, barriera_attiva, descrizione_barriera, stato_fisico, genere_grammaticale, percepibile_da_ai, nascosto_da_barriera, vincoli_turno).",
         speaker.subtitle, user_persona.role_summary, user_persona.appearance
     );
 
@@ -832,7 +1227,7 @@ pub fn build_pre_turn_director_prompt(
 
 /// Compone il prompt leggero in italiano per l'AI Regista (CPU/RAM) in background.
 /// Filtra i pensieri privati `((...))` dell'utente e istruisce il Regista a mantenere
-/// separati fatti osservabili e stato fisico di scena (luoghi, porte, abbigliamento, azioni in corso).
+/// separati fatti percepiti dall'AI, stato fisico di scena e dettagli nascosti dietro barriere chiuse.
 pub fn build_director_prompt(story: &Story, max_recent_turns: usize) -> Vec<ChatMessage> {
     let start = story.messages.len().saturating_sub(max_recent_turns);
     let transcript = story.messages[start..]
@@ -864,20 +1259,21 @@ pub fn build_director_prompt(story: &Story, max_recent_turns: usize) -> Vec<Chat
         .join("\n");
 
     let system_msg = "Sei l'AI Regista di una storia di roleplay in italiano. \
-        Il tuo compito è mantenere coerenza fisica ed epistemica impeccabile aggiornando due campi:\n\
-        1) \"summary\": riassunto fedele (max 5 frasi) dei SOLI fatti oggettivi, azioni fisiche visibili e dialoghi pronunciati ad alta voce. \
-           DIVIETO ASSOLUTO di includere pensieri interiori, segreti non rivelati, paure o intenzioni nascoste di qualsiasi personaggio.\n\
-        2) \"director_notes\": scheda sintetica dello Stato Fisico di Scena attuale nel formato: \
-           \"Luoghi: ... | Porte/Oggetti: ... | Abbigliamento: ... | Azioni in corso/imminenti: ... | Limiti percezione: ...\". \
-           Segnala chiaramente dove si trova ciascuno, se una porta o un accesso è aperto o chiuso, cosa indossa o tiene con sé ogni personaggio e quale azione è in corso o ancora da compiere. \
+        Il tuo compito è mantenere coerenza spaziale, fisica ed epistemica impeccabile aggiornando due campi:\n\
+        1) \"summary\": riassunto fedele (max 5 frasi) dei SOLI fatti oggettivi già percepiti dai personaggi in scena e dei dialoghi pronunciati ad alta voce. \
+           DIVIETO ASSOLUTO di includere pensieri interiori, segreti non rivelati o azioni compiute dietro una barriera chiusa (tenda/porta) che il personaggio AI non ha ancora visto.\n\
+        2) \"director_notes\": scheda sintetica dello Stato Fisico di Scena attuale nel formato rigido separato da `|`: \
+           \"Luoghi: ... | Barriere: ... | Abbigliamento: ... | Azioni in corso: ... | Nascosto (non visto dall'AI): ...\". \
+           Indica con precisione la stanza e posizione esatta di ciascuno, se esiste una barriera visiva chiusa o aperta (es. tenda doccia chiusa, porta aperta), cosa indossa ciascuno e le azioni già concluse. \
+           Metti nell'ultimo segmento \"Nascosto (non visto dall'AI): ...\" SOLO eventuali azioni reali avvenute dietro una barriera chiusa non ancora viste dal personaggio AI (oppure ometti il segmento se non c'è nulla di nascosto). \
         Non inventare fatti non accaduti. Rispondi SOLO in JSON valido con due campi stringa: \
         {\"summary\": \"...\", \"director_notes\": \"...\"}".to_string();
 
     let user_msg = format!(
         "Riassunto attuale:\n{}\n\n\
          Stato fisico di scena e appunti attuali:\n{}\n\n\
-         Ultimi scambi osservabili della storia:\n{transcript}\n\n\
-         Restituisci il JSON aggiornato in italiano (max 5 frasi per summary; scheda sintetica Stato Fisico di Scena in director_notes, max 450 caratteri, ZERO pensieri privati o segreti non detti ad alta voce).",
+         Ultimi scambi della storia:\n{transcript}\n\n\
+         Restituisci il JSON aggiornato in italiano (max 5 frasi per summary senza azioni invisibili dietro barriere; scheda sintetica Stato Fisico di Scena in director_notes, max 520 caratteri, ZERO pensieri privati).",
         story.memory.summary, story.memory.director_notes
     );
 
@@ -1462,8 +1858,10 @@ mod tests {
 
         let pre_msgs = build_pre_turn_director_prompt(&story, &c1, &p1, DEFAULT_PRE_TURN_RECENT_TURNS);
         assert_eq!(pre_msgs.len(), 2);
-        assert!(pre_msgs[0].content.contains("POSIZIONI:"));
-        assert!(pre_msgs[0].content.contains("GENERE GRAMMATICALE:"));
+        assert!(pre_msgs[0].content.contains("\"posizioni\""));
+        assert!(pre_msgs[0].content.contains("\"barriera_attiva\""));
+        assert!(pre_msgs[0].content.contains("\"percepibile_da_ai\""));
+        assert!(pre_msgs[0].content.contains("\"genere_grammaticale\""));
         assert!(!pre_msgs[1].content.contains("vibratore"));
         assert!(!pre_msgs[1].content.contains("[Clara]:"));
         assert!(pre_msgs[1].content.contains("doccia calda"));
@@ -1494,6 +1892,207 @@ mod tests {
         assert_eq!(built.repeat_last_n, 512);
         assert!((built.presence_penalty - 0.22).abs() < 0.001);
         assert!((built.frequency_penalty - 0.12).abs() < 0.001);
+    }
+
+    #[test]
+    fn semantic_sensory_filter_shields_occluded_actions_behind_barrier_and_keeps_spoken_dialogue() {
+        let mut story = sample_story();
+        story.active_character_ids = vec!["c1".to_string()];
+        story.memory.director_notes = "Luoghi: Clara in bagno dentro la vasca; Jeanne in bagno fuori dalla tenda | Barriere: tenda della doccia chiusa | Abbigliamento: Clara nuda | Nascosto (non visto dall'AI): Jeanne si è abbassata i pantaloni sul water".to_string();
+        story.messages = vec![
+            sample_msg(
+                "m1",
+                "assistant",
+                "Clara",
+                "*Entra nella vasca e chiude la tenda della doccia dietro di sé.* «Apprezzo la tua ospitalità.»",
+            ),
+            sample_msg(
+                "m2",
+                "user",
+                "Jeanne",
+                "*L'erezione è ben visibile.* ((Con la tenda chiusa Clara non può vedere nulla)) «E cosa ne pensi?» *Va verso il water, si abbassa i pantaloni e inizia a masturbarsi.*",
+            ),
+        ];
+
+        let p1 = sample_persona("p1", "Jeanne");
+        let c1 = sample_character("c1", "Clara");
+
+        let raw_json = r#"{
+            "posizioni": "Clara nel bagno dentro la vasca; Jeanne nel bagno fuori dalla tenda chiusa.",
+            "barriera_attiva": true,
+            "descrizione_barriera": "tenda della doccia chiusa (blocca la vista, lascia passare la voce)",
+            "stato_fisico": "Clara è nella doccia; acqua attiva.",
+            "genere_grammaticale": "Clara femminile, Jeanne femminile.",
+            "percepibile_da_ai": "*Dall'altra parte della tenda chiusa nel bagno si sente la voce di Jeanne:* «E cosa ne pensi?» *(nessun altro suono forte percepibile).*",
+            "nascosto_da_barriera": "Jeanne è seduta sul water con i pantaloni abbassati.",
+            "vincoli_turno": "Non inventare sciacquoni o porte; rispondi alla domanda da dietro la tenda."
+        }"#;
+
+        let last_vis = last_visible_user_message(&story);
+        let analysis = parse_pre_turn_analysis(raw_json, last_vis.as_deref()).expect("analysis");
+        assert!(analysis.barrier_active);
+        assert!(analysis.brief_text.contains("BARRIERA ATTIVA"));
+        assert!(!analysis.brief_text.contains("water"));
+        assert!(!analysis.brief_text.contains("pantaloni"));
+
+        let built = build_actor_prompt_with_analysis(
+            &story,
+            &c1,
+            &[c1.clone()],
+            &p1,
+            &[p1.clone()],
+            None,
+            8192,
+            Some(&analysis),
+        );
+        let full_dump: String = built
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        // Zero leak di azioni nascoste o note Nascosto verso l'AI Attore
+        assert!(!full_dump.contains("water"));
+        assert!(!full_dump.contains("pantaloni"));
+        assert!(!full_dump.contains("masturbarsi"));
+        assert!(!full_dump.contains("erezione"));
+        assert!(!full_dump.contains("Nascosto (non visto"));
+        // Ma il dialogo parlato ad alta voce e le posizioni corrette arrivano chiaramente
+        assert!(full_dump.contains("«E cosa ne pensi?»"));
+        assert!(full_dump.contains("Clara nel bagno dentro la vasca"));
+        assert!(full_dump.contains("BARRIERA ATTIVA"));
+    }
+
+    #[test]
+    fn parse_pre_turn_analysis_fallback_extracts_dialogue_when_percepibile_is_empty() {
+        let raw_json = r#"{
+            "posizioni": "Clara in doccia; Jeanne fuori tenda.",
+            "barriera_attiva": true,
+            "descrizione_barriera": "tenda chiusa",
+            "stato_fisico": "Doccia in corso.",
+            "genere_grammaticale": "Femminile.",
+            "percepibile_da_ai": "",
+            "nascosto_da_barriera": "Azione segreta sul water.",
+            "vincoli_turno": "Non sbirciare."
+        }"#;
+        let analysis = parse_pre_turn_analysis(
+            raw_json,
+            Some("*Si abbassa i pantaloni sul water.* «E cosa ne pensi?»"),
+        )
+        .expect("analysis fallback");
+        let filtered = analysis.filtered_last_user_turn.expect("filtered fallback");
+        assert!(filtered.contains("«E cosa ne pensi?»"));
+        assert!(!filtered.contains("water"));
+        assert!(!filtered.contains("pantaloni"));
+    }
+
+    #[test]
+    fn normalize_italian_dialogue_quotes_converts_straight_and_curly_quotes_safely() {
+        assert_eq!(
+            clean_actor_output(
+                "*Clara si ferma.* \"Ma che diavolo...\" mormora. “Ti senti bene?”",
+                "Clara"
+            ),
+            "*Clara si ferma.* «Ma che diavolo...» mormora. «Ti senti bene?»"
+        );
+        // Virgoletta singola non chiusa resta intatta
+        assert_eq!(
+            normalize_italian_dialogue_quotes("Un metro e 70\" circa"),
+            "Un metro e 70\" circa"
+        );
+        // Contenuto in backtick non viene alterato
+        assert_eq!(
+            normalize_italian_dialogue_quotes("`\"raw\"` e \"Ciao\""),
+            "`\"raw\"` e «Ciao»"
+        );
+    }
+
+    #[test]
+    fn strip_hidden_director_notes_removes_only_hidden_segments() {
+        let raw = "Luoghi: Bagno | Barriere: tenda chiusa | Abbigliamento: asciugamano | Nascosto (non visto dall'AI): Jeanne sul water";
+        assert_eq!(
+            strip_hidden_director_notes(raw),
+            "Luoghi: Bagno | Barriere: tenda chiusa | Abbigliamento: asciugamano"
+        );
+        // Anche con newline e prefissi Markdown/elenco
+        let multiline_md = "Luoghi: Bagno\n- **Nascosto (non visto dall'AI):** Jeanne si abbassa i pantaloni\n- Barriere: tenda chiusa";
+        assert_eq!(
+            strip_hidden_director_notes(multiline_md),
+            "Luoghi: Bagno | - Barriere: tenda chiusa"
+        );
+    }
+
+    #[test]
+    fn parse_pre_turn_analysis_blocks_truncated_json_leak_and_supports_case_insensitive_arrays() {
+        // 1. JSON troncato con barriera_attiva=true e nascosto_da_barriera NON deve mai trapelare all'Attore
+        let truncated_barrier = r#"{"posizioni":"Clara in vasca","barriera_attiva":true,"nascosto_da_barriera":"Jeanne si masturba sul water"#;
+        let parsed = parse_pre_turn_analysis(
+            truncated_barrier,
+            Some("*Si abbassa i pantaloni sul water.* «E cosa ne pensi?»"),
+        )
+        .expect("safe barrier fallback");
+        assert!(parsed.barrier_active);
+        assert!(!parsed.brief_text.contains("water"));
+        assert!(!parsed.brief_text.contains("masturba"));
+        assert!(!parsed.brief_text.contains("nascosto_da_barriera"));
+        let filtered = parsed.filtered_last_user_turn.expect("filtered fallback");
+        assert!(filtered.contains("«E cosa ne pensi?»"));
+        assert!(!filtered.contains("water"));
+        assert!(!filtered.contains("pantaloni"));
+
+        // 2. JSON troncato con barriera_attiva=false ritorna None invece di iniettare JSON rotto
+        let truncated_open = r#"{"posizioni":"Soggiorno","barriera_attiva":false,"stato_fisico":"In piedi"#;
+        assert!(parse_pre_turn_analysis(truncated_open, Some("«Ciao»")).is_none());
+
+        // 3. Chiavi maiuscole + vincoli_turno come array di stringhe
+        let upper_and_array = r#"{
+            "POSIZIONI": "Salotto davanti al camino",
+            "barriera_attiva": false,
+            "descrizione_barriera": "nessuna",
+            "stato_fisico": "Cappotto appeso",
+            "genere_grammaticale": "Femminile",
+            "percepibile_da_ai": "",
+            "nascosto_da_barriera": "",
+            "vincoli_turno": ["Non ripetere il meteo", "Non inventare gesti utente"]
+        }"#;
+        let parsed_ok = parse_pre_turn_analysis(upper_and_array, None).expect("parsed");
+        assert!(!parsed_ok.barrier_active);
+        assert!(parsed_ok.brief_text.contains("POSIZIONI: Salotto davanti al camino"));
+        assert!(parsed_ok
+            .brief_text
+            .contains("VINCOLI TURNO: Non ripetere il meteo; Non inventare gesti utente"));
+    }
+
+    #[test]
+    fn quote_normalization_and_dialogue_extraction_handle_inches_and_stay_linear_on_pathological_input() {
+        // Misure in pollici multiple e misura + dialogo sulla stessa riga
+        assert_eq!(
+            normalize_italian_dialogue_quotes("Uno schermo da 27\" o da 32\" sul tavolo."),
+            "Uno schermo da 27\" o da 32\" sul tavolo."
+        );
+        assert_eq!(
+            normalize_italian_dialogue_quotes("Lunga 70\" e disse \"Ciao\" subito dopo."),
+            "Lunga 70\" e disse «Ciao» subito dopo."
+        );
+
+        // Input patologici anti-DoS O(N): decine di migliaia di delimitatori non chiusi
+        let many_curly = "“".repeat(40_000);
+        let t0 = std::time::Instant::now();
+        let norm_out = normalize_italian_dialogue_quotes(&many_curly);
+        assert_eq!(norm_out.chars().count(), 40_000);
+        assert!(t0.elapsed().as_secs() < 2);
+
+        let many_guillemets = format!("{} «Ciao»", "«".repeat(40_000));
+        let t1 = std::time::Instant::now();
+        let dialogues = extract_spoken_dialogues(&many_guillemets);
+        assert!(!dialogues.is_empty());
+        assert!(t1.elapsed().as_secs() < 2);
+
+        let many_unclosed_guillemets = "«".repeat(40_000);
+        let t2 = std::time::Instant::now();
+        assert!(extract_spoken_dialogues(&many_unclosed_guillemets).is_empty());
+        assert!(t2.elapsed().as_secs() < 2);
     }
 }
 
@@ -1646,10 +2245,84 @@ pub fn clean_orphan_asterisks(text: &str) -> String {
     out
 }
 
-/// Pulizia completa della risposta finale dell'AI Attore (prefisso `[Nome]:` + asterischi spaiati).
+/// Normalizza coppie bilanciate di virgolette inglesi `"..."` o tipografiche `“...”`
+/// in virgolette caporali italiane `«...»` riga per riga in tempo strettamente lineare O(N).
+/// Preserva misure in pollici (es. `27"`), virgolette spaiate e il contenuto tra backtick.
+pub fn normalize_italian_dialogue_quotes(text: &str) -> String {
+    if !text.contains('"') && !text.contains('“') {
+        return text.to_string();
+    }
+
+    let mut out_lines: Vec<String> = Vec::new();
+    for line in text.split('\n') {
+        let chars: Vec<char> = line.chars().collect();
+        let len = chars.len();
+        let mut out = String::with_capacity(line.len() + 8);
+        let mut i = 0usize;
+        let mut in_backtick = false;
+        let mut curly_dead_until = 0usize;
+        let mut straight_dead_until = 0usize;
+
+        while i < len {
+            let ch = chars[i];
+            if ch == '`' {
+                in_backtick = !in_backtick;
+                out.push(ch);
+                i += 1;
+                continue;
+            }
+            if !in_backtick && ch == '“' && i >= curly_dead_until {
+                let mut j = i + 1;
+                while j < len && chars[j] != '”' && chars[j] != '`' {
+                    j += 1;
+                }
+                if j < len && chars[j] == '”' && j > i + 1 {
+                    let inner: String = chars[i + 1..j].iter().collect();
+                    if !inner.trim().is_empty() {
+                        out.push('«');
+                        out.push_str(&inner);
+                        out.push('»');
+                        i = j + 1;
+                        continue;
+                    }
+                } else {
+                    curly_dead_until = j;
+                }
+            } else if !in_backtick
+                && ch == '"'
+                && i >= straight_dead_until
+                && !(i > 0 && chars[i - 1].is_ascii_digit())
+            {
+                let mut j = i + 1;
+                while j < len && chars[j] != '"' && chars[j] != '`' {
+                    j += 1;
+                }
+                if j < len && chars[j] == '"' && j > i + 1 {
+                    let inner: String = chars[i + 1..j].iter().collect();
+                    if !inner.trim().is_empty() {
+                        out.push('«');
+                        out.push_str(&inner);
+                        out.push('»');
+                        i = j + 1;
+                        continue;
+                    }
+                } else {
+                    straight_dead_until = j;
+                }
+            }
+            out.push(ch);
+            i += 1;
+        }
+        out_lines.push(out);
+    }
+    out_lines.join("\n")
+}
+
+/// Pulizia completa della risposta finale dell'AI Attore (prefisso `[Nome]:`, asterischi spaiati e virgolette caporali).
 pub fn clean_actor_output(raw: &str, speaker_name: &str) -> String {
     let without_prefix = strip_leading_speaker_prefix(raw, speaker_name);
-    clean_orphan_asterisks(&without_prefix)
+    let without_orphans = clean_orphan_asterisks(&without_prefix);
+    normalize_italian_dialogue_quotes(&without_orphans)
 }
 
 /// Filtro streaming che intercetta in tempo reale eventuali prefissi `[Nome]: ` in apertura turno.

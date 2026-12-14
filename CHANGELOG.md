@@ -2,6 +2,20 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.1.0-rc.9] - 14.12.2026
+### Migliorato & Aggiunto (Regista Semantico 7B, Scheda di Scena Strutturata & Filtro Sensoriale)
+- **Nuovo modello Regista Semantico 7B in catalogo (`model_manager.rs`):**
+  - Aggiunto **Qwen 2.5 7B Abliterated — Regista Semantico (`Q4_K_M`, 4,36 GiB / ~5,4 GB RAM)** come modello Regista consigliato per PC con 32 GB RAM (100% CPU/RAM, zero impatto sui 16 GB VRAM dell'AI Attore), mantenendo i modelli leggeri da 3B disponibili nel catalogo.
+- **Scheda Semantica Strutturata + Filtro Sensoriale Anti-Metagaming (`prompt_builder.rs`, `llama_orchestrator.rs`, `chat_service.rs`):**
+  - Evoluta la **Regia Pre-Turno («Coerenza Massima»)** con analisi JSON strutturata (`response_format: json_object` con fallback automatico per `llama-server` legacy) che traccia posizioni esatte (stanza/punto), stato fisico, genere grammaticale e **barriere visive attive** (es. tenda della doccia chiusa, porta chiusa, stanze diverse).
+  - Quando una barriera visiva è attiva, il **Filtro Sensoriale** consegna all'AI Attore *solo* la versione percepibile dell'ultimo turno utente (dialoghi parlati ad alta voce e suoni reali), tenendo nascosti i dettagli visivi dietro la barriera (senza mai modificare la chat salvata dell'utente) ed eliminando allucinazioni di suoni inesistenti usati per sbirciare.
+  - Il segmento `Nascosto (non visto dall'AI)` nello Stato Fisico di Scena del Regista (`director_notes`) resta conservato per la continuità del Regista ma viene filtrato automaticamente (`strip_hidden_director_notes`) prima dell'iniezione nell'AI Attore.
+- **Affidabilità Regista su CPU (`llama_orchestrator.rs`):**
+  - Aumentato il timeout del controllo pre-turno da `8s` a `25s` (`max_tokens: 460`) e del post-turno da `40s` a `55s` (`max_tokens: 520`), aggiungendo attesa breve (fino a `4s`, sempre interrompibile con *Interrompi*) se il post-turno precedente sta terminando invece di saltare silenziosamente a 0 ms.
+- **Snellimento prompt Attore & normalizzazione virgolette italiane (`prompt_builder.rs`):**
+  - Snelliti i blocchi ripetitivi del prompt di sistema dell'AI Attore, rafforzato il formato `*azione*` / `«dialogo»` e aggiunta la normalizzazione automatica lineare `O(N)` `normalize_italian_dialogue_quotes` (`"..."` / `“...”` → `«...»`) in `clean_actor_output`.
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla **`v2.1.0-rc.9`** (`versionCode = 10` su Android).
+
 ## [2.1.0-rc.8] - 14.12.2026
 ### Risolto (UX Desktop PC — Scroll Stabile & Copia Formattata dai Fumetti)
 - **Eliminato il ritorno al primo messaggio della chat su Modifica e attivazione AI (`desktop/ui/js/app.js`):**

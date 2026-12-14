@@ -2805,7 +2805,8 @@ mod tests {
         // Senza CHANGELOG.md su disco -> usa embedded CHANGELOG.md
         let embedded = parse_local_changelog(&tmp.root, 15);
         assert!(!embedded.is_empty());
-        assert!(embedded.iter().any(|r| r.version == "2.0.0-alpha.5"));
+        assert!(embedded.iter().any(|r| r.version == "2.0.0"));
+        assert!(embedded.iter().any(|r| r.version == "2.1.0-rc.9"));
 
         // Con CHANGELOG.md su disco -> legge quello su disco
         fs::write(
