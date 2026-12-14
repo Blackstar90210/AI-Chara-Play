@@ -2,6 +2,17 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.1.0] - 14.12.2026
+### Release Stabile Ufficiale (PC Windows Portatile + Companion Android 15+)
+Promozione ufficiale a release stabile (`Latest`) del ciclo `v2.1.0-alpha.1` → `v2.1.0-rc.10` con tutte le funzionalità della Fase 5 e i miglioramenti narrativi e UX consolidati:
+- **Server Wi-Fi LAN `axum` + App Companion Android 15+ (`android/`):** collegamento in locale tramite QR Code + PIN a 6 cifre (spento di default, confinato alle reti private RFC 1918/ULA, `Porta Automatica` / `Porta Manuale`, streaming SSE live, stile *Salotto Letterario*, fotocamera offline, Keystore AES-256-GCM e Cassetto Regia).
+- **Regista Semantico 7B, Scheda di Scena Strutturata & Filtro Sensoriale (`model_manager.rs`, `prompt_builder.rs`, `llama_orchestrator.rs`, `chat_service.rs`):**
+  - Nuovo modello **Qwen 2.5 7B Abliterated — Regista Semantico (`Q4_K_M`)** 100% RAM/CPU in catalogo + **Regia Pre-Turno «Coerenza Massima»** attivabile su PC e Android.
+  - **Muro della Percezione** + **Filtro Sensoriale Anti-Metagaming** dietro barriere visive chiuse, difesa anti-leak anche su JSON troncato, timeout estesi (`25s`/`55s`), freno anti-ripetizione a finestra lunga (`repeat_last_n: 512` + `presence/frequency_penalty`), coerenza genere grammaticale italiano e normalizzazione virgolette `«...»` `O(N)`.
+- **Pensieri Privati `((...))` nascosti all'AI su PC e Android:** filtro lineare `O(N)` prima dell'invio ad Attore, Regista, Lorebook e simulatore.
+- **UX Desktop & Updater:** auto-scroll reattivo all'invio/streaming (con rilevamento dello scroll manuale verso l'alto), posizione stabile su Modifica/Attivazione AI, copia formattata dai fumetti (`*...*`, `«...»`, `((...))`), rimozione prefissi `[Nome]:` / asterischi spaiati e aggiornamento integrato offline `.zip` e online GitHub Releases con verifica SHA-256.
+- **Allineamento versioni PC + Android:** rilasciate entrambe le piattaforme alla versione stabile **`v2.1.0`** (`versionCode = 12` su Android).
+
 ## [2.1.0-rc.10] - 14.12.2026
 ### Risolto (UX Desktop PC — Ripristino Auto-Scroll Chat su Invio & Streaming)
 - **Corretto il blocco dello scroll automatico all'invio di un messaggio (`desktop/ui/js/app.js`):**

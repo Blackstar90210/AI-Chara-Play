@@ -1,6 +1,6 @@
 # AI Chara-Play v2.0 — Contratto API & Architettura Nativa
 
-**Versione contratto:** `2.1.0-rc.10` (Fase 5 — Server LAN `axum` + Companion Android 15 `.apk`)  
+**Versione contratto:** `2.1.0` (Fase 5 — Server LAN `axum` + Companion Android 15 `.apk`)  
 **Responsabile Backend:** Dario (`dario-motore-ai_locale`)  
 **Destinatari:** Viola (`desktop/ui/`), Divisione Android (`android/`), Pietro (QA), Maria Grazia (Sicurezza)
 
@@ -391,7 +391,7 @@ Salva in `data/exports/<slug>.json` (`media_type`: `"application/json; charset=u
 
 ---
 
-## 10. Contratto Server LAN `axum` & Companion Android 15+ (Fase 5 — `v2.1.0-alpha.1` → `v2.1.0-rc.10`)
+## 10. Contratto Server LAN `axum` & Companion Android 15+ (Fase 5 — `v2.1.0-alpha.1` → `v2.1.0`)
 
 Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente le API JSON/SSE per l'applicazione companion nativa Android (`.apk`, Android 15 / API 35+)** sulla rete Wi-Fi privata locale. Non espone alcuna interfaccia web HTML/PWA.
 

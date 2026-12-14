@@ -102,17 +102,25 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.1.0-rc.10",
+        current_version: "2.1.0",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.1.0-rc.10",
+        latest_version: "2.1.0",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         local_history: [
+          {
+            version: "2.1.0",
+            name: "v2.1.0 — Release Stabile (PC Windows + Companion Android 15+, Regista Semantico 7B & Coerenza Massima)",
+            published_at: "14.12.2026",
+            highlights: [
+              "Release ufficiale stabile: server Wi-Fi LAN QR+PIN, App Companion Android 15+, Regista Semantico 7B, Filtro Sensoriale, Pensieri Privati ((...)), Regia Pre-Turno, scroll stabile e auto-scroll chat."
+            ]
+          },
           {
             version: "2.1.0-rc.10",
             name: "v2.1.0-rc.10 — Fix Auto-Scroll Chat su Invio & Streaming AI",
@@ -857,7 +865,7 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.1.0-rc.10",
+      version: "2.1.0",
       phase: "Fase 5 — Server LAN QR+PIN & Companion Android 15",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",
