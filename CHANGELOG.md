@@ -2,6 +2,15 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.1.0-rc.8] - 14.12.2026
+### Risolto (UX Desktop PC — Scroll Stabile & Copia Formattata dai Fumetti)
+- **Eliminato il ritorno al primo messaggio della chat su Modifica e attivazione AI (`desktop/ui/js/app.js`):**
+  - `renderCenterStage()` ora preserva `narrativeScroll.scrollTop` e l'ancoraggio esatto del messaggio in modifica (`data-msg-id`) quando si resta sulla stessa storia (usando `focus({ preventScroll: true })` sulla textarea di modifica), così cliccando **✎ Modifica**, **Annulla**, **Salva modifica**, cambiando variante o attivando/arrestando le due AI dalla colonna destra la chat resta esattamente dov'è.
+  - `renderRightPanel()` preserva ora anche lo scroll della colonna di destra (`#rightPanelContent`) finché si resta nello stesso tab (*Regia & Paletti* o *Memoria & Lore*), evitando salti in cima quando si clicca **▶ Avvia Attore** o **▶ Avvia Regista**.
+- **Copia e incolla dal fumetto con formattazione completa per Utente e AI (`desktop/ui/js/app.js`):**
+  - `renderNarrativeTokens` conserva i delimitatori originali (`data-raw-text`, `data-open`/`data-close`) sugli span `.narrative-action` (`*...*`) e `.narrative-thought` (`((...))`), e un handler `copy` dedicato su `#narrativeContainer` ricostruisce la formattazione esatta (`*azioni*`, `«dialoghi»`, `((pensieri))` e a capo) negli appunti sia su selezione intera del fumetto sia su selezioni parziali o multi-messaggio, escludendo i pulsanti di controllo del footer.
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla **`v2.1.0-rc.8`** (`versionCode = 9` su Android).
+
 ## [2.1.0-rc.7] - 13.12.2026
 ### Migliorato & Aggiunto (Regia Pre-Turno «Coerenza Massima», Anti-Ripetizione a Finestra Lunga & Coerenza Genere)
 - **Regia Pre-Turno «Coerenza Massima» attivabile/disattivabile (`db.rs`, `prompt_builder.rs`, `llama_orchestrator.rs`, `chat_service.rs`, `desktop/ui/`, `android/`):**

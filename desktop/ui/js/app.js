@@ -75,6 +75,7 @@
     archiveTab: "storie",
     rightTab: "regia",
     editingMsgId: null,
+    lastScrollAnchorMsgId: null,
     isBusy: false,
     isMaximized: false,
     runtimeStatus: null,
@@ -532,6 +533,7 @@
   function renderNarrativeTokens(container, rawText) {
     clearNode(container);
     var text = String(rawText == null ? "" : rawText);
+    container.setAttribute("data-raw-text", text);
     var len = text.length;
     var lastThoughtClose = text.lastIndexOf("))");
     var lastGuillemetClose = text.lastIndexOf("»");
@@ -555,7 +557,11 @@
           container.appendChild(el("span", {
             className: "narrative-thought",
             text: text.slice(i + 2, thoughtEnd - 2),
-            attrs: { title: "Pensiero privato — visibile solo a te, nascosto all'AI Attore" }
+            attrs: {
+              title: "Pensiero privato — visibile solo a te, nascosto all'AI Attore",
+              "data-open": "((",
+              "data-close": "))"
+            }
           }));
           i = thoughtEnd;
           plainStart = i;
@@ -589,7 +595,11 @@
           flushPlain(i);
           container.appendChild(el("span", {
             className: "narrative-action",
-            text: text.slice(i + 1, closeA)
+            text: text.slice(i + 1, closeA),
+            attrs: {
+              "data-open": "*",
+              "data-close": "*"
+            }
           }));
           i = closeA + 1;
           plainStart = i;
@@ -600,6 +610,112 @@
     }
 
     flushPlain(len);
+  }
+
+  function getClosestElement(node, selector) {
+    if (!node) {
+      return null;
+    }
+    var elNode = node.nodeType === 1 ? node : node.parentElement;
+    return elNode && typeof elNode.closest === "function" ? elNode.closest(selector) : null;
+  }
+
+  function serializeFormattedFragment(rootNode) {
+    var parts = [];
+    function walk(node) {
+      if (!node) {
+        return;
+      }
+      if (node.nodeType === 3) {
+        parts.push(node.nodeValue || "");
+        return;
+      }
+      if (node.nodeType !== 1 && node.nodeType !== 11) {
+        return;
+      }
+      if (node.nodeType === 1) {
+        if (node.classList && (
+          node.classList.contains("msg-footer") ||
+          node.classList.contains("avatar") ||
+          node.classList.contains("variant-pager") ||
+          node.classList.contains("streaming-badge")
+        )) {
+          return;
+        }
+        if (node.classList && (node.classList.contains("narrative-action") || node.classList.contains("narrative-thought"))) {
+          var sub = [];
+          var child = node.firstChild;
+          while (child) {
+            sub.push(child.textContent || "");
+            child = child.nextSibling;
+          }
+          var inner = sub.join("");
+          if (inner.length > 0) {
+            parts.push((node.getAttribute("data-open") || "") + inner + (node.getAttribute("data-close") || ""));
+          }
+          return;
+        }
+      }
+      var isMsgArticle = node.nodeType === 1 && node.tagName === "ARTICLE" && node.classList && node.classList.contains("msg");
+      if (isMsgArticle && parts.length > 0 && !/\n\n$/.test(parts[parts.length - 1])) {
+        parts.push("\n\n");
+      }
+      var isHeader = node.nodeType === 1 && node.classList && node.classList.contains("msg-header");
+      var cur = node.firstChild;
+      while (cur) {
+        walk(cur);
+        cur = cur.nextSibling;
+      }
+      if (isHeader && parts.length > 0 && !/\n$/.test(parts[parts.length - 1])) {
+        parts.push("\n");
+      }
+    }
+    walk(rootNode);
+    return parts.join("");
+  }
+
+  function extractFormattedSelectionText(sel, narrativeRoot) {
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !narrativeRoot) {
+      return null;
+    }
+    var active = doc.activeElement;
+    if (active && (active.tagName === "TEXTAREA" || active.tagName === "INPUT")) {
+      return null;
+    }
+    var range = sel.getRangeAt(0);
+    var startInRoot = narrativeRoot.contains(range.startContainer);
+    var endInRoot = narrativeRoot.contains(range.endContainer);
+    if (!startInRoot && !endInRoot) {
+      return null;
+    }
+
+    var startBody = getClosestElement(range.startContainer, ".msg-body-flow");
+    var endBody = getClosestElement(range.endContainer, ".msg-body-flow");
+
+    if (startBody && startBody === endBody) {
+      var raw = startBody.getAttribute("data-raw-text");
+      if (
+        raw !== null &&
+        sel.toString().replace(/\r\n/g, "\n") === (startBody.textContent || "").replace(/\r\n/g, "\n")
+      ) {
+        return raw;
+      }
+      var ancestorSpan = getClosestElement(range.commonAncestorContainer, ".narrative-action, .narrative-thought");
+      if (ancestorSpan) {
+        var selectedText = range.toString();
+        if (!selectedText) {
+          return null;
+        }
+        return (ancestorSpan.getAttribute("data-open") || "") + selectedText + (ancestorSpan.getAttribute("data-close") || "");
+      }
+      return serializeFormattedFragment(range.cloneContents());
+    }
+
+    var frag = range.cloneContents();
+    if (frag.querySelector && frag.querySelector(".msg-body-flow, .narrative-action, .narrative-thought")) {
+      return serializeFormattedFragment(frag);
+    }
+    return null;
   }
 
   function getActiveStory() {
@@ -955,7 +1071,7 @@
   function renderAppAndMigrationInfo() {
     var info = state.appInfo || {};
     var mig = state.migration || info.migration || {};
-    var version = info.version ? String(info.version) : "2.1.0-rc.7";
+    var version = info.version ? String(info.version) : "2.1.0-rc.8";
     var versionLabel = version.charAt(0) === "v" ? version : "v" + version;
     var isNative = Boolean(!info._is_fallback && api() && api().isTauriRuntime());
 
@@ -1323,18 +1439,47 @@
   /* ========================================================================
      Area Centrale: Salotto Narrativo & Composer
      ======================================================================== */
+  function findMessageArticleById(container, msgId) {
+    if (!container || !msgId) {
+      return null;
+    }
+    var children = container.children;
+    for (var i = 0; i < children.length; i += 1) {
+      if (children[i].getAttribute("data-msg-id") === msgId) {
+        return children[i];
+      }
+    }
+    return null;
+  }
+
   function renderCenterStage() {
     var story = getActiveStory();
     var metaNode = byId("storyMeta");
     var container = byId("narrativeContainer");
+    var scroller = byId("narrativeScroll");
     if (!metaNode || !container) {
       return;
     }
+
+    // Preserva la posizione di scroll (e l'ancoraggio del messaggio in modifica) quando restiamo sulla stessa storia.
+    var prevStoryId = container.getAttribute("data-rendered-story-id") || "";
+    var sameStory = Boolean(story && prevStoryId === story.id);
+    var prevScrollTop = (scroller && sameStory) ? scroller.scrollTop : null;
+    var anchorMsgId = sameStory ? (state.editingMsgId || state.lastScrollAnchorMsgId || null) : null;
+    var anchorRelTop = null;
+    if (scroller && sameStory && anchorMsgId) {
+      var prevAnchorEl = findMessageArticleById(container, anchorMsgId);
+      if (prevAnchorEl) {
+        anchorRelTop = prevAnchorEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      }
+    }
+    state.lastScrollAnchorMsgId = null;
 
     clearNode(metaNode);
     clearNode(container);
 
     if (!story) {
+      container.removeAttribute("data-rendered-story-id");
       setText("storyTitle", "Nessuna storia disponibile");
       container.appendChild(el("div", { className: "empty-guide" }, [
         el("h3", { className: "empty-guide-title", text: "Inizia una nuova storia" }),
@@ -1631,6 +1776,7 @@
               className: "btn btn-xs",
               text: "Annulla",
               onClick: function () {
+                state.lastScrollAnchorMsgId = m.id;
                 state.editingMsgId = null;
                 renderCenterStage();
               }
@@ -1657,6 +1803,7 @@
             text: "✎ Modifica",
             disabled: state.isBusy,
             onClick: function () {
+              state.lastScrollAnchorMsgId = m.id;
               state.editingMsgId = m.id;
               renderCenterStage();
             }
@@ -1680,6 +1827,38 @@
         }, articleChildren);
         container.appendChild(article);
       });
+    }
+
+    container.setAttribute("data-rendered-story-id", story.id);
+
+    // Ripristina la posizione di scroll in modo sincrono (bypassando temporaneamente scroll-behavior: smooth)
+    if (sameStory && scroller && prevScrollTop !== null) {
+      var prevScrollBehavior = scroller.style.scrollBehavior;
+      scroller.style.scrollBehavior = "auto";
+      scroller.scrollTop = prevScrollTop;
+      if (anchorMsgId && anchorRelTop !== null) {
+        var nextAnchorEl = findMessageArticleById(container, anchorMsgId);
+        if (nextAnchorEl) {
+          var nextRelTop = nextAnchorEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+          var delta = nextRelTop - anchorRelTop;
+          if (Math.abs(delta) > 1) {
+            scroller.scrollTop += delta;
+          }
+        }
+      }
+      // Forza il commit sincrono del layout prima di ripristinare lo scroll-behavior precedente
+      void scroller.offsetTop;
+      scroller.style.scrollBehavior = prevScrollBehavior;
+    }
+    if (state.editingMsgId) {
+      var activeEditBox = byId("editBox_" + state.editingMsgId);
+      if (activeEditBox && doc.activeElement !== activeEditBox) {
+        try {
+          activeEditBox.focus({ preventScroll: true });
+        } catch (_) {
+          // Fallback browser senza opzione preventScroll
+        }
+      }
     }
 
     var sendBtn = byId("btnSend");
@@ -1717,10 +1896,13 @@
     if (!container) {
       return;
     }
+    var prevTab = container.getAttribute("data-rendered-tab") || "";
+    var prevRightScroll = prevTab === state.rightTab ? container.scrollTop : 0;
     clearNode(container);
 
     var story = getActiveStory();
     if (!story) {
+      container.setAttribute("data-rendered-tab", state.rightTab);
       container.appendChild(el("p", {
         className: "help-note",
         text: "Seleziona o crea una storia per configurare regia, memoria e Lorebook."
@@ -2180,6 +2362,8 @@
           ])
         ])
       ]));
+      container.setAttribute("data-rendered-tab", state.rightTab);
+      container.scrollTop = prevRightScroll;
       return;
     }
 
@@ -2297,6 +2481,8 @@
       });
     }
     container.appendChild(loreStack);
+    container.setAttribute("data-rendered-tab", state.rightTab);
+    container.scrollTop = prevRightScroll;
   }
 
   /* ========================================================================
@@ -2842,6 +3028,7 @@
           story.messages[idx] = updatedMsg;
         }
       }
+      state.lastScrollAnchorMsgId = messageId;
       state.editingMsgId = null;
       renderCenterStage();
       showToast("Messaggio modificato e salvato.");
@@ -5138,7 +5325,7 @@
     clearNode(body);
 
     var uState = state.updateState;
-    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.1.0-rc.7");
+    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.1.0-rc.8");
     var upd = uState.updatesInfo || {
       app_name: "AI Chara-Play",
       current_version: currentVer,
@@ -6547,6 +6734,21 @@
     if (chkSimulationMode) {
       chkSimulationMode.addEventListener("change", function (ev) {
         handleToggleSimulationMode(Boolean(ev.currentTarget.checked));
+      });
+    }
+
+    // Copia formattata dai fumetti della chat: preserva *azioni*, «dialoghi» e ((pensieri)) per Utente e AI
+    var narrativeContainer = byId("narrativeContainer");
+    if (narrativeContainer) {
+      narrativeContainer.addEventListener("copy", function (ev) {
+        if (!ev.clipboardData) {
+          return;
+        }
+        var formatted = extractFormattedSelectionText(global.getSelection ? global.getSelection() : null, narrativeContainer);
+        if (formatted !== null) {
+          ev.preventDefault();
+          ev.clipboardData.setData("text/plain", formatted);
+        }
       });
     }
 

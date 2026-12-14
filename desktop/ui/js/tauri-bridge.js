@@ -102,20 +102,20 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.1.0-rc.7",
+        current_version: "2.1.0-rc.8",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.1.0-rc.7",
+        latest_version: "2.1.0-rc.8",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         local_history: [
           {
-            version: "2.1.0-rc.7",
-            name: "v2.1.0-rc.7 — Regia Pre-Turno (Coerenza Massima), Anti-Ripetizione a Finestra Lunga & Genere Grammaticale",
+            version: "2.1.0-rc.8",
+            name: "v2.1.0-rc.8 — Fix UX Desktop: Scroll Stabile su Modifica/Attivazione AI & Copia Formattata dai Fumetti",
             published_at: "13.12.2026",
             highlights: [
               "Rimosso DETACHED_PROCESS in conflitto con CREATE_NO_WINDOW nell'avvio di PowerShell (updater.rs): ora l'helper sostituisce i file e riavvia AI-Chara-Play.exe correttamente."
@@ -833,7 +833,7 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.1.0-rc.7",
+      version: "2.1.0-rc.8",
       phase: "Fase 5 — Server LAN QR+PIN & Companion Android 15",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",

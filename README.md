@@ -1,10 +1,10 @@
-# AI Chara-Play v2.1.0-rc.7 — Edizione Nativa Portatile
+# AI Chara-Play v2.1.0-rc.8 — Edizione Nativa Portatile
 
 Applicazione desktop **100% portatile e gratuita per Windows** (zero installazione, zero file `.bat`, zero Python) per roleplay narrativo in italiano con **Doppia AI locale** (**Attore in VRAM GPU** + **Regista in RAM/CPU** via `llama.cpp`), database locale privato, interfaccia letteraria curata (**Salotto Letterario**) e **App Companion Android 15+ (`.apk`)** sulla sola rete Wi-Fi di casa.
 
-> **Stato del progetto (`v2.1.0-rc.7`):**
-> - **Desktop Windows (`AI-Chara-Play.exe`):** `v2.0.0` stabile pubblicata su GitHub; in Release Candidate **`v2.1.0-rc.7`** (allineata alla Companion Android) con **Regia Pre-Turno «Coerenza Massima»**, freno anti-ripetizione a finestra lunga (`repeat_last_n: 512` + `presence/frequency_penalty`), anti-impersonazione indiretta, coerenza rigorosa del genere grammaticale italiano, **Muro della Percezione**, **Pensieri Privati `((...))`** nascosti all'AI, fix helper PowerShell aggiornamenti e server Wi-Fi LAN integrato.
-> - **Companion Android (`android/`):** Release Candidate **`v2.1.0-rc.7`** (`.apk` nativo Kotlin + Jetpack Compose per Android 15+ / API 35+, stile unificato *Salotto Letterario*, pulsante rapido `((Pensiero))`, toggle **Coerenza Massima (Regia Pre-Turno)**, stato live verifica scena, campo PIN sempre visibile sopra la tastiera).
+> **Stato del progetto (`v2.1.0-rc.8`):**
+> - **Desktop Windows (`AI-Chara-Play.exe`):** `v2.0.0` stabile pubblicata su GitHub; in Release Candidate **`v2.1.0-rc.8`** (allineata alla Companion Android) con scroll stabile su modifica messaggi e attivazione AI, copia e incolla formattato (`*...*`, `«...»`, `((...))`) dai fumetti utente e AI, **Regia Pre-Turno «Coerenza Massima»**, **Muro della Percezione**, **Pensieri Privati `((...))`** e server Wi-Fi LAN integrato.
+> - **Companion Android (`android/`):** Release Candidate **`v2.1.0-rc.8`** (`.apk` nativo Kotlin + Jetpack Compose per Android 15+ / API 35+, stile unificato *Salotto Letterario*, pulsante rapido `((Pensiero))`, toggle **Coerenza Massima (Regia Pre-Turno)**, stato live verifica scena, campo PIN sempre visibile sopra la tastiera).
 
 ---
 
