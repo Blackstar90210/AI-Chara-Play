@@ -246,6 +246,44 @@ async fn acceptance_lan_server_pairing_auth_chat_sse_and_disconnect() {
     assert_eq!(turn_json["simulated"], true);
     assert_eq!(turn_json["story"]["messages"].as_array().unwrap().len(), 3);
 
+    // 7b. Endpoint protetto POST /api/v2/lan/stories/{id}/lore-event:
+    //     - 401 senza Bearer token
+    //     - creazione voce Lorebook + lancio evento simulato -> 200 OK + SSE event_triggered
+    let unauth_lore = client
+        .post(format!("{live_base}/api/v2/lan/stories/{story_id}/lore-event"))
+        .json(&json!({ "use_simulation": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth_lore.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    let added_lore = client
+        .post(format!("{live_base}/api/v2/lan/stories/{story_id}/lorebook"))
+        .bearer_auth(&token)
+        .json(&json!({
+            "title": "Chiave d'ottone",
+            "keywords": ["chiave", "ottone"],
+            "content": "Apre la vecchia rimessa sul canale.",
+            "enabled": true,
+            "always_active": false
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(added_lore.status(), reqwest::StatusCode::OK);
+
+    let lore_ev_resp = client
+        .post(format!("{live_base}/api/v2/lan/stories/{story_id}/lore-event"))
+        .bearer_auth(&token)
+        .json(&json!({ "use_simulation": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(lore_ev_resp.status(), reqwest::StatusCode::OK);
+    let lore_ev_json: Value = lore_ev_resp.json().await.unwrap();
+    assert_eq!(lore_ev_json["simulated"], true);
+    assert_eq!(lore_ev_json["story"]["messages"].as_array().unwrap().len(), 4);
+
     let mut collected = String::new();
     let deadline = tokio::time::sleep(Duration::from_secs(2));
     tokio::pin!(deadline);
@@ -255,7 +293,10 @@ async fn acceptance_lan_server_pairing_auth_chat_sse_and_disconnect() {
             chunk = sse_stream.next() => {
                 if let Some(Ok(bytes)) = chunk {
                     collected.push_str(&String::from_utf8_lossy(&bytes));
-                    if collected.contains("event: chat_stream") && collected.contains("event: story_updated") {
+                    if collected.contains("event: chat_stream")
+                        && collected.contains("event: story_updated")
+                        && collected.contains("event_triggered")
+                    {
                         break;
                     }
                 } else {
@@ -287,4 +328,146 @@ async fn acceptance_lan_server_pairing_auth_chat_sse_and_disconnect() {
 
     lan.stop_sync();
     server_task.abort();
+}
+
+#[tokio::test]
+async fn acceptance_lan_persistent_pairing_auto_start_and_server_paused_sse() {
+    let ws = TempWorkspace::new("lan_persist_e2e");
+    ws.paths.ensure_directories().expect("ensure dirs");
+    let (db_raw, _) = DatabaseManager::open_and_migrate(&ws.paths).expect("open db");
+    let db = Arc::new(db_raw);
+    let orch = Arc::new(DualAIOrchestrator::new(
+        ws.paths.runtime_dir.clone(),
+        Arc::clone(&db),
+    ));
+    let events = Arc::new(SharedEventHub::new());
+    let lan = LanServerManager::new(Arc::clone(&db), Arc::clone(&orch), Arc::clone(&events));
+
+    // Di default auto_start è spento
+    assert!(!lan.status().auto_start);
+
+    // Scegliamo una porta manuale libera per simulare riavvio sullo stesso indirizzo
+    let probe = TcpListener::bind(("127.0.0.1", 0)).await.expect("probe port");
+    let chosen_port = probe.local_addr().unwrap().port();
+    drop(probe);
+
+    lan.set_port_config("manual", Some(chosen_port))
+        .await
+        .expect("set manual port");
+    let after_auto = lan.set_auto_start(true).expect("enable auto_start");
+    assert!(after_auto.auto_start);
+
+    let enabled = lan.set_enabled(true).await.expect("enable lan");
+    assert_eq!(enabled.active_port, chosen_port);
+    let live_base = format!("http://127.0.0.1:{chosen_port}");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+
+    // Abbiniamo uno smartphone
+    let pin = enabled.pin_display.replace('-', "");
+    let pair_resp = client
+        .post(format!("{live_base}/api/v2/lan/pair"))
+        .json(&json!({
+            "pin": pin,
+            "device_name": "Samsung Galaxy S25",
+            "android_sdk": 35
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(pair_resp.status(), reqwest::StatusCode::OK);
+    let pair_json: Value = pair_resp.json().await.unwrap();
+    let token = pair_json["session_token"].as_str().unwrap().to_string();
+    let device_id = pair_json["device_id"].as_str().unwrap().to_string();
+    assert_eq!(pair_json["expires_in_seconds"], 0);
+
+    // Rigenerare il PIN mantiene valido il telefono già abbinato
+    lan.regenerate_pin(Some("998877")).expect("regen pin");
+    let boot_after_pin = client
+        .get(format!("{live_base}/api/v2/lan/bootstrap"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(boot_after_pin.status(), reqwest::StatusCode::OK);
+
+    // Apriamo lo stream SSE e spegniamo il server (simula chiusura PC): deve emettere server_paused e NON session_revoked
+    let sse_resp = client
+        .get(format!("{live_base}/api/v2/lan/events"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse_resp.status(), reqwest::StatusCode::OK);
+    let mut sse_stream = sse_resp.bytes_stream();
+
+    lan.stop_sync();
+
+    let mut sse_text = String::new();
+    let deadline = tokio::time::sleep(Duration::from_secs(2));
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            _ = &mut deadline => break,
+            chunk = sse_stream.next() => {
+                if let Some(Ok(bytes)) = chunk {
+                    sse_text.push_str(&String::from_utf8_lossy(&bytes));
+                    if sse_text.contains("event: server_paused") {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        sse_text.contains("event: server_paused"),
+        "stop_sync deve inviare event: server_paused, ricevuto: {sse_text}"
+    );
+    assert!(
+        !sse_text.contains("event: session_revoked"),
+        "stop_sync NON deve inviare event: session_revoked, ricevuto: {sse_text}"
+    );
+
+    // Breve attesa rilascio porta e simulazione riavvio completo del programma PC
+    drop(sse_stream);
+    drop(lan);
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    let events2 = Arc::new(SharedEventHub::new());
+    let lan2 = LanServerManager::new(Arc::clone(&db), Arc::clone(&orch), Arc::clone(&events2));
+    assert!(lan2.status().auto_start);
+    assert_eq!(lan2.status().active_sessions, 1);
+
+    // Avvio automatico all'apertura del PC
+    lan2.maybe_auto_start().await;
+    let status2 = lan2.status();
+    assert!(status2.enabled);
+    assert!(status2.running);
+    assert_eq!(status2.active_port, chosen_port);
+
+    // Lo stesso token salvato sullo smartphone si ricollega subito senza QR né PIN!
+    let boot_after_restart = client
+        .get(format!("{live_base}/api/v2/lan/bootstrap"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(boot_after_restart.status(), reqwest::StatusCode::OK);
+
+    // Rimozione esplicita dal PC invalida il token definitivamente
+    let after_disc = lan2.disconnect_device(&device_id);
+    assert_eq!(after_disc.active_sessions, 0);
+    let boot_after_disc = client
+        .get(format!("{live_base}/api/v2/lan/bootstrap"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(boot_after_disc.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    lan2.stop_sync();
 }

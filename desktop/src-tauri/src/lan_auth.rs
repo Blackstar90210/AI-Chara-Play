@@ -1,3 +1,4 @@
+use crate::db::{DatabaseManager, StoredLanPairedDevice};
 use chrono::Utc;
 use qrcode::render::svg;
 use qrcode::{EcLevel, QrCode};
@@ -5,12 +6,15 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use subtle::ConstantTimeEq;
 
 pub const DEFAULT_LAN_PORT: u16 = 8780;
 pub const MIN_MANUAL_PORT: u16 = 1024;
-pub const SESSION_TTL_SECONDS: i64 = 12 * 3600;
+/// `0` indica abbinamento persistente (senza scadenza automatica finché l'utente non scollega il dispositivo).
+pub const SESSION_TTL_SECONDS: i64 = 0;
+pub const MAX_PAIRED_DEVICES: usize = 32;
+pub const MAX_BEARER_TOKEN_LEN: usize = 256;
 pub const MAX_PIN_ATTEMPTS: u32 = 5;
 pub const LOCKOUT_SECONDS: i64 = 60;
 pub const MIN_ANDROID_SDK: u32 = 35;
@@ -37,6 +41,7 @@ pub struct PairSuccess {
     pub session_token: String,
     pub device_id: String,
     pub expires_in_seconds: i64,
+    pub evicted_device_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -58,9 +63,11 @@ struct SessionRecord {
     device_id: String,
     device_name: String,
     client_ip: String,
+    token_salt: [u8; 16],
+    token_hash: [u8; 32],
     paired_at: String,
     last_seen_at: String,
-    expires_at_epoch: i64,
+    last_db_touch_epoch: i64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -75,12 +82,13 @@ struct LanAuthInner {
     pin_salt: [u8; 16],
     pin_hash: [u8; 32],
     pin_current: String,
-    sessions: HashMap<String, SessionRecord>,
+    sessions: Vec<SessionRecord>,
     attempts: HashMap<String, AttemptRecord>,
     seq: u64,
 }
 
 pub struct LanAuthManager {
+    db: Option<Arc<DatabaseManager>>,
     inner: Mutex<LanAuthInner>,
 }
 
@@ -375,10 +383,8 @@ fn generate_random_6_digit_pin() -> String {
     }
 }
 
-fn generate_session_token() -> String {
-    let mut bytes = [0u8; 32];
-    fill_random_bytes(&mut bytes);
-    let mut hex = String::with_capacity(64);
+fn bytes_to_hex(bytes: &[u8]) -> String {
+    let mut hex = String::with_capacity(bytes.len() * 2);
     for b in bytes {
         use std::fmt::Write as _;
         let _ = write!(&mut hex, "{:02x}", b);
@@ -386,11 +392,52 @@ fn generate_session_token() -> String {
     hex
 }
 
+fn hex_to_fixed<const N: usize>(raw: &str) -> Option<[u8; N]> {
+    let trimmed = raw.trim();
+    if trimmed.len() != N * 2 {
+        return None;
+    }
+    let mut out = [0u8; N];
+    let bytes = trimmed.as_bytes();
+    for i in 0..N {
+        let hi = hex_nibble(bytes[i * 2])?;
+        let lo = hex_nibble(bytes[i * 2 + 1])?;
+        out[i] = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn generate_session_token() -> String {
+    let mut bytes = [0u8; 32];
+    fill_random_bytes(&mut bytes);
+    bytes_to_hex(&bytes)
+}
+
 fn hash_pin(salt: &[u8; 16], pin_digits: &str) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(salt);
     hasher.update(b":aicp_lan_pin:");
     hasher.update(pin_digits.as_bytes());
+    let digest = hasher.finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    out
+}
+
+fn hash_session_token(salt: &[u8; 16], token: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(salt);
+    hasher.update(b":aicp_lan_session_v2:");
+    hasher.update(token.as_bytes());
     let digest = hasher.finalize();
     let mut out = [0u8; 32];
     out.copy_from_slice(&digest);
@@ -440,18 +487,51 @@ fn sanitize_device_name(raw: Option<&str>) -> String {
 
 impl LanAuthManager {
     pub fn new() -> Self {
+        Self::create_internal(None)
+    }
+
+    pub fn with_db(db: Arc<DatabaseManager>) -> Self {
+        Self::create_internal(Some(db))
+    }
+
+    fn create_internal(db: Option<Arc<DatabaseManager>>) -> Self {
         let mut salt = [0u8; 16];
         fill_random_bytes(&mut salt);
         let pin = generate_random_6_digit_pin();
         let hash = hash_pin(&salt, &pin);
+
+        let mut loaded_sessions = Vec::new();
+        if let Some(ref db_mgr) = db {
+            if let Ok(rows) = db_mgr.list_lan_paired_devices() {
+                for row in rows.into_iter().take(MAX_PAIRED_DEVICES) {
+                    if let (Some(ts), Some(th)) = (
+                        hex_to_fixed::<16>(&row.token_salt_hex),
+                        hex_to_fixed::<32>(&row.token_hash_hex),
+                    ) {
+                        loaded_sessions.push(SessionRecord {
+                            device_id: row.device_id,
+                            device_name: sanitize_device_name(Some(&row.device_name)),
+                            client_ip: row.client_ip,
+                            token_salt: ts,
+                            token_hash: th,
+                            paired_at: row.paired_at,
+                            last_seen_at: row.last_seen_at,
+                            last_db_touch_epoch: 0,
+                        });
+                    }
+                }
+            }
+        }
+
         Self {
+            db,
             inner: Mutex::new(LanAuthInner {
                 enabled: false,
                 pin_mode: "temporary".to_string(),
                 pin_salt: salt,
                 pin_hash: hash,
                 pin_current: pin,
-                sessions: HashMap::new(),
+                sessions: loaded_sessions,
                 attempts: HashMap::new(),
                 seq: 1,
             }),
@@ -462,16 +542,21 @@ impl LanAuthManager {
         self.inner.lock().map(|g| g.enabled).unwrap_or(false)
     }
 
+    pub fn is_device_paired(&self, device_id: &str) -> bool {
+        self.inner
+            .lock()
+            .map(|g| g.sessions.iter().any(|rec| rec.device_id == device_id))
+            .unwrap_or(false)
+    }
+
+    /// Abilita o mette in pausa il collegamento Wi-Fi senza cancellare gli smartphone già abbinati.
     pub fn set_enabled(&self, enabled: bool) {
         if let Ok(mut g) = self.inner.lock() {
             g.enabled = enabled;
-            if !enabled {
-                g.sessions.clear();
-                g.attempts.clear();
-            }
         }
     }
 
+    /// Rigenera il PIN (o imposta un PIN personalizzato) per nuovi abbinamenti mantenendo i dispositivi già salvati.
     pub fn regenerate_pin(&self, custom_pin: Option<&str>) -> Result<(), String> {
         let (pin, mode) = match custom_pin.map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => {
@@ -493,22 +578,19 @@ impl LanAuthManager {
             g.pin_hash = hash;
             g.pin_current = pin;
             g.pin_mode = mode;
-            g.sessions.clear();
             g.attempts.clear();
         }
         Ok(())
     }
 
     pub fn snapshot_for_desktop(&self) -> (String, String, Vec<PairedDeviceView>, usize) {
-        let now_epoch = Utc::now().timestamp();
-        let Ok(mut g) = self.inner.lock() else {
+        let Ok(g) = self.inner.lock() else {
             return ("000-000".to_string(), "temporary".to_string(), Vec::new(), 0);
         };
-        g.sessions.retain(|_, rec| rec.expires_at_epoch > now_epoch);
 
         let mut devices: Vec<PairedDeviceView> = g
             .sessions
-            .values()
+            .iter()
             .map(|rec| PairedDeviceView {
                 id: rec.device_id.clone(),
                 device_name: rec.device_name.clone(),
@@ -582,8 +664,6 @@ impl LanAuthManager {
             });
         }
 
-        g.sessions.retain(|_, rec| rec.expires_at_epoch > now_epoch);
-
         if let Some(att) = g.attempts.get(&ip_key) {
             if att.locked_until_epoch > now_epoch {
                 let wait = (att.locked_until_epoch - now_epoch).max(1);
@@ -597,7 +677,11 @@ impl LanAuthManager {
             }
         }
 
-        let digits: String = pin_input.chars().filter(|c| c.is_ascii_digit()).collect();
+        let digits: String = if pin_input.len() <= 64 {
+            pin_input.chars().filter(|c| c.is_ascii_digit()).collect()
+        } else {
+            String::new()
+        };
         let candidate_hash = hash_pin(&g.pin_salt, &digits);
         let matches = digits.len() == 6 && bool::from(candidate_hash.ct_eq(&g.pin_hash));
 
@@ -628,24 +712,68 @@ impl LanAuthManager {
         g.seq += 1;
         let device_id = format!("dev_{}_{}", Utc::now().timestamp_millis(), seq);
         let token = generate_session_token();
+        let mut token_salt = [0u8; 16];
+        fill_random_bytes(&mut token_salt);
+        let token_hash = hash_session_token(&token_salt, &token);
         let clean_name = sanitize_device_name(device_name);
 
-        g.sessions.insert(
-            token.clone(),
-            SessionRecord {
-                device_id: device_id.clone(),
-                device_name: clean_name,
-                client_ip: ip_key,
-                paired_at: now_iso.clone(),
-                last_seen_at: now_iso,
-                expires_at_epoch: now_epoch + SESSION_TTL_SECONDS,
-            },
-        );
+        let stored = StoredLanPairedDevice {
+            device_id: device_id.clone(),
+            device_name: clean_name.clone(),
+            client_ip: ip_key.clone(),
+            token_salt_hex: bytes_to_hex(&token_salt),
+            token_hash_hex: bytes_to_hex(&token_hash),
+            paired_at: now_iso.clone(),
+            last_seen_at: now_iso.clone(),
+        };
+
+        if let Some(ref db_mgr) = self.db {
+            db_mgr.upsert_lan_paired_device(&stored).map_err(|_| LanAuthError {
+                http_status: 500,
+                code: "INTERNAL_ERROR",
+                message: "Impossibile salvare il dispositivo abbinato nel database locale."
+                    .to_string(),
+            })?;
+        }
+
+        let mut evicted_device_ids = Vec::new();
+        while g.sessions.len() >= MAX_PAIRED_DEVICES {
+            if let Some((oldest_idx, _)) = g
+                .sessions
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    a.last_seen_at
+                        .cmp(&b.last_seen_at)
+                        .then_with(|| a.paired_at.cmp(&b.paired_at))
+                })
+            {
+                let evicted = g.sessions.remove(oldest_idx);
+                if let Some(ref db_mgr) = self.db {
+                    let _ = db_mgr.delete_lan_paired_device(&evicted.device_id);
+                }
+                evicted_device_ids.push(evicted.device_id);
+            } else {
+                break;
+            }
+        }
+
+        g.sessions.push(SessionRecord {
+            device_id: device_id.clone(),
+            device_name: clean_name,
+            client_ip: ip_key,
+            token_salt,
+            token_hash,
+            paired_at: now_iso.clone(),
+            last_seen_at: now_iso,
+            last_db_touch_epoch: now_epoch,
+        });
 
         Ok(PairSuccess {
             session_token: token,
             device_id,
             expires_in_seconds: SESSION_TTL_SECONDS,
+            evicted_device_ids,
         })
     }
 
@@ -665,77 +793,133 @@ impl LanAuthManager {
 
         let now_epoch = Utc::now().timestamp();
         let now_iso = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let ip_str = normalized_ip.to_string();
 
-        let mut g = self.inner.lock().map_err(|_| LanAuthError {
-            http_status: 500,
-            code: "INTERNAL_ERROR",
-            message: "Errore interno di sessione.".to_string(),
-        })?;
-
-        if !g.enabled {
-            return Err(LanAuthError {
-                http_status: 403,
-                code: "LAN_DISABLED",
-                message: "Il collegamento Smartphone è stato disattivato dal PC.".to_string(),
-            });
-        }
-
-        g.sessions.retain(|_, rec| rec.expires_at_epoch > now_epoch);
-
-        let token = bearer_token
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .ok_or_else(|| LanAuthError {
-                http_status: 401,
-                code: "PIN_REQUIRED",
-                message: "Sessione mancante o scaduta. Inserisci di nuovo il PIN.".to_string(),
+        let (auth_res, db_touch) = {
+            let mut g = self.inner.lock().map_err(|_| LanAuthError {
+                http_status: 500,
+                code: "INTERNAL_ERROR",
+                message: "Errore interno di sessione.".to_string(),
             })?;
 
-        let rec = g.sessions.get_mut(token).ok_or_else(|| LanAuthError {
-            http_status: 401,
-            code: "PIN_REQUIRED",
-            message: "Sessione non valida o revocata dal PC. Ripeti l'abbinamento con il PIN."
-                .to_string(),
-        })?;
+            if !g.enabled {
+                return Err(LanAuthError {
+                    http_status: 403,
+                    code: "LAN_DISABLED",
+                    message: "Il collegamento Smartphone è momentaneamente spento sul PC."
+                        .to_string(),
+                });
+            }
 
-        rec.last_seen_at = now_iso;
-        Ok(AuthorizedSession {
-            device_id: rec.device_id.clone(),
-            device_name: rec.device_name.clone(),
-            client_ip: rec.client_ip.clone(),
-        })
+            let token = bearer_token
+                .map(str::trim)
+                .filter(|t| !t.is_empty() && t.len() <= MAX_BEARER_TOKEN_LEN)
+                .ok_or_else(|| LanAuthError {
+                    http_status: 401,
+                    code: "PIN_REQUIRED",
+                    message: "Sessione mancante o non valida. Ripeti l'abbinamento con il PIN."
+                        .to_string(),
+                })?;
+
+            let mut matched_idx: Option<usize> = None;
+            for (idx, rec) in g.sessions.iter().enumerate() {
+                let candidate = hash_session_token(&rec.token_salt, token);
+                if bool::from(candidate.ct_eq(&rec.token_hash)) {
+                    matched_idx = Some(idx);
+                }
+            }
+
+            let idx = matched_idx.ok_or_else(|| LanAuthError {
+                http_status: 401,
+                code: "PIN_REQUIRED",
+                message: "Dispositivo non riconosciuto o scollegato dal PC. Ripeti l'abbinamento con il PIN."
+                    .to_string(),
+            })?;
+
+            let rec = &mut g.sessions[idx];
+            let ip_changed = rec.client_ip != ip_str;
+            rec.last_seen_at = now_iso.clone();
+            if ip_changed {
+                rec.client_ip = ip_str.clone();
+            }
+            let should_touch_db = ip_changed || (now_epoch - rec.last_db_touch_epoch >= 60);
+            if should_touch_db {
+                rec.last_db_touch_epoch = now_epoch;
+            }
+
+            (
+                AuthorizedSession {
+                    device_id: rec.device_id.clone(),
+                    device_name: rec.device_name.clone(),
+                    client_ip: rec.client_ip.clone(),
+                },
+                if should_touch_db {
+                    Some((rec.device_id.clone(), rec.client_ip.clone(), now_iso))
+                } else {
+                    None
+                },
+            )
+        };
+
+        if let (Some(ref db_mgr), Some((dev_id, ip, seen))) = (&self.db, db_touch) {
+            let _ = db_mgr.touch_lan_paired_device(&dev_id, &ip, &seen);
+        }
+
+        Ok(auth_res)
     }
 
     pub fn revoke_token(&self, token: &str) -> Option<String> {
-        let Ok(mut g) = self.inner.lock() else {
+        let trimmed = token.trim();
+        if trimmed.is_empty() || trimmed.len() > MAX_BEARER_TOKEN_LEN {
             return None;
+        }
+        let removed_id = {
+            let Ok(mut g) = self.inner.lock() else {
+                return None;
+            };
+            let mut matched_idx: Option<usize> = None;
+            for (idx, rec) in g.sessions.iter().enumerate() {
+                let candidate = hash_session_token(&rec.token_salt, trimmed);
+                if bool::from(candidate.ct_eq(&rec.token_hash)) {
+                    matched_idx = Some(idx);
+                }
+            }
+            matched_idx.map(|idx| g.sessions.remove(idx).device_id)
         };
-        g.sessions.remove(token.trim()).map(|r| r.device_id)
+
+        if let (Some(ref db_mgr), Some(ref dev_id)) = (&self.db, &removed_id) {
+            let _ = db_mgr.delete_lan_paired_device(dev_id);
+        }
+        removed_id
     }
 
     pub fn disconnect_device(&self, device_id: &str) -> bool {
-        let Ok(mut g) = self.inner.lock() else {
-            return false;
+        let removed = {
+            let Ok(mut g) = self.inner.lock() else {
+                return false;
+            };
+            let before = g.sessions.len();
+            g.sessions.retain(|rec| rec.device_id != device_id);
+            g.sessions.len() < before
         };
-        let keys: Vec<String> = g
-            .sessions
-            .iter()
-            .filter(|(_, rec)| rec.device_id == device_id)
-            .map(|(k, _)| k.clone())
-            .collect();
-        let removed = !keys.is_empty();
-        for k in keys {
-            g.sessions.remove(&k);
+        if let Some(ref db_mgr) = self.db {
+            let _ = db_mgr.delete_lan_paired_device(device_id);
         }
         removed
     }
 
     pub fn disconnect_all(&self) -> usize {
-        let Ok(mut g) = self.inner.lock() else {
-            return 0;
+        let count = {
+            let Ok(mut g) = self.inner.lock() else {
+                return 0;
+            };
+            let n = g.sessions.len();
+            g.sessions.clear();
+            n
         };
-        let count = g.sessions.len();
-        g.sessions.clear();
+        if let Some(ref db_mgr) = self.db {
+            let _ = db_mgr.delete_all_lan_paired_devices();
+        }
         count
     }
 
@@ -868,5 +1052,92 @@ mod tests {
                 .code,
             "PIN_REQUIRED"
         );
+    }
+
+    #[test]
+    fn persistent_pairing_survives_restart_toggle_and_pin_regeneration_without_plaintext_token_in_db() {
+        use crate::portable::PortablePaths;
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "ai_chara_play_lan_persist_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let paths = PortablePaths::from_root(root.clone());
+        paths.ensure_directories().expect("dirs");
+        let (db_raw, _) = DatabaseManager::open_and_migrate(&paths).expect("open db");
+        let db = Arc::new(db_raw);
+
+        let lan_ip_1: IpAddr = "192.168.1.55".parse().unwrap();
+        let lan_ip_2: IpAddr = "192.168.1.88".parse().unwrap();
+
+        let mgr1 = LanAuthManager::with_db(Arc::clone(&db));
+        mgr1.set_enabled(true);
+        let pin = mgr1.current_pin_raw_for_test();
+        let paired = mgr1
+            .verify_pin_and_pair(lan_ip_1, &pin, Some("Pixel 9 Pro"), Some(35))
+            .expect("pair ok");
+        assert_eq!(paired.expires_in_seconds, 0);
+
+        // Il token in chiaro NON deve mai essere salvato in SQLite
+        let rows = db.list_lan_paired_devices().expect("list persisted");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].device_id, paired.device_id);
+        assert_ne!(rows[0].token_hash_hex, paired.session_token);
+        assert!(!rows[0].token_hash_hex.contains(&paired.session_token));
+        assert!(!rows[0].token_salt_hex.contains(&paired.session_token));
+
+        // Spegnere e riaccendere il collegamento NON cancella i dispositivi salvati
+        mgr1.set_enabled(false);
+        assert_eq!(
+            mgr1.authorize_bearer(lan_ip_1, Some(&paired.session_token))
+                .unwrap_err()
+                .code,
+            "LAN_DISABLED"
+        );
+        mgr1.set_enabled(true);
+        mgr1.authorize_bearer(lan_ip_1, Some(&paired.session_token))
+            .expect("still valid after toggle");
+
+        // Rigenerare il PIN mantiene collegati i dispositivi già abbinati
+        mgr1.regenerate_pin(Some("654321")).expect("regen pin");
+        mgr1.authorize_bearer(lan_ip_1, Some(&paired.session_token))
+            .expect("still valid after pin regeneration");
+
+        // Simula chiusura e riavvio completo del programma PC
+        drop(mgr1);
+        let mgr2 = LanAuthManager::with_db(Arc::clone(&db));
+        let (_, _, devices_before_enable, count_before_enable) = mgr2.snapshot_for_desktop();
+        assert_eq!(count_before_enable, 1);
+        assert_eq!(devices_before_enable[0].device_name, "Pixel 9 Pro");
+
+        mgr2.set_enabled(true);
+        // Anche se il router assegna un nuovo IP locale allo smartphone, il token resta valido e aggiorna l'IP
+        let auth = mgr2
+            .authorize_bearer(lan_ip_2, Some(&paired.session_token))
+            .expect("token valid after PC restart");
+        assert_eq!(auth.device_id, paired.device_id);
+        assert_eq!(auth.client_ip, "192.168.1.88");
+
+        let rows_after_ip = db.list_lan_paired_devices().expect("list after ip update");
+        assert_eq!(rows_after_ip[0].client_ip, "192.168.1.88");
+
+        // Disconnessione esplicita rimuove sia dalla RAM sia da SQLite
+        assert!(mgr2.disconnect_device(&paired.device_id));
+        assert_eq!(
+            mgr2.authorize_bearer(lan_ip_2, Some(&paired.session_token))
+                .unwrap_err()
+                .code,
+            "PIN_REQUIRED"
+        );
+        assert!(db.list_lan_paired_devices().expect("list empty").is_empty());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

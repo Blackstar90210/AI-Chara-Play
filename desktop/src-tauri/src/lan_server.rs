@@ -1,5 +1,6 @@
 use crate::chat_service::{
     regenerate_chat_variant_shared, send_chat_message_shared, start_story_with_ai_shared,
+    trigger_lore_event_shared,
 };
 use crate::commands::{build_dual_ai_info, DualAiInfo};
 use crate::db::{
@@ -41,6 +42,8 @@ pub struct StoredLanConfig {
     pub manual_port: u16,
     #[serde(default)]
     pub preferred_ip: Option<String>,
+    #[serde(default)]
+    pub auto_start: bool,
 }
 
 fn default_port_mode() -> String {
@@ -57,6 +60,7 @@ impl Default for StoredLanConfig {
             port_mode: default_port_mode(),
             manual_port: default_manual_port(),
             preferred_ip: None,
+            auto_start: false,
         }
     }
 }
@@ -65,6 +69,7 @@ impl Default for StoredLanConfig {
 pub struct LanStatus {
     pub enabled: bool,
     pub running: bool,
+    pub auto_start: bool,
     pub port_mode: String,
     pub manual_port: u16,
     pub active_port: u16,
@@ -97,6 +102,7 @@ pub struct LanServerManager {
     events: Arc<SharedEventHub>,
     auth: Arc<LanAuthManager>,
     runtime: Mutex<LanRuntimeState>,
+    lifecycle_lock: tokio::sync::Mutex<()>,
 }
 
 #[derive(Clone)]
@@ -115,16 +121,18 @@ impl LanServerManager {
         events: Arc<SharedEventHub>,
     ) -> Arc<Self> {
         let config = load_stored_lan_config(&db);
+        let auth = Arc::new(LanAuthManager::with_db(Arc::clone(&db)));
         Arc::new(Self {
             db,
             orchestrator,
             events,
-            auth: Arc::new(LanAuthManager::new()),
+            auth,
             runtime: Mutex::new(LanRuntimeState {
                 config,
                 running: None,
                 last_error: None,
             }),
+            lifecycle_lock: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -156,6 +164,7 @@ impl LanServerManager {
         LanStatus {
             enabled: self.auth.is_enabled(),
             running: running_port.is_some(),
+            auto_start: config.auto_start,
             port_mode: config.port_mode,
             manual_port: config.manual_port,
             active_port: effective_port,
@@ -178,6 +187,7 @@ impl LanServerManager {
     }
 
     pub async fn set_enabled(self: &Arc<Self>, enabled: bool) -> Result<LanStatus, String> {
+        let _guard = self.lifecycle_lock.lock().await;
         if enabled {
             self.start_internal().await?;
         } else {
@@ -188,11 +198,41 @@ impl LanServerManager {
         Ok(snap)
     }
 
+    pub fn set_auto_start(&self, auto_start: bool) -> Result<LanStatus, String> {
+        {
+            let mut g = self.runtime.lock().map_err(|_| "Errore stato LAN.".to_string())?;
+            g.config.auto_start = auto_start;
+            save_stored_lan_config(&self.db, &g.config)?;
+        }
+        let snap = self.status();
+        self.events.emit_lan_state_to_desktop(&snap);
+        Ok(snap)
+    }
+
+    pub async fn maybe_auto_start(self: &Arc<Self>) {
+        let _guard = self.lifecycle_lock.lock().await;
+        let should_start = self
+            .runtime
+            .lock()
+            .map(|g| g.config.auto_start)
+            .unwrap_or(false);
+        if !should_start {
+            return;
+        }
+        if let Err(err) = self.start_internal().await {
+            if let Ok(mut g) = self.runtime.lock() {
+                g.last_error = Some(err);
+            }
+        }
+        self.notify_desktop_status();
+    }
+
     pub async fn set_port_config(
         self: &Arc<Self>,
         port_mode: &str,
         manual_port: Option<u16>,
     ) -> Result<LanStatus, String> {
+        let _guard = self.lifecycle_lock.lock().await;
         let mode = port_mode.trim().to_ascii_lowercase();
         if mode != "auto" && mode != "manual" {
             return Err("Modalità porta non valida (usa 'auto' o 'manual').".to_string());
@@ -223,8 +263,12 @@ impl LanServerManager {
         };
 
         if was_running {
+            self.auth.set_enabled(false);
+            self.events
+                .emit_server_paused("Riavvio collegamento Wi-Fi su nuova porta in corso.");
             self.stop_listener_only();
             if let Err(err) = self.start_internal().await {
+                self.auth.set_enabled(false);
                 if let Ok(mut g) = self.runtime.lock() {
                     g.last_error = Some(err.clone());
                 }
@@ -262,8 +306,6 @@ impl LanServerManager {
 
     pub fn regenerate_pin(&self, custom_pin: Option<&str>) -> Result<LanStatus, String> {
         self.auth.regenerate_pin(custom_pin)?;
-        self.events
-            .emit_session_revoked(None, "Il PIN di abbinamento è stato rigenerato dal PC.");
         let snap = self.status();
         self.events.emit_lan_state_to_desktop(&snap);
         Ok(snap)
@@ -294,7 +336,7 @@ impl LanServerManager {
     pub fn stop_sync(&self) {
         self.auth.set_enabled(false);
         self.events
-            .emit_session_revoked(None, "Collegamento Smartphone spento dal PC.");
+            .emit_server_paused("Collegamento Smartphone messo in pausa sul PC.");
         self.stop_listener_only();
         if let Ok(mut g) = self.runtime.lock() {
             g.last_error = None;
@@ -320,6 +362,9 @@ impl LanServerManager {
             self.auth.set_enabled(true);
             return Ok(());
         }
+
+        let spawn_handle = tokio::runtime::Handle::try_current()
+            .map_err(|_| "Runtime asincrono non disponibile per avviare il server LAN.".to_string())?;
 
         let listener = bind_lan_listener(&config).await.map_err(|err| {
             if let Ok(mut g) = self.runtime.lock() {
@@ -352,12 +397,6 @@ impl LanServerManager {
             });
             g.last_error = None;
         }
-
-        let spawn_handle = if let Ok(h) = tokio::runtime::Handle::try_current() {
-            h
-        } else {
-            return Err("Runtime asincrono non disponibile per avviare il server LAN.".to_string());
-        };
 
         spawn_handle.spawn(async move {
             let srv = axum::serve(
@@ -468,6 +507,7 @@ fn build_lan_router(ctx: HttpContext) -> Router {
         )
         .route("/api/v2/lan/stories/:id/settings", patch(handle_patch_story_settings))
         .route("/api/v2/lan/stories/:id/start", post(handle_start_story))
+        .route("/api/v2/lan/stories/:id/lore-event", post(handle_trigger_lore_event))
         .route("/api/v2/lan/stories/:id/messages", post(handle_send_message))
         .route(
             "/api/v2/lan/stories/:id/messages/:msg_id/regenerate",
@@ -515,7 +555,7 @@ fn auth_error_response(err: LanAuthError) -> Response {
 fn domain_error_response(err: String) -> Response {
     let status = if err.contains("non trovat") {
         StatusCode::NOT_FOUND
-    } else if err.starts_with("ACTOR_NOT_READY:") {
+    } else if err.starts_with("ACTOR_NOT_READY:") || err.starts_with("DIRECTOR_NOT_READY:") {
         StatusCode::CONFLICT
     } else {
         StatusCode::BAD_REQUEST
@@ -617,6 +657,12 @@ async fn handle_pair(
         body.android_sdk,
     ) {
         Ok(paired) => {
+            for evicted_id in paired.evicted_device_ids {
+                ctx.events.emit_session_revoked(
+                    Some(evicted_id),
+                    "Limite massimo di dispositivi abbinati raggiunto: dispositivo più vecchio rimosso.",
+                );
+            }
             ctx.server.notify_desktop_status();
             Json(json!({
                 "session_token": paired.session_token,
@@ -871,6 +917,30 @@ async fn handle_start_story(
     }
 }
 
+async fn handle_trigger_lore_event(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<StartStoryLanBody>>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let req = body.map(|b| b.0).unwrap_or_default();
+    match trigger_lore_event_shared(
+        Arc::clone(&ctx.db),
+        Arc::clone(&ctx.orchestrator),
+        Arc::clone(&ctx.events),
+        &id,
+        req.target_character_id.as_deref(),
+        req.use_simulation,
+    ) {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => domain_error_response(e),
+    }
+}
+
 async fn handle_send_message(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     State(ctx): State<HttpContext>,
@@ -989,6 +1059,9 @@ async fn handle_rewind_story(
     }
     match ctx.db.rewind_story(&id, &body.message_id) {
         Ok(story) => {
+            let assistant_count = crate::prompt_builder::count_assistant_messages(&story);
+            ctx.orchestrator
+                .reset_lore_event_after_rewind(&id, assistant_count);
             ctx.events.emit_story_updated(&id, "story_rewound");
             Json(story).into_response()
         }
@@ -1127,6 +1200,10 @@ fn hub_event_to_sse(ev: HubEvent, my_device_id: &str) -> Option<(Event, bool)> {
             let data = json!({ "reason": reason }).to_string();
             Some((Event::default().event("session_revoked").data(data), true))
         }
+        HubEvent::ServerPaused { reason } => {
+            let data = json!({ "reason": reason }).to_string();
+            Some((Event::default().event("server_paused").data(data), true))
+        }
     }
 }
 
@@ -1142,28 +1219,57 @@ async fn handle_sse_events(
 
     let rx = ctx.events.subscribe();
     let device_id = session.device_id.clone();
+    let auth = Arc::clone(&ctx.auth);
 
     let stream = stream::unfold(
-        (rx, device_id, false),
-        |(mut rx, dev_id, closed)| async move {
+        (rx, device_id, auth, false),
+        |(mut rx, dev_id, auth, closed)| async move {
             if closed {
                 return None;
             }
             loop {
                 match rx.recv().await {
                     Ok(ev) => {
+                        if matches!(ev, HubEvent::ChatStream(_)) {
+                            if !auth.is_enabled() {
+                                let paused = Event::default().event("server_paused").data(
+                                    json!({ "reason": "Collegamento Smartphone messo in pausa sul PC." })
+                                        .to_string(),
+                                );
+                                return Some((Ok::<Event, Infallible>(paused), (rx, dev_id, auth, true)));
+                            }
+                            if !auth.is_device_paired(&dev_id) {
+                                let revoked = Event::default().event("session_revoked").data(
+                                    json!({ "reason": "Dispositivo scollegato dal PC." }).to_string(),
+                                );
+                                return Some((Ok::<Event, Infallible>(revoked), (rx, dev_id, auth, true)));
+                            }
+                        }
                         if let Some((sse_ev, should_close)) = hub_event_to_sse(ev, &dev_id) {
                             return Some((
                                 Ok::<Event, Infallible>(sse_ev),
-                                (rx, dev_id, should_close),
+                                (rx, dev_id, auth, should_close),
                             ));
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        if !auth.is_enabled() {
+                            let paused = Event::default().event("server_paused").data(
+                                json!({ "reason": "Collegamento Smartphone messo in pausa sul PC." })
+                                    .to_string(),
+                            );
+                            return Some((Ok::<Event, Infallible>(paused), (rx, dev_id, auth, true)));
+                        }
+                        if !auth.is_device_paired(&dev_id) {
+                            let revoked = Event::default().event("session_revoked").data(
+                                json!({ "reason": "Dispositivo scollegato dal PC." }).to_string(),
+                            );
+                            return Some((Ok::<Event, Infallible>(revoked), (rx, dev_id, auth, true)));
+                        }
                         let resync = Event::default()
                             .event("stories_changed")
                             .data(json!({ "reason": "resync" }).to_string());
-                        return Some((Ok::<Event, Infallible>(resync), (rx, dev_id, false)));
+                        return Some((Ok::<Event, Infallible>(resync), (rx, dev_id, auth, false)));
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
                 }

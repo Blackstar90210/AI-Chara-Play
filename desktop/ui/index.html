@@ -37,7 +37,7 @@
           <div class="brand-text" data-tauri-drag-region>
             <div class="brand-title-row" data-tauri-drag-region>
               <span class="brand-title" data-tauri-drag-region>AI Chara-Play</span>
-              <span id="versionBadge" class="version-badge" data-tauri-drag-region>v2.1.0</span>
+              <span id="versionBadge" class="version-badge" data-tauri-drag-region>v2.2.0-alpha.4</span>
             </div>
             <span class="brand-sub" data-tauri-drag-region>Salotto Letterario · Edizione Portatile</span>
           </div>
@@ -282,6 +282,7 @@
 
             <div class="director-bar">
               <span id="directorLiveLabel">Regista (RAM): in attesa</span>
+              <span id="directorEventBanner" class="director-event-pill is-hidden" role="status" aria-live="polite"></span>
               <span id="actorLiveLabel">Attore (VRAM): da configurare</span>
             </div>
 
@@ -290,6 +291,7 @@
                 <button type="button" id="btnInsertAction" class="btn btn-xs btn-ghost" title="Inserisce ** con cursore al centro per un'azione in corsivo">*Azione*</button>
                 <button type="button" id="btnInsertDialogue" class="btn btn-xs btn-ghost" title="Inserisce «» con cursore al centro per un dialogo">«Dialogo»</button>
                 <button type="button" id="btnInsertThought" class="btn btn-xs btn-ghost" title="Inserisce (()) con cursore al centro per un pensiero interiore privato: lo vedi tu in chat, ma resta nascosto all'AI Attore">((Pensiero))</button>
+                <button type="button" id="btnTriggerLoreEvent" class="btn btn-xs btn-lore-event" title="Chiede subito all'AI Regista di creare un evento dal Lorebook usando i classici cliché della narrazione">⚡ Evento</button>
                 <label class="composer-sim-toggle" title="Usa risposte simulate al posto del modello locale quando non è pronto">
                   <input type="checkbox" id="chkSimulationMode">
                   <span>Prova simulata</span>
@@ -533,7 +535,7 @@
         <div class="diag-grid">
           <div class="diag-tile">
             <span class="diag-label">Versione e Fase</span>
-            <span id="diagVersion" class="diag-value">v2.1.0 · Desktop Nativo</span>
+            <span id="diagVersion" class="diag-value">v2.2.0-alpha.4 · Desktop Nativo</span>
           </div>
           <div class="diag-tile">
             <span class="diag-label">Risorse Hardware Rilevate</span>

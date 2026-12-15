@@ -31,7 +31,7 @@ data class PairRequest(
 data class PairResponse(
     @SerialName("session_token") val sessionToken: String,
     @SerialName("device_id") val deviceId: String,
-    @SerialName("expires_in_seconds") val expiresInSeconds: Long = 43200,
+    @SerialName("expires_in_seconds") val expiresInSeconds: Long = 0,
     @SerialName("server_version") val serverVersion: String = "",
     @SerialName("app_name") val appName: String = "AI Chara-Play"
 )
@@ -102,7 +102,9 @@ data class StorySettings(
     @SerialName("response_length") val responseLength: String = "medium",
     val creativity: String = "balanced",
     @SerialName("director_enabled") val directorEnabled: Boolean = true,
-    @SerialName("pre_turn_director") val preTurnDirector: Boolean = true
+    @SerialName("pre_turn_director") val preTurnDirector: Boolean = true,
+    @SerialName("lore_events_enabled") val loreEventsEnabled: Boolean = true,
+    @SerialName("lore_events_frequency") val loreEventsFrequency: String = "medium"
 )
 
 @Serializable
@@ -117,7 +119,9 @@ data class StorySettingsPatch(
     @SerialName("response_length") val responseLength: String? = null,
     val creativity: String? = null,
     @SerialName("director_enabled") val directorEnabled: Boolean? = null,
-    @SerialName("pre_turn_director") val preTurnDirector: Boolean? = null
+    @SerialName("pre_turn_director") val preTurnDirector: Boolean? = null,
+    @SerialName("lore_events_enabled") val loreEventsEnabled: Boolean? = null,
+    @SerialName("lore_events_frequency") val loreEventsFrequency: String? = null
 )
 
 @Serializable
@@ -257,7 +261,10 @@ data class ChatStreamEvent(
     @SerialName("activated_lore_ids") val activatedLoreIds: List<String>? = null,
     val code: String? = null,
     val message: String? = null,
-    @SerialName("is_regeneration") val isRegeneration: Boolean? = null
+    @SerialName("is_regeneration") val isRegeneration: Boolean? = null,
+    @SerialName("lore_event_title") val loreEventTitle: String? = null,
+    @SerialName("lore_event_cliche") val loreEventCliche: String? = null,
+    @SerialName("lore_event_summary") val loreEventSummary: String? = null
 )
 
 @Serializable

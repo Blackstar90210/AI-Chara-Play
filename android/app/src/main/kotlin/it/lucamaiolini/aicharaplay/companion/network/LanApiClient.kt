@@ -26,6 +26,7 @@ sealed interface LanSseMessage {
     data class StoriesChanged(val reason: String) : LanSseMessage
     data class AiStatus(val info: DualAiInfo) : LanSseMessage
     data class SessionRevoked(val reason: String) : LanSseMessage
+    data class ServerPaused(val reason: String) : LanSseMessage
     data object Connected : LanSseMessage
     data class Disconnected(val errorMessage: String?) : LanSseMessage
 }
@@ -55,14 +56,20 @@ class LanApiClient {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .addInterceptor(PrivateLanOnlyInterceptor())
+        .addNetworkInterceptor(PrivateLanOnlyInterceptor())
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private val sseClient: OkHttpClient = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .addInterceptor(PrivateLanOnlyInterceptor())
+        .addNetworkInterceptor(PrivateLanOnlyInterceptor())
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
@@ -203,6 +210,20 @@ class LanApiClient {
     ): ChatStartResult = executeJson(
         endpoint,
         "/api/v2/lan/stories/$storyId/start",
+        method = "POST",
+        token = token,
+        bodyJson = json.encodeToString(StartStoryInput(targetCharacterId, useSimulation))
+    )
+
+    suspend fun triggerLoreEvent(
+        endpoint: LanEndpoint,
+        token: String,
+        storyId: String,
+        targetCharacterId: String? = null,
+        useSimulation: Boolean? = null
+    ): ChatStartResult = executeJson(
+        endpoint,
+        "/api/v2/lan/stories/$storyId/lore-event",
         method = "POST",
         token = token,
         bodyJson = json.encodeToString(StartStoryInput(targetCharacterId, useSimulation))
@@ -386,8 +407,15 @@ class LanApiClient {
                         "session_revoked" -> {
                             val msg = runCatching {
                                 json.decodeFromString<SessionRevokedEvent>(data).reason
-                            }.getOrNull() ?: "Sessione scollegata dal PC."
+                            }.getOrNull() ?: "Dispositivo scollegato dal PC."
                             onEvent(LanSseMessage.SessionRevoked(msg))
+                        }
+
+                        "server_paused" -> {
+                            val msg = runCatching {
+                                json.decodeFromString<SessionRevokedEvent>(data).reason
+                            }.getOrNull() ?: "Collegamento Wi-Fi messo in pausa sul PC."
+                            onEvent(LanSseMessage.ServerPaused(msg))
                         }
                     }
                 }
@@ -398,10 +426,18 @@ class LanApiClient {
 
                 override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                     val code = response?.code ?: 0
-                    if (code == 401 || code == 403) {
-                        onEvent(LanSseMessage.SessionRevoked("Sessione non più valida o spenta sul PC."))
-                    } else {
-                        onEvent(LanSseMessage.Disconnected(t?.message))
+                    when (code) {
+                        401 -> onEvent(
+                            LanSseMessage.SessionRevoked(
+                                "Dispositivo scollegato dal PC. Ripeti l'abbinamento con il PIN."
+                            )
+                        )
+                        403 -> onEvent(
+                            LanSseMessage.ServerPaused(
+                                "Collegamento Wi-Fi spento sul PC. L'abbinamento resta salvato."
+                            )
+                        )
+                        else -> onEvent(LanSseMessage.Disconnected(t?.message))
                     }
                 }
             }

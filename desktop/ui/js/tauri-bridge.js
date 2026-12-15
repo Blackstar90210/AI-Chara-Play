@@ -102,17 +102,53 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.1.0",
+        current_version: "2.2.0-alpha.4",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.1.0",
+        latest_version: "2.2.0-alpha.4",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         local_history: [
+          {
+            version: "2.2.0-alpha.4",
+            name: "v2.2.0-alpha.4 — Eventi Narrativi dal Lorebook (AI Regista & Classici Cliché)",
+            published_at: "14.12.2026",
+            highlights: [
+              "L'AI Regista (CPU/RAM) sfrutta le voci abilitate del Lorebook e i classici cliché della narrazione (Pistola di Čechov, interruzione sul momento più teso, segreto che affiora, imprevisto ambientale, arrivo inatteso, malinteso) adattati allo Stile Letterario per creare svolte credibili dietro le quinte.",
+              "Nuovi controlli allineati su PC e app Android: interruttore Eventi dal Lorebook, ritmo regolabile (Raro / Equilibrato / Vivace), pulsante rapido «⚡ Lancia evento ora» e avviso discreto in barra Regia."
+            ]
+          },
+          {
+            version: "2.2.0-alpha.3",
+            name: "v2.2.0-alpha.3 — Abbinamento Persistente Smartphone PC↔Android & Auto-Avvio Wi-Fi",
+            published_at: "14.12.2026",
+            highlights: [
+              "Gli smartphone abbinati vengono salvati in modo permanente nel database locale del PC (solo impronta cifrata SHA-256, mai token in chiaro), senza più scadenza a 12 ore.",
+              "Chiudere il PC, spegnere temporaneamente il Wi-Fi o rigenerare il PIN non scollega più i telefoni già abbinati; nuovo interruttore «Avvia collegamento Wi-Fi all'apertura del PC» e riconnessione automatica / 1-tap su Android."
+            ]
+          },
+          {
+            version: "2.2.0-alpha.2",
+            name: "v2.2.0-alpha.2 — Apertura Scena Fedele alla Premessa & Regista Pre-Turno al Turno 1",
+            published_at: "14.12.2026",
+            highlights: [
+              "Priorità assoluta allo Scenario rispetto allo spunto generico della scheda personaggio, con regole di aderenza cronologica, spaziale e fisica in apertura.",
+              "AI Regista Pre-Turno (Coerenza Massima) attiva anche sul 1° messaggio e su rigenerazione del turno 1, con contesto Scenario persistente e sanitizzazione anti-injection."
+            ]
+          },
+          {
+            version: "2.2.0-alpha.1",
+            name: "v2.2.0-alpha.1 — Compilazione Aspetto da Immagini (Vision Locale in VRAM)",
+            published_at: "14.12.2026",
+            highlights: [
+              "Nuovi modelli visivi uncensored (Qwen 3 VL 8B Abliterated e Qwen 2.5 VL 7B Abliterated + mmproj) nel Gestore Modelli.",
+              "Pulsante «Compila da immagini» nelle schede Personaggi AI e Profili Utente per estrarre l'aspetto fisico in italiano da 1–4 immagini in locale sulla scheda video (con pausa e riavvio automatico dell'AI Attore)."
+            ]
+          },
           {
             version: "2.1.0",
             name: "v2.1.0 — Release Stabile (PC Windows + Companion Android 15+, Regista Semantico 7B & Coerenza Massima)",
@@ -388,6 +424,42 @@
           active_roles: [],
           is_custom: false,
           filename: "Dolphin3.0-Llama3.2-3B-Q4_K_M.gguf",
+          download_progress: 0,
+          job_id: null
+        },
+        {
+          id: "qwen3-vl-8b-abliterated-vision-q4km",
+          name: "Qwen 3 VL 8B Abliterated — Analisi Immagini (Q4_K_M + mmproj)",
+          role: "vision",
+          recommended: true,
+          badge: "Consigliato Vision (VRAM)",
+          size_gb: 5.38,
+          mem_estimated_mb: 6800,
+          description: "Modello visivo uncensored su GPU VRAM (Qwen 3 VL 8B + modulo occhi Q8_0): estrapola volto, capelli, corporatura, abiti e dettagli da una o più immagini in italiano.",
+          status: "not_downloaded",
+          active_roles: [],
+          is_custom: false,
+          filename: "Qwen3-VL-8B-Instruct-abliterated-v2.0.Q4_K_M.gguf",
+          mmproj_path: null,
+          needs_mmproj: true,
+          download_progress: 0,
+          job_id: null
+        },
+        {
+          id: "qwen25-vl-7b-abliterated-vision-q4km",
+          name: "Qwen 2.5 VL 7B Abliterated — Analisi Immagini (Q4_K_M + mmproj)",
+          role: "vision",
+          recommended: false,
+          badge: "Alternativa Vision (VRAM)",
+          size_gb: 5.15,
+          mem_estimated_mb: 6500,
+          description: "Modello visivo uncensored su GPU VRAM (Qwen 2.5 VL 7B + modulo occhi Q8_0): alternativa rapida e affidabile per compilare l'aspetto da foto o illustrazioni.",
+          status: "not_downloaded",
+          active_roles: [],
+          is_custom: false,
+          filename: "Qwen2.5-VL-7B-Instruct-abliterated.Q4_K_M.gguf",
+          mmproj_path: null,
+          needs_mmproj: true,
           download_progress: 0,
           job_id: null
         }
@@ -865,8 +937,8 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.1.0",
-      phase: "Fase 5 — Server LAN QR+PIN & Companion Android 15",
+      version: "2.2.0-alpha.4",
+      phase: "Fase 6 — Vision Locale in VRAM + LAN QR+PIN & Companion Android 15",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",
       paths: {
@@ -1469,6 +1541,15 @@
     }
     if (typeof p.director_enabled === "boolean") {
       story.settings.director_enabled = p.director_enabled;
+    }
+    if (typeof p.pre_turn_director === "boolean") {
+      story.settings.pre_turn_director = p.pre_turn_director;
+    }
+    if (typeof p.lore_events_enabled === "boolean") {
+      story.settings.lore_events_enabled = p.lore_events_enabled;
+    }
+    if (p.lore_events_frequency === "low" || p.lore_events_frequency === "medium" || p.lore_events_frequency === "high") {
+      story.settings.lore_events_frequency = p.lore_events_frequency;
     }
     story.updated_at = nowIso();
     return clone(story);
@@ -2679,19 +2760,20 @@
     return { cancelled: true, file_path: null };
   }
 
-  async function importLocalModel(filePath, role, displayName) {
+  async function importLocalModel(filePath, role, displayName, mmprojPath) {
     if (isTauriRuntime()) {
       return invokeRequired("import_local_model", {
         filePath: filePath,
         role: role,
-        displayName: displayName || null
+        displayName: displayName || null,
+        mmprojPath: mmprojPath || null
       });
     }
     var cleanPath = String(filePath || "").trim();
     if (!cleanPath || !/\.gguf$/i.test(cleanPath)) {
       throw new Error("Indica un file valido con estensione .gguf.");
     }
-    var safeRole = role === "director" ? "director" : "actor";
+    var safeRole = role === "director" ? "director" : (role === "vision" ? "vision" : "actor");
     var baseName = cleanPath.split(/[\\/]/).pop() || "modello-locale.gguf";
     var cleanName = String(displayName || "").trim() || baseName.replace(/\.gguf$/i, "");
     var created = {
@@ -2707,6 +2789,8 @@
       active_roles: [],
       is_custom: true,
       filename: baseName,
+      mmproj_path: safeRole === "vision" ? (mmprojPath || "mmproj-locale.gguf") : null,
+      needs_mmproj: safeRole === "vision",
       download_progress: 100,
       job_id: null
     };
@@ -2725,7 +2809,19 @@
     if (model.status !== "installed" && model.status !== "active") {
       throw new Error("Scarica o importa prima questo modello.");
     }
-    var targetRole = role === "director" ? "director" : "actor";
+    var targetRole = role === "director" ? "director" : (role === "vision" ? "vision" : "actor");
+    if (targetRole === "vision") {
+      mockStore.models.forEach(function (m) {
+        if (m.role === "vision") {
+          m.status = m.id === model.id ? "active" : (m.status === "active" ? "installed" : m.status);
+        }
+      });
+      return {
+        model: clone(model),
+        instance_status: "ready",
+        status_message: "Modello Vision selezionato (si avvia in VRAM solo quando analizzi immagini)."
+      };
+    }
     if (targetRole === "actor") {
       mockStore.dual_ai.actor_model_id = model.id;
       mockStore.dual_ai.actor_model_name = model.name;
@@ -2743,6 +2839,31 @@
     }
     syncFallbackModelStatuses();
     return clone(model);
+  }
+
+  async function extractAppearanceFromImages(targetKind, targetName, images) {
+    if (isTauriRuntime()) {
+      return invokeRequired("extract_appearance_from_images", {
+        targetKind: targetKind,
+        targetName: targetName || "",
+        images: images || []
+      });
+    }
+    emitFallbackEvent("vision_extraction_progress", {
+      stage: "analyzing",
+      message: "Simulazione analisi visiva delle immagini…"
+    });
+    await new Promise(function (resolve) { setTimeout(resolve, 450); });
+    return {
+      appearance: "Corporatura slanciata, carnagione chiara, occhi espressivi e capelli curati; abbigliamento coerente con le immagini caricate (anteprima simulata)."
+    };
+  }
+
+  async function cancelVisionExtraction() {
+    if (isTauriRuntime()) {
+      return invokeRequired("cancel_vision_extraction", {});
+    }
+    return { stopped: true };
   }
 
   async function deleteModel(modelId) {
@@ -2963,6 +3084,85 @@
       : buildSimulatedOpening(story, speaker.name);
 
     runFallbackStreamingReply(story, aiMsg, openingText, false, "");
+    return {
+      story_id: story.id,
+      message_id: aiMsg.id,
+      speaker_id: speaker.id,
+      speaker_name: speaker.name,
+      variant_index: 0,
+      variants_total: 1,
+      simulated: true,
+      story: clone(story),
+      message: clone(aiMsg)
+    };
+  }
+
+  async function triggerLoreEvent(storyId, targetCharacterId, useSimulation) {
+    if (isTauriRuntime()) {
+      return invokeRequired("trigger_lore_event", {
+        storyId: storyId,
+        targetCharacterId: targetCharacterId || null,
+        useSimulation: Boolean(useSimulation)
+      });
+    }
+    var useSim = Boolean(useSimulation);
+    if (!useSim && mockStore.dual_ai.actor_status !== "ready") {
+      var errMsg = "L'AI Attore non è ancora pronta. Scarica e avvia un modello in «Modelli AI», oppure attiva «Prova simulata».";
+      emitFallbackEvent("chat_stream_event", {
+        type: "error",
+        story_id: storyId,
+        code: "ACTOR_NOT_READY",
+        message: errMsg
+      });
+      var notReadyErr = new Error(errMsg);
+      notReadyErr.code = "ACTOR_NOT_READY";
+      throw notReadyErr;
+    }
+    var story = mockStore.stories.find(function (s) { return s.id === storyId; });
+    if (!story) {
+      throw new Error("Storia non trovata.");
+    }
+    var enabledLore = (story.lorebook || []).filter(function (e) {
+      return e && e.enabled && (String(e.title || "").trim() || String(e.content || "").trim());
+    });
+    if (enabledLore.length === 0) {
+      throw new Error("Aggiungi o attiva almeno una voce nel Lorebook di questa storia prima di lanciare un evento.");
+    }
+    var chosen = enabledLore[(story.messages || []).length % enabledLore.length];
+    var speaker = targetCharacterId
+      ? mockStore.characters.find(function (c) { return c.id === targetCharacterId; })
+      : null;
+    if (!speaker) {
+      var activeChars = (story.active_character_ids || [])
+        .map(function (id) { return mockStore.characters.find(function (c) { return c.id === id; }); })
+        .filter(Boolean);
+      speaker = activeChars[0] || mockStore.characters[0];
+    }
+    if (!speaker) {
+      throw new Error("Nessun personaggio AI disponibile.");
+    }
+    var aiMsg = {
+      id: nextId("msg_a"),
+      role: "assistant",
+      speaker_id: speaker.id,
+      speaker_name: speaker.name,
+      avatar_initials: speaker.avatar_initials,
+      avatar_accent: speaker.avatar_accent,
+      active_variant: 0,
+      variants: [""],
+      timestamp: nowHm()
+    };
+    story.messages.push(aiMsg);
+    emitFallbackEvent("chat_stream_event", {
+      event: "director_status",
+      story_id: story.id,
+      status: "event_triggered",
+      lore_event_title: chosen.title || "Voce Lorebook",
+      lore_event_cliche: "La pistola di Čechov",
+      lore_event_summary: "Riaffiora in scena «" + (chosen.title || "Voce Lorebook") + "»."
+    });
+    var replyText = "*Un imprevisto legato a «" + (chosen.title || "Voce Lorebook") + "» spezzò l'equilibrio della scena, attirando subito l'attenzione di " + speaker.name + ".* «Aspetta… guarda lì. " + String(chosen.content || "").slice(0, 110) + "» *Attese in silenzio la tua prossima mossa.*";
+    runFallbackStreamingReply(story, aiMsg, replyText, false, "");
     return {
       story_id: story.id,
       message_id: aiMsg.id,
@@ -3383,6 +3583,7 @@
   var fallbackLanState = {
     enabled: false,
     running: false,
+    auto_start: false,
     port_mode: "auto",
     manual_port: 8780,
     active_port: 8780,
@@ -3413,10 +3614,15 @@
     }
     fallbackLanState.enabled = Boolean(enabled);
     fallbackLanState.running = Boolean(enabled);
-    if (!enabled) {
-      fallbackLanState.active_devices = [];
-      fallbackLanState.active_sessions = 0;
+    emitFallbackEvent("lan_state_changed", clone(fallbackLanState));
+    return clone(fallbackLanState);
+  }
+
+  async function setLanAutoStart(enabled) {
+    if (isTauriRuntime()) {
+      return invokeRequired("set_lan_auto_start", { enabled: Boolean(enabled) });
     }
+    fallbackLanState.auto_start = Boolean(enabled);
     emitFallbackEvent("lan_state_changed", clone(fallbackLanState));
     return clone(fallbackLanState);
   }
@@ -3465,8 +3671,6 @@
       fallbackLanState.pin_display = rnd.slice(0, 3) + "-" + rnd.slice(3);
       fallbackLanState.pin_mode = "temporary";
     }
-    fallbackLanState.active_devices = [];
-    fallbackLanState.active_sessions = 0;
     emitFallbackEvent("lan_state_changed", clone(fallbackLanState));
     return clone(fallbackLanState);
   }
@@ -3518,6 +3722,8 @@
     importLocalModel: importLocalModel,
     activateModel: activateModel,
     deleteModel: deleteModel,
+    extractAppearanceFromImages: extractAppearanceFromImages,
+    cancelVisionExtraction: cancelVisionExtraction,
     startAiRole: startAiRole,
     stopAiRole: stopAiRole,
 
@@ -3546,6 +3752,7 @@
     sendSimulatedMessage: sendSimulatedMessage,
     regenerateSimulatedVariant: regenerateSimulatedVariant,
     startStoryWithAi: startStoryWithAi,
+    triggerLoreEvent: triggerLoreEvent,
     sendChatMessage: sendChatMessage,
     regenerateChatVariant: regenerateChatVariant,
     stopGeneration: stopGeneration,
@@ -3576,6 +3783,7 @@
 
     getLanStatus: getLanStatus,
     setLanEnabled: setLanEnabled,
+    setLanAutoStart: setLanAutoStart,
     setLanPortConfig: setLanPortConfig,
     setLanInterface: setLanInterface,
     regenerateLanPin: regenerateLanPin,

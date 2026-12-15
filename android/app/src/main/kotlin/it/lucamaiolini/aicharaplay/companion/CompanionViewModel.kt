@@ -25,6 +25,9 @@ import it.lucamaiolini.aicharaplay.companion.security.PrivateLanPolicy
 import it.lucamaiolini.aicharaplay.companion.security.ReaderVisualPrefs
 import it.lucamaiolini.aicharaplay.companion.security.SavedLanSession
 import it.lucamaiolini.aicharaplay.companion.security.SecureTokenStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +50,7 @@ data class CompanionUiState(
     val sseConnected: Boolean = false,
     val pingInfo: PingResponse? = null,
     val connectionError: String? = null,
+    val savedReconnectError: String? = null,
     val toastMessage: String? = null,
 
     val session: SavedLanSession? = null,
@@ -54,7 +58,9 @@ data class CompanionUiState(
     val dualAi: DualAiInfo = DualAiInfo(),
     val directorEnabled: Boolean = true,
     val directorChecking: Boolean = false,
+    val directorEventPlanning: Boolean = false,
     val directorUpdating: Boolean = false,
+    val lastLoreEventBanner: String? = null,
 
     val personas: List<Persona> = emptyList(),
     val characters: List<Character> = emptyList(),
@@ -75,6 +81,11 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     private val store = SecureTokenStore(application)
     private val api = LanApiClient()
     private var sseSource: EventSource? = null
+    private var sseGeneration: Long = 0L
+    private var sseReconnectJob: Job? = null
+    private var bootstrapJob: Job? = null
+    private var sseReconnectAttempt: Int = 0
+    private var hadSseDisconnect: Boolean = false
 
     private val _ui = MutableStateFlow(
         CompanionUiState(
@@ -90,6 +101,8 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     override fun onCleared() {
+        bootstrapJob?.cancel()
+        sseReconnectJob?.cancel()
         closeSse()
         super.onCleared()
     }
@@ -187,8 +200,10 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
 
+        bootstrapJob?.cancel()
+        sseReconnectJob?.cancel()
         viewModelScope.launch {
-            _ui.update { it.copy(isConnecting = true, connectionError = null) }
+            _ui.update { it.copy(isConnecting = true, connectionError = null, savedReconnectError = null) }
             try {
                 val pair = api.pair(endpoint, pin)
                 val session = SavedLanSession(
@@ -204,7 +219,8 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                         session = session,
                         pinText = "",
                         isConnecting = false,
-                        connectionError = null
+                        connectionError = null,
+                        savedReconnectError = null
                     )
                 }
                 loadBootstrapAndStartSse(session)
@@ -231,16 +247,42 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         loadBootstrapAndStartSse(saved)
     }
 
+    fun reconnectSavedSession() {
+        val saved = _ui.value.session ?: store.loadSession() ?: return
+        if (_ui.value.isBootstrapping || _ui.value.isConnecting) return
+        _ui.update {
+            it.copy(
+                session = saved,
+                endpointText = "${saved.host}:${saved.port}",
+                savedReconnectError = null
+            )
+        }
+        loadBootstrapAndStartSse(saved)
+    }
+
     fun onAppResumed() {
-        val sess = _ui.value.session ?: return
+        val sess = _ui.value.session ?: store.loadSession() ?: return
+        if (_ui.value.destination == AppDestination.PAIRING) {
+            if (!_ui.value.isBootstrapping && !_ui.value.isConnecting) {
+                loadBootstrapAndStartSse(sess)
+            }
+            return
+        }
         if (!_ui.value.sseConnected) {
+            sseReconnectAttempt = 0
             startSse(sess)
         }
-        refreshActiveStorySilently()
+        refreshBootstrapSilently()
     }
 
     fun disconnectFromPc() {
         val sess = _ui.value.session
+        bootstrapJob?.cancel()
+        bootstrapJob = null
+        sseReconnectJob?.cancel()
+        sseReconnectJob = null
+        hadSseDisconnect = false
+        sseReconnectAttempt = 0
         closeSse()
         store.clearSession()
         _ui.update {
@@ -248,6 +290,11 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                 destination = AppDestination.PAIRING,
                 session = null,
                 sseConnected = false,
+                isBootstrapping = false,
+                isConnecting = false,
+                pingInfo = null,
+                connectionError = null,
+                savedReconnectError = null,
                 stories = emptyList(),
                 activeStory = null,
                 streamingMessageId = null,
@@ -263,6 +310,12 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun handleSessionInvalidated(reason: String) {
+        bootstrapJob?.cancel()
+        bootstrapJob = null
+        sseReconnectJob?.cancel()
+        sseReconnectJob = null
+        hadSseDisconnect = false
+        sseReconnectAttempt = 0
         closeSse()
         store.clearSession()
         _ui.update {
@@ -270,6 +323,10 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                 destination = AppDestination.PAIRING,
                 session = null,
                 sseConnected = false,
+                isBootstrapping = false,
+                isConnecting = false,
+                pingInfo = null,
+                savedReconnectError = null,
                 stories = emptyList(),
                 activeStory = null,
                 streamingMessageId = null,
@@ -281,8 +338,9 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun loadBootstrapAndStartSse(session: SavedLanSession) {
         val endpoint = LanEndpoint(session.host, session.port)
-        viewModelScope.launch {
-            _ui.update { it.copy(isBootstrapping = true, connectionError = null) }
+        bootstrapJob?.cancel()
+        bootstrapJob = viewModelScope.launch {
+            _ui.update { it.copy(isBootstrapping = true, savedReconnectError = null) }
             try {
                 val boot = api.bootstrap(endpoint, session.sessionToken)
                 val actorStandby = boot.dualAi.actorStatus != "ready"
@@ -309,18 +367,23 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                         stories = boot.stories,
                         activeStory = nextActive,
                         simulationFallback = actorStandby,
-                        connectionError = null
+                        connectionError = null,
+                        savedReconnectError = null
                     )
                 }
+                hadSseDisconnect = false
+                sseReconnectAttempt = 0
                 startSse(session)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: LanApiException) {
-                if (e.httpCode == 401 || e.httpCode == 403) {
+                if (e.httpCode == 401) {
                     handleSessionInvalidated(e.message)
                 } else {
                     _ui.update {
                         it.copy(
                             isBootstrapping = false,
-                            connectionError = e.message
+                            savedReconnectError = e.message
                         )
                     }
                 }
@@ -328,7 +391,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                 _ui.update {
                     it.copy(
                         isBootstrapping = false,
-                        connectionError = e.message ?: "Errore di connessione."
+                        savedReconnectError = e.message ?: "Errore di connessione."
                     )
                 }
             }
@@ -336,30 +399,81 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun startSse(session: SavedLanSession) {
+        sseReconnectJob?.cancel()
+        sseReconnectJob = null
         closeSse()
+        val gen = sseGeneration
         val endpoint = LanEndpoint(session.host, session.port)
         sseSource = api.openEventStream(endpoint, session.sessionToken) { msg ->
             viewModelScope.launch {
-                handleSseMessage(msg)
+                if (gen == sseGeneration) {
+                    handleSseMessage(msg)
+                }
             }
         }
     }
 
     private fun closeSse() {
+        sseGeneration += 1L
         sseSource?.cancel()
         sseSource = null
+    }
+
+    private fun scheduleSseReconnect() {
+        if (sseReconnectJob?.isActive == true) return
+        val cur = _ui.value
+        if (cur.session == null || cur.destination == AppDestination.PAIRING || cur.sseConnected) {
+            return
+        }
+        val shift = sseReconnectAttempt.coerceAtMost(3)
+        val delayMs = (2000L shl shift).coerceAtMost(15000L)
+        sseReconnectAttempt += 1
+        sseReconnectJob = viewModelScope.launch {
+            delay(delayMs)
+            val state = _ui.value
+            val sess = state.session
+            if (sess != null && state.destination != AppDestination.PAIRING && !state.sseConnected) {
+                startSse(sess)
+            }
+        }
     }
 
     private fun handleSseMessage(msg: LanSseMessage) {
         when (msg) {
             LanSseMessage.Connected -> {
+                val shouldResync = hadSseDisconnect
+                hadSseDisconnect = false
+                sseReconnectAttempt = 0
+                sseReconnectJob?.cancel()
+                sseReconnectJob = null
                 _ui.update { it.copy(sseConnected = true) }
+                if (shouldResync) {
+                    refreshBootstrapSilently()
+                }
             }
             is LanSseMessage.Disconnected -> {
+                hadSseDisconnect = true
                 _ui.update { it.copy(sseConnected = false) }
+                scheduleSseReconnect()
             }
             is LanSseMessage.SessionRevoked -> {
                 handleSessionInvalidated(msg.reason)
+            }
+            is LanSseMessage.ServerPaused -> {
+                hadSseDisconnect = true
+                closeSse()
+                _ui.update {
+                    it.copy(
+                        sseConnected = false,
+                        isSending = false,
+                        streamingMessageId = null,
+                        directorChecking = false,
+                        directorEventPlanning = false,
+                        directorUpdating = false,
+                        toastMessage = msg.reason
+                    )
+                }
+                scheduleSseReconnect()
             }
             is LanSseMessage.AiStatus -> {
                 _ui.update {
@@ -454,18 +568,38 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         streamingMessageId = null,
                         isSending = false,
-                        directorChecking = false
+                        directorChecking = false,
+                        directorEventPlanning = false
                     )
                 }
                 refreshActiveStorySilently()
             }
 
             "director_status" -> {
-                _ui.update {
-                    it.copy(
-                        directorChecking = ev.status == "checking",
-                        directorUpdating = ev.status == "updating"
-                    )
+                if (ev.status == "event_triggered") {
+                    val title = ev.loreEventTitle?.takeIf { it.isNotBlank() } ?: "Lorebook"
+                    val cliche = ev.loreEventCliche?.takeIf { it.isNotBlank() }
+                    val banner = if (cliche != null) {
+                        "✦ Evento Lorebook: $title · $cliche"
+                    } else {
+                        "✦ Evento Lorebook: $title"
+                    }
+                    _ui.update {
+                        it.copy(
+                            directorChecking = false,
+                            directorEventPlanning = false,
+                            lastLoreEventBanner = banner,
+                            toastMessage = banner
+                        )
+                    }
+                } else {
+                    _ui.update {
+                        it.copy(
+                            directorChecking = ev.status == "checking",
+                            directorEventPlanning = ev.status == "event_planning",
+                            directorUpdating = ev.status == "updating"
+                        )
+                    }
                 }
                 if (ev.status == "ready" && ev.memoryUpdated == true) {
                     refreshActiveStorySilently()
@@ -478,6 +612,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                         streamingMessageId = null,
                         isSending = false,
                         directorChecking = false,
+                        directorEventPlanning = false,
                         directorUpdating = false,
                         toastMessage = ev.message ?: "Errore durante la generazione."
                     )
@@ -501,6 +636,46 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                     _ui.value.activeStory
                 }
                 _ui.update { it.copy(stories = list, activeStory = freshActive) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LanApiException) {
+                if (e.httpCode == 401) {
+                    handleSessionInvalidated(e.message)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun refreshBootstrapSilently() {
+        val sess = _ui.value.session ?: return
+        val endpoint = LanEndpoint(sess.host, sess.port)
+        viewModelScope.launch {
+            try {
+                val boot = api.bootstrap(endpoint, sess.sessionToken)
+                val actorStandby = boot.dualAi.actorStatus != "ready"
+                val currentActiveId = _ui.value.activeStory?.id ?: boot.activeStoryId
+                val nextActive = boot.stories.firstOrNull { it.id == currentActiveId }
+                    ?: _ui.value.activeStory
+                _ui.update {
+                    it.copy(
+                        serverVersion = boot.serverVersion,
+                        dualAi = boot.dualAi,
+                        directorEnabled = boot.directorEnabled,
+                        personas = boot.personas,
+                        characters = boot.characters,
+                        scenarios = boot.scenarios,
+                        stories = boot.stories,
+                        activeStory = nextActive,
+                        simulationFallback = actorStandby
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LanApiException) {
+                if (e.httpCode == 401) {
+                    handleSessionInvalidated(e.message)
+                }
             } catch (_: Exception) {
             }
         }
@@ -511,8 +686,17 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         val storyId = _ui.value.activeStory?.id ?: return
         val endpoint = LanEndpoint(sess.host, sess.port)
         viewModelScope.launch {
-            runCatching { api.getStory(endpoint, sess.sessionToken, storyId) }
-                .onSuccess { updateStoryInState(it) }
+            try {
+                val fresh = api.getStory(endpoint, sess.sessionToken, storyId)
+                updateStoryInState(fresh)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LanApiException) {
+                if (e.httpCode == 401) {
+                    handleSessionInvalidated(e.message)
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -535,7 +719,8 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 destination = AppDestination.CHAT,
                 activeStory = cached ?: it.activeStory,
-                selectedTargetCharacterId = cached?.activeCharacterIds?.firstOrNull()
+                selectedTargetCharacterId = cached?.activeCharacterIds?.firstOrNull(),
+                lastLoreEventBanner = null
             )
         }
         viewModelScope.launch {
@@ -627,8 +812,11 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         val story = _ui.value.activeStory ?: return
         val endpoint = LanEndpoint(sess.host, sess.port)
         val useSim = if (_ui.value.dualAi.actorStatus != "ready" && _ui.value.simulationFallback) true else null
+        if (!_ui.value.sseConnected) {
+            startSse(sess)
+        }
         viewModelScope.launch {
-            _ui.update { it.copy(isSending = true) }
+            _ui.update { it.copy(isSending = true, lastLoreEventBanner = null) }
             try {
                 val res = api.startStoryWithAi(
                     endpoint,
@@ -652,6 +840,51 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun triggerLoreEvent() {
+        val sess = _ui.value.session ?: return
+        val story = _ui.value.activeStory ?: return
+        if (_ui.value.isSending || _ui.value.streamingMessageId != null) return
+        val hasEnabledLore = story.lorebook.any {
+            it.enabled && (it.title.isNotBlank() || it.content.isNotBlank())
+        }
+        if (!hasEnabledLore) {
+            _ui.update {
+                it.copy(toastMessage = "Aggiungi o attiva almeno una voce nel Lorebook prima di lanciare un evento.")
+            }
+            return
+        }
+        val endpoint = LanEndpoint(sess.host, sess.port)
+        val useSim = if (_ui.value.dualAi.actorStatus != "ready" && _ui.value.simulationFallback) true else null
+        if (!_ui.value.sseConnected) {
+            startSse(sess)
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(isSending = true, lastLoreEventBanner = null) }
+            try {
+                val res = api.triggerLoreEvent(
+                    endpoint,
+                    sess.sessionToken,
+                    story.id,
+                    _ui.value.selectedTargetCharacterId,
+                    useSim
+                )
+                if (res.story != null) {
+                    updateStoryInState(res.story)
+                }
+                if (res.simulated) {
+                    _ui.update { it.copy(isSending = false, streamingMessageId = null) }
+                } else {
+                    _ui.update { it.copy(streamingMessageId = res.messageId) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(isSending = false, streamingMessageId = null, directorEventPlanning = false) }
+                showErrorOrInvalidate(e)
+            }
+        }
+    }
+
     fun sendMessage(content: String) {
         val trimmed = content.trim()
         if (trimmed.isEmpty()) return
@@ -659,8 +892,11 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         val story = _ui.value.activeStory ?: return
         val endpoint = LanEndpoint(sess.host, sess.port)
         val useSim = if (_ui.value.dualAi.actorStatus != "ready" && _ui.value.simulationFallback) true else null
+        if (!_ui.value.sseConnected) {
+            startSse(sess)
+        }
         viewModelScope.launch {
-            _ui.update { it.copy(isSending = true) }
+            _ui.update { it.copy(isSending = true, lastLoreEventBanner = null) }
             try {
                 val res = api.sendMessage(
                     endpoint,
@@ -703,6 +939,9 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         val story = _ui.value.activeStory ?: return
         val endpoint = LanEndpoint(sess.host, sess.port)
         val useSim = if (_ui.value.dualAi.actorStatus != "ready" && _ui.value.simulationFallback) true else null
+        if (!_ui.value.sseConnected) {
+            startSse(sess)
+        }
         viewModelScope.launch {
             _ui.update { it.copy(isSending = true) }
             try {
@@ -762,7 +1001,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val updated = api.rewindStory(endpoint, sess.sessionToken, story.id, messageId)
                 updateStoryInState(updated)
-                _ui.update { it.copy(toastMessage = "Storia riavvolta a questo punto.") }
+                _ui.update { it.copy(lastLoreEventBanner = null, toastMessage = "Storia riavvolta a questo punto.") }
             } catch (e: Exception) {
                 showErrorOrInvalidate(e)
             }
@@ -904,7 +1143,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun showErrorOrInvalidate(err: Throwable) {
-        if (err is LanApiException && (err.httpCode == 401 || err.httpCode == 403)) {
+        if (err is LanApiException && err.httpCode == 401) {
             handleSessionInvalidated(err.message)
         } else {
             _ui.update { it.copy(toastMessage = err.message ?: "Operazione non riuscita.") }

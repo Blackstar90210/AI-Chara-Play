@@ -2,6 +2,59 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.2.0-alpha.4] - 14.12.2026
+### Aggiunto (Eventi Narrativi dal Lorebook — AI Regista & Classici Cliché)
+- **Regia Eventi dal Lorebook con Classici Cliché Narrativi (`prompt_builder.rs`, `llama_orchestrator.rs`, `chat_service.rs`, `db.rs`):**
+  - L'AI Regista (CPU/RAM) riceve tutte le voci abilitate del Lorebook (ruotandole per evitare ripetizioni e sanitizzandole come dati narrativi anti-injection) insieme a un repertorio dei classici cliché della narrazione (*Pistola di Čechov*, *interruzione sul momento più teso*, *segreto che affiora / indizio involontario*, *imprevisto ambientale*, *arrivo inatteso / messaggio misterioso*, *malinteso / dilemma*) declinato automaticamente sullo **Stile Letterario** della storia (`gotico`, `noir`, `fantasy_epico`, `intimista`, `classico`, `contemporaneo`, `personalizzato`).
+  - Integrazione a zero chiamate CPU extra nel JSON del Regista Pre-Turno (con prompt dedicato snello quando *Coerenza Massima* è spenta), validazione rigorosa degli ID solo contro voci Lorebook realmente abilitate, rispetto del Muro della Percezione (barriere visive) e dei pensieri privati `((...))`.
+  - L'evento viene passato dietro le quinte all'AI Attore (forzando anche la relativa voce Lorebook nel contesto del turno) affinché lo intrecci naturalmente nella scena senza termini tecnici e senza mai impersonare l'utente.
+- **Impostazioni per storia & lancio manuale immediato (`db.rs`, `commands.rs`, `lan_server.rs`, `simulator.rs`):**
+  - Nuove impostazioni persistenti in `StorySettings`: `lore_events_enabled` (ON di default) e `lore_events_frequency` (`low` Raro · `medium` Equilibrato · `high` Vivace) con cooldown automatico per turni e riallineamento su `rewind_story`.
+  - Nuovo comando IPC `trigger_lore_event` ed endpoint LAN `POST /api/v2/lan/stories/{id}/lore-event` (protetto da Bearer token) per forzare subito un evento dal Lorebook, con supporto anche in *Prova simulata*.
+- **Interfaccia allineata PC & Companion Android (`desktop/ui/`, `android/`):**
+  - Nuovi controlli in *Pannello Regia* (PC) e *Cassetto Regia* (Android): interruttore **Eventi dal Lorebook (Cliché Narrativi)**, selettore ritmo (**Raro / Equilibrato / Vivace**) e pulsante **`⚡ Lancia evento ora`** (anche come tasto rapido **`⚡ Evento`** nella barra del compositore su PC e Android).
+  - Avviso discreto live nella barra Regia (`✦ Evento Lorebook: Titolo · Cliché`) quando un evento scatta dietro le quinte.
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla pre-release **`v2.2.0-alpha.4`** (`versionCode = 14` su Android).
+
+## [2.2.0-alpha.3] - 14.12.2026
+### Risolto & Aggiunto (Abbinamento Persistente Smartphone PC ↔ Android & Auto-Avvio Wi-Fi)
+- **Persistenza sicura degli smartphone abbinati sul PC (`db.rs`, `lan_auth.rs`, `lan_server.rs`):**
+  - Introdotta la tabella SQLite `lan_paired_devices` in `data/ai_chara_play.db` che conserva esclusivamente **salt e impronta crittografica SHA-256** del token di sessione (mai token o PIN in chiaro, confronto a tempo costante `subtle::ConstantTimeEq`, limite di sicurezza a `32` dispositivi).
+  - Rimossa la scadenza automatica a 12 ore (`SESSION_TTL_SECONDS = 0`): uno smartphone abbinato rimane ricordato tra un riavvio e l'altro del PC finché non viene rimosso esplicitamente con **Disconnetti** dal PC o **Scollega** dall'app Android.
+  - Spegnere il collegamento Wi-Fi o chiudere `AI-Chara-Play.exe` (`stop_sync`) mette in pausa il server inviando il nuovo evento SSE non distruttivo `server_paused` invece di revocare i dispositivi salvati.
+  - Rigenerare o personalizzare il PIN aggiorna il codice solo per eventuali nuovi abbinamenti senza scollegare gli smartphone già salvati.
+- **Avvio automatico opzionale del collegamento Wi-Fi all'apertura del PC (`lan_server.rs`, `commands.rs`, `lib.rs`, `desktop/ui/`):**
+  - Aggiunto il comando IPC `set_lan_auto_start` e l'interruttore **«Avvia collegamento Wi-Fi all'apertura del PC»** nella finestra *Collega Smartphone* (spento di default; quando attivato riavvia il server Wi-Fi locale all'apertura di `AI-Chara-Play.exe`, sempre confinato alla rete privata RFC 1918/ULA).
+- **Riconnessione automatica & 1-tap sull'App Companion Android (`LanApiClient.kt`, `CompanionViewModel.kt`, `PairingScreen.kt`, `MainActivity.kt`):**
+  - L'app Android non cancella più il collegamento salvato quando il PC è spento, irraggiungibile (`CONNECTION_ERROR`), in pausa (`server_paused`) o con il Wi-Fi locale spento (`403 LAN_DISABLED`); cancella la sessione solo su revoca/rimozione esplicita (`401` / `session_revoked`) o su tocco di **Dimentica PC** / **Scollega**.
+  - Aggiunto il riquadro **«PC già abbinato»** nella schermata iniziale con pulsante **«Riconnetti subito»**, **«Dimentica PC»** e tentativo automatico al rientro nell'app (`onAppResumed`).
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla pre-release **`v2.2.0-alpha.3`** (`versionCode = 13` su Android).
+
+## [2.2.0-alpha.2] - 14.12.2026
+### Risolto & Migliorato (Apertura Scena Fedele alla Premessa & Regista Pre-Turno al Turno 1)
+- **Priorità assoluta allo Scenario rispetto allo Spunto iniziale del personaggio (`prompt_builder.rs`):**
+  - Quando una storia usa uno Scenario valorizzato (*Luogo*, *Atmosfera* o *Premessa iniziale*), lo *Spunto iniziale* generico della scheda personaggio (es. legato a un luogo differente) non viene più iniettato in apertura, eliminando contaminazioni tra ambientazioni e ruoli.
+  - Deduplicazione automatica di *Atmosfera* quando coincide con la *Premessa iniziale*, sanitizzazione dei campi Scenario (anti-injection su newline/caratteri di controllo/`«`/`»` con troncamento preventivo) ed etichetta modulata (*Premessa iniziale VINCOLANTE* al turno 1 → *Premessa di partenza* dai turni 2+).
+  - Omissione automatica al turno 1 della sezione Memoria non bloccata dall'utente (`!locked_by_user`), evitando di duplicare la Premessa come *Eventi osservabili finora* o di trascinare appunti di un primo messaggio scartato durante la rigenerazione.
+- **Regole esplicite di aderenza cronologica, spaziale e fisica in apertura (`prompt_builder.rs`):**
+  - Rafforzati sia il vincolo finale del `system_prompt` sia la direttiva di avvio scena per impedire salti temporali, inversioni di ruolo (chi arriva/chiede vs chi vive nel luogo), abbigliamento/meteo estranei e sguardi attraverso barriere chiuse (es. porta d'ingresso ancora chiusa).
+- **AI Regista Pre-Turno attiva anche sul Turno 1 + contesto Scenario persistente (`chat_service.rs`, `prompt_builder.rs`, `llama_orchestrator.rs`, `db.rs`):**
+  - Quando il Regista e *Coerenza Massima* sono attivi e lo Scenario ha contesto (o la memoria è bloccata con note personalizzate), l'AI Regista analizza la Premessa prima del primo messaggio AI (e su rigenerazione del turno 1) fissando posizione di partenza, eventuale barriera iniziale chiusa, stato fisico coerente e vincoli di apertura.
+  - Passato il contesto dello Scenario (con cap sicuri dentro i 4096 token CPU) anche ai turni successivi del Regista pre-turno e all'aggiornamento memoria post-turno (`run_director_memory_update`).
+  - Hardening concorrenza e cancellazione: acquisizione atomica del lock di generazione prima della scrittura SQLite in `start_story_with_ai_shared` (elimina race TOCTOU) e rimozione sicura del placeholder vuoto (`delete_empty_message_if_present`) se l'utente annulla durante la verifica pre-turno al turno 1.
+
+## [2.2.0-alpha.1] - 14.12.2026
+### Aggiunto (Compilazione Aspetto da Immagini con AI Vision Locale in VRAM)
+- **Catalogo & Gestore Modelli con supporto `mmproj` (`db.rs`, `migration.rs`, `model_manager.rs`, `runtime_manager.rs`, `desktop/ui/`):**
+  - Introdotto il nuovo ruolo modello **`vision`** (`Analisi Immagini (Vision)`) con migrazione automatica sicura della colonna `installed_models.mmproj_path` anche sui database `v2.0`/`v2.1` esistenti.
+  - Aggiunti in catalogo **Qwen 3 VL 8B Abliterated (`Q4_K_M` + `mmproj-Q8_0`)** e **Qwen 2.5 VL 7B Abliterated (`Q4_K_M` + `mmproj-Q8_0`)** con download combinato 1-click di modello e modulo visivo, filtraggio `mmproj` nella scansione `models/`, pulizia completa su eliminazione e importazione locale con rilevamento automatico o scelta manuale del file `mmproj`.
+- **Orchestratore Vision in VRAM su richiesta (`llama_orchestrator.rs`, `commands.rs`, `lib.rs`):**
+  - Esecuzione temporanea di `llama-server.exe` CUDA con `--mmproj` e `--jinja` su `127.0.0.1:8773` (solo durante l'analisi, liberando subito la scheda video al termine).
+  - Gestione automatica anti-OOM su RTX 5070 Ti (16 GB VRAM): se l'AI Attore è attiva, viene messa temporaneamente in pausa prima dell'analisi e riavviata automaticamente al termine o su annullamento (`VisionProcessGuard` RAII + `cancel_vision_extraction`).
+  - Validazione rigorosa lato Rust di `1..=4` immagini (`PNG`/`JPEG`/`WEBP`) tramite controllo MIME, decodifica base64 stretta, magic bytes e limiti di dimensione (`4 MB` per immagine, `12 MB` totali), senza salvare le immagini nel database.
+- **Pulsante `✨ Compila da immagini` nelle schede (`desktop/ui/`):**
+  - Integrato nelle finestre **Personaggi AI** (*Aspetto fisico*) e **Profili Utente** (*Aspetto*) con trascinamento/selezione fino a 4 immagini, ridimensionamento automatico lato client (`max 1024px` JPEG), anteprima miniature, opzione di sostituzione/accodamento testo e stato live in italiano.
+
 ## [2.1.0] - 14.12.2026
 ### Release Stabile Ufficiale (PC Windows Portatile + Companion Android 15+)
 Promozione ufficiale a release stabile (`Latest`) del ciclo `v2.1.0-alpha.1` → `v2.1.0-rc.10` con tutte le funzionalità della Fase 5 e i miglioramenti narrativi e UX consolidati:

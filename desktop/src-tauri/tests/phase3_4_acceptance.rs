@@ -64,7 +64,7 @@ fn acceptance_model_catalog_scan_import_activate_and_safe_delete() {
     let db = Arc::new(db_raw);
     let mgr = ModelManager::new(ws.paths.models_dir.clone(), Arc::clone(&db));
 
-    assert_eq!(RECOMMENDED_CATALOG.len(), 6);
+    assert_eq!(RECOMMENDED_CATALOG.len(), 8);
 
     // Put one catalog model inside models/
     let nemo_path = ws
@@ -99,7 +99,7 @@ fn acceptance_model_catalog_scan_import_activate_and_safe_delete() {
         .expect("director exists");
 
     let view = mgr.get_catalog_view().expect("catalog view");
-    assert_eq!(view.len(), 7);
+    assert_eq!(view.len(), 9);
     let nemo_view = view
         .iter()
         .find(|v| v.id == "nemomix-unleashed-12b-q5km")
@@ -151,6 +151,7 @@ async fn acceptance_runtime_orchestrator_metadata_and_app_info() {
     safe_extract_zip(&cuda_zip, &ws.paths.runtime_dir.join("cpu")).expect("extract cpu");
     assert_eq!(rt_mgr.get_status().status, "ready");
     assert!(find_llama_server_binary(&ws.paths.runtime_dir, "actor").is_some());
+    assert!(find_llama_server_binary(&ws.paths.runtime_dir, "vision").is_some());
     assert!(find_llama_server_binary(&ws.paths.runtime_dir, "director").is_some());
 
     // Orchestrator syncs metadata cleanly without spawning real binary

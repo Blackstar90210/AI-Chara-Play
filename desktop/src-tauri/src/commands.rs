@@ -1,5 +1,6 @@
 use crate::chat_service::{
     regenerate_chat_variant_shared, send_chat_message_shared, start_story_with_ai_shared,
+    trigger_lore_event_shared,
 };
 #[cfg(test)]
 use crate::chat_service::{prepare_real_start_story_with_ai, start_story_with_ai_sim_core};
@@ -42,10 +43,15 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
+
+pub const MAX_VISION_IMAGES: usize = 4;
+pub const MAX_VISION_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_VISION_TOTAL_BYTES: usize = 12 * 1024 * 1024;
+pub const EVENT_VISION_EXTRACTION_PROGRESS: &str = "vision_extraction_progress";
 
 pub const APP_NAME: &str = "AI Chara-Play";
-pub const APP_PHASE: &str = "Fase 5 — Server LAN QR+PIN & Companion Android 15";
+pub const APP_PHASE: &str = "Fase 6 — Vision Locale in VRAM + LAN QR+PIN & Companion Android 15";
 pub const RUNTIME_MODE: &str = "tauri-native-portable";
 
 /// Stato applicativo condiviso tra i comandi IPC Tauri e il server LAN axum.
@@ -166,6 +172,112 @@ pub struct StopGenerationResult {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct VisionAppearanceResult {
+    pub appearance: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VisionExtractionProgressEvent {
+    pub stage: String,
+    pub message: String,
+}
+
+fn decode_base64_strict(input: &str) -> Result<Vec<u8>, String> {
+    let clean: String = input.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    if clean.is_empty() || clean.len() % 4 != 0 {
+        return Err("Dati immagine base64 non validi.".to_string());
+    }
+    let bytes = clean.as_bytes();
+    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
+    let val = |b: u8| -> Result<u8, String> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("Carattere non valido nella codifica base64 dell'immagine.".to_string()),
+        }
+    };
+
+    for (chunk_idx, chunk) in bytes.chunks_exact(4).enumerate() {
+        let is_last = (chunk_idx + 1) * 4 == bytes.len();
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        let pad_c = chunk[2] == b'=';
+        let pad_d = chunk[3] == b'=';
+
+        if (pad_c || pad_d) && !is_last {
+            return Err("Padding base64 non valido nell'immagine.".to_string());
+        }
+        if pad_c && !pad_d {
+            return Err("Padding base64 incompleto nell'immagine.".to_string());
+        }
+
+        let c = if pad_c { 0 } else { val(chunk[2])? };
+        let d = if pad_d { 0 } else { val(chunk[3])? };
+
+        out.push((a << 2) | (b >> 4));
+        if !pad_c {
+            out.push((b << 4) | (c >> 2));
+        }
+        if !pad_d {
+            out.push((c << 6) | d);
+        }
+    }
+    Ok(out)
+}
+
+pub fn validate_and_normalize_image_data_uri(raw: &str) -> Result<(String, usize), String> {
+    let trimmed = raw.trim();
+    let Some((header, b64_part)) = trimmed.split_once(',') else {
+        return Err("Formato immagine non valido (atteso data URI base64).".to_string());
+    };
+    let header_low = header.to_ascii_lowercase();
+    let canonical_mime = match header_low.as_str() {
+        "data:image/jpeg;base64" | "data:image/jpg;base64" => "image/jpeg",
+        "data:image/png;base64" => "image/png",
+        "data:image/webp;base64" => "image/webp",
+        _ => {
+            return Err(
+                "Formato immagine non supportato (ammessi solo PNG, JPEG o WEBP).".to_string(),
+            )
+        }
+    };
+
+    if b64_part.len() > MAX_VISION_IMAGE_BYTES * 2 {
+        return Err("L'immagine supera la dimensione massima consentita (4 MB).".to_string());
+    }
+    let clean_b64: String = b64_part.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    if clean_b64.len() > MAX_VISION_IMAGE_BYTES * 2 {
+        return Err("L'immagine supera la dimensione massima consentita (4 MB).".to_string());
+    }
+    let decoded = decode_base64_strict(&clean_b64)?;
+    if decoded.is_empty() || decoded.len() > MAX_VISION_IMAGE_BYTES {
+        return Err("L'immagine supera la dimensione massima consentita (4 MB).".to_string());
+    }
+
+    let magic_ok = match canonical_mime {
+        "image/jpeg" => decoded.len() >= 3 && decoded[0] == 0xFF && decoded[1] == 0xD8 && decoded[2] == 0xFF,
+        "image/png" => {
+            decoded.len() >= 8 && &decoded[0..8] == b"\x89PNG\r\n\x1a\n"
+        }
+        "image/webp" => {
+            decoded.len() >= 12 && &decoded[0..4] == b"RIFF" && &decoded[8..12] == b"WEBP"
+        }
+        _ => false,
+    };
+    if !magic_ok {
+        return Err("Il contenuto dell'immagine non corrisponde a un file PNG, JPEG o WEBP valido.".to_string());
+    }
+
+    Ok((
+        format!("data:{canonical_mime};base64,{clean_b64}"),
+        decoded.len(),
+    ))
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ChatStartResult {
     pub story_id: String,
     pub message_id: String,
@@ -212,6 +324,12 @@ pub struct ChatStreamEvent {
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_regeneration: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lore_event_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lore_event_cliche: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lore_event_summary: Option<String>,
 }
 
 pub fn detect_hardware_info() -> HardwareInfo {
@@ -679,6 +797,10 @@ pub fn rewind_story(
     state: State<'_, AppState>,
 ) -> Result<Story, String> {
     let story = state.db.rewind_story(&story_id, &to_message_id)?;
+    let assistant_count = crate::prompt_builder::count_assistant_messages(&story);
+    state
+        .orchestrator
+        .reset_lore_event_after_rewind(&story_id, assistant_count);
     state.events.emit_story_updated(&story_id, "story_rewound");
     Ok(story)
 }
@@ -864,6 +986,8 @@ pub fn install_runtime(
 #[tauri::command]
 pub fn uninstall_runtime(state: State<'_, AppState>) -> Result<RuntimeUninstallResult, String> {
     let was_active = state.orchestrator.has_live_processes();
+    let _ = state.orchestrator.cancel_vision_extraction();
+    state.orchestrator.stop_vision();
     state.orchestrator.stop_role("actor");
     state.orchestrator.stop_role("director");
     if was_active {
@@ -906,11 +1030,15 @@ pub fn import_local_model(
     file_path: String,
     role: String,
     display_name: Option<String>,
+    mmproj_path: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<InstalledModel, String> {
-    let imported = state
-        .models
-        .import_local_model(&file_path, &role, display_name.as_deref())?;
+    let imported = state.models.import_local_model_with_mmproj(
+        &file_path,
+        &role,
+        display_name.as_deref(),
+        mmproj_path.as_deref(),
+    )?;
     state.orchestrator.sync_metadata();
     Ok(imported)
 }
@@ -921,8 +1049,8 @@ pub async fn activate_model(
     role: String,
     state: State<'_, AppState>,
 ) -> Result<ActivateModelResult, String> {
-    if role != "actor" && role != "director" {
-        return Err("Ruolo modello non valido (usa 'actor' o 'director').".to_string());
+    if role != "actor" && role != "director" && role != "vision" {
+        return Err("Ruolo modello non valido (usa 'actor', 'director' o 'vision').".to_string());
     }
 
     let existing = state
@@ -934,6 +1062,25 @@ pub async fn activate_model(
     }
     if !Path::new(&existing.file_path).is_file() {
         return Err("Il file .gguf del modello non è più presente sul disco.".to_string());
+    }
+    if role == "vision" {
+        let mm = existing.mmproj_path.trim();
+        if mm.is_empty() || !Path::new(mm).is_file() {
+            return Err(
+                "Manca il file modulo visivo (mmproj) per questo modello Vision.".to_string(),
+            );
+        }
+        let activated = state
+            .db
+            .set_active_model(&model_id, "vision")?
+            .ok_or_else(|| "Modello non installato per questo ruolo.".to_string())?;
+        return Ok(ActivateModelResult {
+            model: activated,
+            instance_status: "ready".to_string(),
+            status_message:
+                "Modello Vision selezionato (si avvia in VRAM solo quando analizzi immagini)."
+                    .to_string(),
+        });
     }
 
     let activated = state
@@ -955,13 +1102,70 @@ pub fn delete_model(
     state: State<'_, AppState>,
 ) -> Result<ModelDeleteResult, String> {
     if let Some(existing) = state.db.get_installed_model(&model_id)? {
-        if existing.is_active {
+        if existing.role == "vision" {
+            let _ = state.orchestrator.cancel_vision_extraction();
+            state.orchestrator.stop_vision();
+        } else if existing.is_active {
             state.orchestrator.stop_role(&existing.role);
         }
     }
     let result = state.models.delete_model(&model_id)?;
     state.orchestrator.sync_metadata();
     Ok(result)
+}
+
+#[tauri::command]
+pub async fn extract_appearance_from_images(
+    target_kind: String,
+    target_name: String,
+    images: Vec<String>,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<VisionAppearanceResult, String> {
+    let kind = target_kind.trim().to_ascii_lowercase();
+    if kind != "character" && kind != "persona" {
+        return Err("Destinazione non valida (usa 'character' oppure 'persona').".to_string());
+    }
+    if images.is_empty() || images.len() > MAX_VISION_IMAGES {
+        return Err(format!(
+            "Puoi analizzare da 1 a {MAX_VISION_IMAGES} immagini alla volta."
+        ));
+    }
+
+    let mut clean_images = Vec::with_capacity(images.len());
+    let mut total_bytes: usize = 0;
+    for raw in &images {
+        let (norm, byte_len) = validate_and_normalize_image_data_uri(raw)?;
+        total_bytes = total_bytes.saturating_add(byte_len);
+        if total_bytes > MAX_VISION_TOTAL_BYTES {
+            return Err("Le immagini selezionate superano il limite complessivo di 12 MB.".to_string());
+        }
+        clean_images.push(norm);
+    }
+
+    let appearance = state
+        .orchestrator
+        .analyze_images_for_appearance(&kind, &target_name, &clean_images, |stage, message| {
+            let _ = app_handle.emit(
+                EVENT_VISION_EXTRACTION_PROGRESS,
+                VisionExtractionProgressEvent {
+                    stage: stage.to_string(),
+                    message: message.to_string(),
+                },
+            );
+        })
+        .await?;
+
+    Ok(VisionAppearanceResult { appearance })
+}
+
+#[tauri::command]
+pub fn cancel_vision_extraction(
+    state: State<'_, AppState>,
+) -> Result<StopGenerationResult, String> {
+    Ok(StopGenerationResult {
+        stopped: state.orchestrator.cancel_vision_extraction(),
+    })
 }
 
 #[tauri::command]
@@ -1034,6 +1238,25 @@ pub fn regenerate_chat_variant(
         Arc::clone(&state.events),
         &story_id,
         &message_id,
+        use_simulation,
+    )
+}
+
+#[tauri::command]
+pub fn trigger_lore_event(
+    story_id: String,
+    target_character_id: Option<String>,
+    use_simulation: Option<bool>,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ChatStartResult, String> {
+    state.events.attach_app_handle(app_handle);
+    trigger_lore_event_shared(
+        Arc::clone(&state.db),
+        Arc::clone(&state.orchestrator),
+        Arc::clone(&state.events),
+        &story_id,
+        target_character_id.as_deref(),
         use_simulation,
     )
 }
@@ -1225,6 +1448,14 @@ pub async fn set_lan_enabled(
 }
 
 #[tauri::command]
+pub fn set_lan_auto_start(
+    enabled: bool,
+    state: State<'_, AppState>,
+) -> Result<LanStatus, String> {
+    state.lan.set_auto_start(enabled)
+}
+
+#[tauri::command]
 pub async fn set_lan_port_config(
     port_mode: String,
     manual_port: Option<u16>,
@@ -1291,11 +1522,11 @@ mod tests {
 
         assert_eq!(json["app_name"], "AI Chara-Play");
         assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(json["version"], "2.1.0");
+        assert_eq!(json["version"], "2.2.0-alpha.4");
         assert_eq!(json["runtime_mode"], "tauri-native-portable");
         assert_eq!(
             json["phase"],
-            "Fase 5 — Server LAN QR+PIN & Companion Android 15"
+            "Fase 6 — Vision Locale in VRAM + LAN QR+PIN & Companion Android 15"
         );
         assert_eq!(json["portable_root"], r"C:\AI-Chara-Play");
         assert_eq!(json["paths"]["data_dir"], r"C:\AI-Chara-Play\data");
@@ -1481,6 +1712,63 @@ mod tests {
             "La storia è già iniziata: scrivi il prossimo turno o rigenera l'ultima risposta."
         );
 
+        // Verifica reale su storia appena creata senza scenario: la guardia pre-turno turno 1 ignora i placeholder di default
+        let free_story = db
+            .create_story(StoryCreateInput {
+                title: "Scena Libera".to_string(),
+                scenario_id: None,
+                user_persona_id: None,
+                active_character_ids: vec!["char_elena".to_string()],
+            })
+            .expect("create free story");
+        assert!(!crate::prompt_builder::should_run_opening_pre_turn_director(
+            &free_story,
+            None
+        ));
+
+        // Verifica pulizia sicura del placeholder vuoto (e conservazione se contiene testo)
+        let placeholder = db
+            .append_message(&free_story.id, "assistant", "char_elena", "Elena", "EV", "#D4A359", "")
+            .expect("append empty placeholder");
+        assert!(db
+            .delete_empty_message_if_present(&free_story.id, &placeholder.id)
+            .expect("delete empty placeholder"));
+        assert!(db.get_story(&free_story.id).expect("re-read").messages.is_empty());
+
+        let non_empty = db
+            .append_message(&free_story.id, "assistant", "char_elena", "Elena", "EV", "#D4A359", "«Ciao.»")
+            .expect("append non-empty");
+        assert!(!db
+            .delete_empty_message_if_present(&free_story.id, &non_empty.id)
+            .expect("keep non-empty"));
+        assert_eq!(db.get_story(&free_story.id).expect("re-read 2").messages.len(), 1);
+
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn validate_and_normalize_image_data_uri_checks_mime_magic_and_limits() {
+        // JPEG magic FF D8 FF E0 -> "/9j/"
+        let (norm_jpg, len_jpg) =
+            validate_and_normalize_image_data_uri("data:image/jpg;base64,/9j/4AAQ")
+                .expect("valid jpeg");
+        assert!(norm_jpg.starts_with("data:image/jpeg;base64,"));
+        assert!(len_jpg >= 3);
+
+        // PNG magic 89 50 4E 47 0D 0A 1A 0A -> "iVBORw0KGgo="
+        let (norm_png, _) =
+            validate_and_normalize_image_data_uri("data:image/png;base64,iVBORw0KGgo=")
+                .expect("valid png");
+        assert!(norm_png.starts_with("data:image/png;base64,"));
+
+        // Mismatched magic (JPEG bytes declared as PNG) must fail
+        assert!(validate_and_normalize_image_data_uri("data:image/png;base64,/9j/4AAQ").is_err());
+        // Unsupported SVG MIME must fail
+        assert!(
+            validate_and_normalize_image_data_uri("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=")
+                .is_err()
+        );
+        // Invalid base64 must fail
+        assert!(validate_and_normalize_image_data_uri("data:image/jpeg;base64,***").is_err());
     }
 }

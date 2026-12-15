@@ -1,7 +1,7 @@
-use crate::db::DatabaseManager;
+use crate::db::{DatabaseManager, LorebookEntry};
 use crate::prompt_builder::{
-    build_director_prompt, parse_pre_turn_analysis, BuiltPrompt, ChatMessage, PreTurnAnalysis,
-    DEFAULT_DIRECTOR_RECENT_TURNS,
+    build_director_prompt_with_scenario, parse_pre_turn_analysis_with_lore, BuiltPrompt,
+    ChatMessage, PreTurnAnalysis, DEFAULT_DIRECTOR_RECENT_TURNS,
 };
 use crate::runtime_manager::find_llama_server_binary;
 use futures_util::StreamExt;
@@ -21,6 +21,10 @@ pub const ACTOR_CONTEXT_TOKENS: usize = 8192;
 pub const DIRECTOR_HOST: &str = "127.0.0.1";
 pub const DIRECTOR_PORT: u16 = 8772;
 pub const DIRECTOR_CONTEXT_TOKENS: usize = 4096;
+
+pub const VISION_HOST: &str = "127.0.0.1";
+pub const VISION_PORT: u16 = 8773;
+pub const VISION_CONTEXT_TOKENS: usize = 8192;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NvidiaGpuInfo {
@@ -284,6 +288,33 @@ pub fn build_llama_args(
     args
 }
 
+/// Costruisce gli argomenti CLI di `llama-server.exe` per il modello Vision su GPU VRAM con `--mmproj`.
+pub fn build_vision_llama_args(
+    model_path: &Path,
+    mmproj_path: &Path,
+    host: &str,
+    port: u16,
+    ctx_size: usize,
+) -> Vec<String> {
+    vec![
+        "--model".to_string(),
+        model_path.to_string_lossy().into_owned(),
+        "--mmproj".to_string(),
+        mmproj_path.to_string_lossy().into_owned(),
+        "--host".to_string(),
+        host.to_string(),
+        "--port".to_string(),
+        port.to_string(),
+        "--ctx-size".to_string(),
+        ctx_size.to_string(),
+        "--n-gpu-layers".to_string(),
+        "999".to_string(),
+        "--flash-attn".to_string(),
+        "auto".to_string(),
+        "--jinja".to_string(),
+    ]
+}
+
 struct ManagedLlamaInstance {
     role: String,
     host: String,
@@ -353,13 +384,23 @@ struct InstancesPair {
     director: ManagedLlamaInstance,
 }
 
+#[derive(Debug, Clone, Default)]
+struct StoryLoreEventState {
+    last_event_assistant_count: Option<usize>,
+    recent_lore_ids: Vec<String>,
+}
+
 pub struct DualAIOrchestrator {
     runtime_dir: PathBuf,
     db: Arc<DatabaseManager>,
     instances: Mutex<InstancesPair>,
     actor_op_lock: tokio::sync::Mutex<()>,
     director_op_lock: tokio::sync::Mutex<()>,
+    vision_op_lock: tokio::sync::Mutex<()>,
+    vision_process: Mutex<Option<Child>>,
+    vision_cancel_flag: Mutex<Option<Arc<AtomicBool>>>,
     cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    lore_event_states: Mutex<HashMap<String, StoryLoreEventState>>,
     director_updating: AtomicBool,
     http_client: reqwest::Client,
     job_object: Option<WindowsJobObject>,
@@ -428,7 +469,11 @@ impl DualAIOrchestrator {
             }),
             actor_op_lock: tokio::sync::Mutex::new(()),
             director_op_lock: tokio::sync::Mutex::new(()),
+            vision_op_lock: tokio::sync::Mutex::new(()),
+            vision_process: Mutex::new(None),
+            vision_cancel_flag: Mutex::new(None),
             cancel_flags: Mutex::new(HashMap::new()),
+            lore_event_states: Mutex::new(HashMap::new()),
             director_updating: AtomicBool::new(false),
             http_client,
             job_object: WindowsJobObject::new_kill_on_close(),
@@ -524,10 +569,48 @@ impl DualAIOrchestrator {
     }
 
     pub fn has_live_processes(&self) -> bool {
+        let vision_alive = self
+            .vision_process
+            .lock()
+            .ok()
+            .and_then(|mut g| g.as_mut().map(|c| matches!(c.try_wait(), Ok(None))))
+            .unwrap_or(false);
+        if vision_alive {
+            return true;
+        }
         let Ok(mut pair) = self.instances.lock() else {
             return false;
         };
         pair.actor.is_process_alive() || pair.director.is_process_alive()
+    }
+
+    pub fn stop_vision(&self) {
+        let child_to_kill = self
+            .vision_process
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        if let Some(mut child) = child_to_kill {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    pub fn cancel_vision_extraction(&self) -> bool {
+        let flagged = if let Ok(guard) = self.vision_cancel_flag.lock() {
+            if let Some(ref flag) = *guard {
+                flag.store(true, Ordering::SeqCst);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if flagged {
+            self.stop_vision();
+        }
+        flagged
     }
 
     pub fn stop_role(&self, role: &str) -> RoleInstanceSnapshot {
@@ -570,6 +653,8 @@ impl DualAIOrchestrator {
     }
 
     pub fn shutdown_sync(&self) {
+        let _ = self.cancel_vision_extraction();
+        self.stop_vision();
         self.stop_role("actor");
         self.stop_role("director");
     }
@@ -875,6 +960,44 @@ impl DualAIOrchestrator {
             .await
     }
 
+    pub fn lore_event_state_for_story(&self, story_id: &str) -> (Option<usize>, Vec<String>) {
+        self.lore_event_states
+            .lock()
+            .ok()
+            .and_then(|map| {
+                map.get(story_id)
+                    .map(|s| (s.last_event_assistant_count, s.recent_lore_ids.clone()))
+            })
+            .unwrap_or((None, Vec::new()))
+    }
+
+    pub fn record_lore_event(&self, story_id: &str, assistant_count: usize, lore_id: &str) {
+        if let Ok(mut map) = self.lore_event_states.lock() {
+            let entry = map.entry(story_id.to_string()).or_default();
+            entry.last_event_assistant_count = Some(assistant_count);
+            if !lore_id.trim().is_empty() {
+                entry.recent_lore_ids.retain(|id| id != lore_id);
+                entry.recent_lore_ids.push(lore_id.to_string());
+                if entry.recent_lore_ids.len() > 8 {
+                    let excess = entry.recent_lore_ids.len() - 8;
+                    entry.recent_lore_ids.drain(0..excess);
+                }
+            }
+        }
+    }
+
+    pub fn reset_lore_event_after_rewind(&self, story_id: &str, current_assistant_count: usize) {
+        if let Ok(mut map) = self.lore_event_states.lock() {
+            if let Some(entry) = map.get_mut(story_id) {
+                if let Some(prev) = entry.last_event_assistant_count {
+                    if current_assistant_count < prev {
+                        entry.last_event_assistant_count = None;
+                    }
+                }
+            }
+        }
+    }
+
     /// Esegue l'analisi semantica e il Filtro Sensoriale pre-turno sull'AI Regista (CPU/RAM)
     /// con timeout adeguato (25s) per modelli 7B/8B, attesa breve (fino a 4s) se il post-turno
     /// precedente sta terminando, e fallback trasparente su errore, timeout o interruzione utente.
@@ -882,6 +1005,26 @@ impl DualAIOrchestrator {
         &self,
         messages: &[ChatMessage],
         last_user_visible_text: Option<&str>,
+        cancel_flag: &AtomicBool,
+    ) -> Option<PreTurnAnalysis> {
+        self.run_pre_turn_director_brief_with_lore(
+            messages,
+            last_user_visible_text,
+            &[],
+            false,
+            cancel_flag,
+        )
+        .await
+    }
+
+    /// Variante completa con supporto Eventi Lorebook (valida le voci solo contro `lorebook` abilitato
+    /// e calibra `max_tokens`/`temperature` quando la Regista deve valutare o ideare un evento).
+    pub async fn run_pre_turn_director_brief_with_lore(
+        &self,
+        messages: &[ChatMessage],
+        last_user_visible_text: Option<&str>,
+        lorebook: &[LorebookEntry],
+        with_lore_event: bool,
         cancel_flag: &AtomicBool,
     ) -> Option<PreTurnAnalysis> {
         if cancel_flag.load(Ordering::SeqCst) || !self.db.get_director_enabled().unwrap_or(true) {
@@ -925,7 +1068,12 @@ impl DualAIOrchestrator {
         let _guard = UpdatingGuard(&self.director_updating);
 
         let started = Instant::now();
-        let req_fut = request_pre_turn_director_from_url(&self.http_client, &director_url, messages);
+        let req_fut = request_pre_turn_director_with_options_from_url(
+            &self.http_client,
+            &director_url,
+            messages,
+            with_lore_event,
+        );
         let cancel_fut = async {
             while !cancel_flag.load(Ordering::SeqCst) {
                 tokio::time::sleep(Duration::from_millis(60)).await;
@@ -937,7 +1085,7 @@ impl DualAIOrchestrator {
             _ = cancel_fut => return None,
         };
 
-        let analysis = parse_pre_turn_analysis(&raw, last_user_visible_text)?;
+        let analysis = parse_pre_turn_analysis_with_lore(&raw, last_user_visible_text, lorebook)?;
         let elapsed_ms = started.elapsed().as_millis() as u64;
         if let Ok(mut pair) = self.instances.lock() {
             pair.director.last_update_ms = elapsed_ms;
@@ -983,7 +1131,17 @@ impl DualAIOrchestrator {
         let _guard = UpdatingGuard(&self.director_updating);
 
         let started = Instant::now();
-        let messages = build_director_prompt(&story, DEFAULT_DIRECTOR_RECENT_TURNS);
+        let scenario = story.scenario_id.as_deref().and_then(|sid| {
+            self.db
+                .list_scenarios()
+                .ok()
+                .and_then(|list| list.into_iter().find(|s| s.id == sid))
+        });
+        let messages = build_director_prompt_with_scenario(
+            &story,
+            scenario.as_ref(),
+            DEFAULT_DIRECTOR_RECENT_TURNS,
+        );
 
         let Ok(raw_content) =
             request_director_completion_from_url(&self.http_client, &director_url, &messages).await
@@ -1013,6 +1171,372 @@ impl DualAIOrchestrator {
             _ => false,
         }
     }
+
+    /// Analizza 1..=4 immagini con il modello Vision in GPU VRAM (`--mmproj`),
+    /// mettendo temporaneamente in pausa l'eventuale AI Attore attiva per evitare collisioni VRAM
+    /// e riavviandola automaticamente al termine.
+    pub async fn analyze_images_for_appearance<F>(
+        &self,
+        target_kind: &str,
+        target_name: &str,
+        image_data_uris: &[String],
+        mut on_progress: F,
+    ) -> Result<String, String>
+    where
+        F: FnMut(&str, &str),
+    {
+        if image_data_uris.is_empty() {
+            return Err("Carica almeno un'immagine da analizzare.".to_string());
+        }
+        {
+            let flags = self
+                .cancel_flags
+                .lock()
+                .map_err(|_| "Errore interno lock generazione.".to_string())?;
+            if !flags.is_empty() {
+                return Err(
+                    "Attendi il termine della risposta in chat prima di analizzare immagini sulla scheda video."
+                        .to_string(),
+                );
+            }
+        }
+
+        let _vision_lock = self.vision_op_lock.lock().await;
+
+        let vision_model = if let Some(active) = self.db.get_active_model("vision")? {
+            active
+        } else {
+            let candidates = self.db.list_installed_models()?;
+            let found = candidates
+                .into_iter()
+                .find(|m| {
+                    m.role == "vision"
+                        && Path::new(&m.file_path).is_file()
+                        && !m.mmproj_path.trim().is_empty()
+                        && Path::new(m.mmproj_path.trim()).is_file()
+                })
+                .ok_or_else(|| {
+                    "Nessun modello Vision installato. Apri «Modelli AI» → «Analisi Immagini (Vision)» e scarica un modello visivo."
+                        .to_string()
+                })?;
+            let _ = self.db.set_active_model(&found.id, "vision");
+            found
+        };
+
+        let model_path = PathBuf::from(&vision_model.file_path);
+        if !model_path.is_file() {
+            return Err("Il file .gguf del modello Vision non è più presente sul disco.".to_string());
+        }
+        let mmproj_trimmed = vision_model.mmproj_path.trim();
+        if mmproj_trimmed.is_empty() || !Path::new(mmproj_trimmed).is_file() {
+            return Err(
+                "Manca il file modulo visivo (mmproj) per questo modello Vision. Apri «Modelli AI» per completare o riscaricare il modello."
+                    .to_string(),
+            );
+        }
+        let mmproj_path = PathBuf::from(mmproj_trimmed);
+
+        let binary = find_llama_server_binary(&self.runtime_dir, "vision").ok_or_else(|| {
+            "Motore GPU (llama-server CUDA) non trovato in runtime/. Installalo prima da «Modelli AI»."
+                .to_string()
+        })?;
+
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        {
+            let mut guard = self
+                .vision_cancel_flag
+                .lock()
+                .map_err(|_| "Errore interno lock cancellazione Vision.".to_string())?;
+            *guard = Some(Arc::clone(&cancel_flag));
+        }
+        struct VisionCancelReset<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
+        impl Drop for VisionCancelReset<'_> {
+            fn drop(&mut self) {
+                if let Ok(mut guard) = self.0.lock() {
+                    *guard = None;
+                }
+            }
+        }
+        let _cancel_reset = VisionCancelReset(&self.vision_cancel_flag);
+
+        let (actor_was_alive, analysis_res): (bool, Result<String, String>) = {
+            let _actor_guard = self.actor_op_lock.lock().await;
+
+            let actor_was_alive = {
+                let Ok(mut pair) = self.instances.lock() else {
+                    return Err("Errore interno lock istanza Attore.".to_string());
+                };
+                pair.actor.is_process_alive()
+            };
+
+            if actor_was_alive {
+                on_progress(
+                    "pausing_actor",
+                    "Metto in pausa un attimo l'AI Attore per liberare la scheda video (VRAM)…",
+                );
+                self.stop_role("actor");
+                tokio::time::sleep(Duration::from_millis(350)).await;
+            }
+
+            let res: Result<String, String> = async {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return Err("Analisi immagini annullata dall'utente.".to_string());
+                }
+                on_progress(
+                    "starting_vision",
+                    "Caricamento modello visivo in VRAM (pochi secondi)…",
+                );
+                let args = build_vision_llama_args(
+                    &model_path,
+                    &mmproj_path,
+                    VISION_HOST,
+                    VISION_PORT,
+                    VISION_CONTEXT_TOKENS,
+                );
+                let mut cmd = Command::new(&binary);
+                cmd.args(&args)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                win32_proc::apply_no_window_flags(&mut cmd);
+
+                let child = cmd
+                    .spawn()
+                    .map_err(|e| format!("Impossibile avviare llama-server Vision: {e}"))?;
+                if let Some(ref job) = self.job_object {
+                    job.assign_child(&child);
+                }
+                {
+                    let mut vp = self
+                        .vision_process
+                        .lock()
+                        .map_err(|_| "Errore interno lock processo Vision.".to_string())?;
+                    *vp = Some(child);
+                }
+
+                struct VisionProcessGuard<'a>(&'a DualAIOrchestrator);
+                impl Drop for VisionProcessGuard<'_> {
+                    fn drop(&mut self) {
+                        self.0.stop_vision();
+                    }
+                }
+                let _proc_guard = VisionProcessGuard(self);
+
+                let base_url = format!("http://{VISION_HOST}:{VISION_PORT}");
+                let health_url = format!("{base_url}/health");
+                let deadline = Instant::now() + Duration::from_secs(45);
+                let mut vision_ready = false;
+
+                while Instant::now() < deadline {
+                    if cancel_flag.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let alive = self
+                        .vision_process
+                        .lock()
+                        .ok()
+                        .and_then(|mut g| g.as_mut().map(|c| matches!(c.try_wait(), Ok(None))))
+                        .unwrap_or(false);
+                    if !alive {
+                        break;
+                    }
+                    if let Ok(resp) = self
+                        .http_client
+                        .get(&health_url)
+                        .timeout(Duration::from_secs(2))
+                        .send()
+                        .await
+                    {
+                        if resp.status().is_success() {
+                            vision_ready = true;
+                            break;
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                }
+
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return Err("Analisi immagini annullata dall'utente.".to_string());
+                }
+                if !vision_ready {
+                    return Err("Il modello Vision non si è avviato in tempo in VRAM (verifica che runtime/cuda e il file mmproj siano integri).".to_string());
+                }
+
+                on_progress(
+                    "analyzing",
+                    &format!(
+                        "Analisi {} in corso…",
+                        if image_data_uris.len() == 1 {
+                            "dell'immagine"
+                        } else {
+                            "delle immagini"
+                        }
+                    ),
+                );
+                let chat_url = format!("{base_url}/v1/chat/completions");
+                let messages = build_vision_appearance_messages(
+                    target_kind,
+                    target_name,
+                    image_data_uris,
+                );
+                let req_fut =
+                    request_vision_completion_from_url(&self.http_client, &chat_url, messages);
+                let cancel_fut = async {
+                    while !cancel_flag.load(Ordering::SeqCst) {
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                    }
+                };
+                tokio::select! {
+                    res = req_fut => res,
+                    _ = cancel_fut => Err("Analisi immagini annullata dall'utente.".to_string()),
+                }
+            }
+            .await;
+            (actor_was_alive, res)
+        };
+
+        // Il processo Vision è stato arrestato dal guard prima dell'uscita dal blocco;
+        // se l'Attore era attivo prima dell'analisi, lo riavviamo subito.
+        if actor_was_alive {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            on_progress(
+                "restoring_actor",
+                "Riavvio automatico dell'AI Attore in VRAM…",
+            );
+            let _ = self.start_role("actor").await;
+        }
+
+        analysis_res
+    }
+}
+
+/// Rimuove eventuali blocchi `<think>...</think>` prodotti da modelli multimodali in modo lineare O(N).
+pub fn strip_think_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("<think>") {
+        out.push_str(&rest[..start]);
+        let after_start = &rest[start + 7..];
+        if let Some(end) = after_start.find("</think>") {
+            rest = &after_start[end + 8..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+pub fn build_vision_appearance_messages(
+    target_kind: &str,
+    target_name: &str,
+    image_data_uris: &[String],
+) -> Value {
+    let subject_label = if target_kind == "persona" {
+        "personaggio interpretato dall'utente"
+    } else {
+        "personaggio AI per roleplay narrativo"
+    };
+    let trimmed_name = target_name.trim();
+    let name_hint = if trimmed_name.is_empty() {
+        String::new()
+    } else {
+        format!(" chiamato «{trimmed_name}»")
+    };
+    let count_hint = if image_data_uris.len() > 1 {
+        format!(
+            "Ti sono state fornite {} immagini dello stesso soggetto: fondi tutti i dettagli visivi coerenti in una sola descrizione fluida e senza ripetizioni.",
+            image_data_uris.len()
+        )
+    } else {
+        "Descrivi in modo fedele i dettagli visivi presenti nell'immagine.".to_string()
+    };
+
+    let system_prompt = "Sei un descrittore visivo preciso per schede personaggio di narrativa e roleplay in italiano. \
+Il tuo unico compito è osservare le immagini ricevute e scrivere la sezione 'Aspetto fisico' in italiano naturale, elegante e concreto.\n\
+Regole rigorose:\n\
+1. Scrivi esclusivamente in italiano.\n\
+2. Descrivi solo ciò che è visibile: età apparente, corporatura, postura, carnagione, lineamenti del viso, colore/taglio degli occhi, capelli (colore, lunghezza, acconciatura), abbigliamento, accessori e segni particolari (tatuaggi, cicatrici, lentiggini, gioielli).\n\
+3. Non inventare nome, carattere, psicologia, biografia o azioni narrative.\n\
+4. Restituisci direttamente il testo pronto da inserire nel campo 'Aspetto' (1 o 2 paragrafi compatti o elenco fluido di frasi ben scritte, massimo ~120-160 parole), senza titoli, virgolette o premesse tipo 'Ecco la descrizione'.";
+
+    let user_text = format!(
+        "Osserva con attenzione per compilare l'aspetto di questo {subject_label}{name_hint}. {count_hint}"
+    );
+
+    let mut content_parts: Vec<Value> = image_data_uris
+        .iter()
+        .map(|uri| {
+            json!({
+                "type": "image_url",
+                "image_url": { "url": uri }
+            })
+        })
+        .collect();
+    content_parts.push(json!({
+        "type": "text",
+        "text": user_text
+    }));
+
+    json!([
+        {
+            "role": "system",
+            "content": system_prompt
+        },
+        {
+            "role": "user",
+            "content": content_parts
+        }
+    ])
+}
+
+pub async fn request_vision_completion_from_url(
+    http_client: &reqwest::Client,
+    url: &str,
+    messages: Value,
+) -> Result<String, String> {
+    let payload = json!({
+        "messages": messages,
+        "max_tokens": 520,
+        "temperature": 0.25,
+        "top_p": 0.9,
+        "stream": false,
+    });
+
+    let resp = http_client
+        .post(url)
+        .timeout(Duration::from_secs(90))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Errore connessione a llama-server Vision: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Il modello Vision ha risposto con errore HTTP {}.",
+            resp.status()
+        ));
+    }
+
+    let body: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Risposta JSON del modello Vision non valida: {e}"))?;
+
+    let raw_content = body
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c0| c0.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|s| s.as_str())
+        .unwrap_or("");
+
+    let cleaned = strip_think_tags(raw_content);
+    if cleaned.is_empty() {
+        return Err("Il modello Vision non ha restituito alcuna descrizione.".to_string());
+    }
+    Ok(cleaned)
 }
 
 fn sync_single_instance(
@@ -1265,13 +1789,27 @@ pub async fn request_pre_turn_director_from_url(
     url: &str,
     messages: &[ChatMessage],
 ) -> Result<String, String> {
+    request_pre_turn_director_with_options_from_url(http_client, url, messages, false).await
+}
+
+pub async fn request_pre_turn_director_with_options_from_url(
+    http_client: &reqwest::Client,
+    url: &str,
+    messages: &[ChatMessage],
+    with_lore_event: bool,
+) -> Result<String, String> {
+    let (max_tokens, temperature, timeout_secs) = if with_lore_event {
+        (640, 0.28, 32)
+    } else {
+        (460, 0.10, 25)
+    };
     post_director_json_with_fallback(
         http_client,
         url,
         messages,
-        460,
-        0.10,
-        Duration::from_secs(25),
+        max_tokens,
+        temperature,
+        Duration::from_secs(timeout_secs),
         "Regista Pre-Turno",
     )
     .await
@@ -1333,7 +1871,7 @@ pub fn extract_director_memory_json(
 mod tests {
     use super::*;
     use crate::db::{configure_connection, init_schema_conn, seed_if_empty_conn};
-    use crate::prompt_builder::sanitize_pre_turn_brief;
+    use crate::prompt_builder::{parse_pre_turn_analysis, sanitize_pre_turn_brief};
     use rusqlite::Connection;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -1603,7 +2141,7 @@ mod tests {
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let url = format!("http://{addr}/v1/chat/completions");
         let story = db.get_story("story_venezia_01").unwrap();
-        let msgs = build_director_prompt(&story, 8);
+        let msgs = build_director_prompt_with_scenario(&story, None, 8);
         let raw = request_director_completion_from_url(&client, &url, &msgs)
             .await
             .expect("director http");
@@ -1765,6 +2303,88 @@ mod tests {
             Some("«E cosa ne pensi?»")
         );
 
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn build_vision_llama_args_includes_mmproj_cuda_and_jinja() {
+        let args = build_vision_llama_args(
+            Path::new(r"C:\models\qwen3-vl.gguf"),
+            Path::new(r"C:\models\qwen3-vl.mmproj.gguf"),
+            VISION_HOST,
+            VISION_PORT,
+            VISION_CONTEXT_TOKENS,
+        );
+        assert!(args.windows(2).any(|w| w == ["--port", "8773"]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--mmproj", r"C:\models\qwen3-vl.mmproj.gguf"]));
+        assert!(args.windows(2).any(|w| w == ["--n-gpu-layers", "999"]));
+        assert!(args.contains(&"--jinja".to_string()));
+    }
+
+    #[test]
+    fn strip_think_tags_and_build_vision_messages_format() {
+        let cleaned = strip_think_tags("<think>ragionamento interno</think>\nOcchi verdi, capelli corvini.");
+        assert_eq!(cleaned, "Occhi verdi, capelli corvini.");
+
+        let imgs = vec![
+            "data:image/jpeg;base64,AAA=".to_string(),
+            "data:image/png;base64,BBB=".to_string(),
+        ];
+        let msgs = build_vision_appearance_messages("character", "Elena", &imgs);
+        let arr = msgs.as_array().unwrap();
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0]["role"], "system");
+        let parts = arr[1]["content"].as_array().unwrap();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0]["type"], "image_url");
+        assert_eq!(parts[1]["type"], "image_url");
+        assert_eq!(parts[2]["type"], "text");
+        assert!(parts[2]["text"].as_str().unwrap().contains("Elena"));
+    }
+
+    #[tokio::test]
+    async fn request_vision_completion_from_url_sends_images_and_parses_text() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 8192];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.contains("image_url"));
+            assert!(req.contains("data:image/jpeg;base64,/9j/"));
+
+            let body = json!({
+                "choices": [{
+                    "message": {
+                        "content": "<think>analisi</think>Donna sulla trentina, occhi verdi e cappotto scuro."
+                    }
+                }]
+            })
+            .to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+            sock.shutdown().await.unwrap();
+        });
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("http://{addr}/v1/chat/completions");
+        let msgs = build_vision_appearance_messages(
+            "character",
+            "Beatrice",
+            &["data:image/jpeg;base64,/9j/".to_string()],
+        );
+        let out = request_vision_completion_from_url(&client, &url, msgs)
+            .await
+            .expect("vision response ok");
+        assert_eq!(out, "Donna sulla trentina, occhi verdi e cappotto scuro.");
         server.await.unwrap();
     }
 }

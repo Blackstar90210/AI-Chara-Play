@@ -198,6 +198,7 @@ fn upgrade_v1_schema_columns(conn: &Connection) -> Result<(), String> {
             ("role", "TEXT NOT NULL DEFAULT 'actor'"),
             ("name", "TEXT NOT NULL DEFAULT ''"),
             ("file_path", "TEXT NOT NULL DEFAULT ''"),
+            ("mmproj_path", "TEXT NOT NULL DEFAULT ''"),
             ("size_bytes", "INTEGER NOT NULL DEFAULT 0"),
             ("mem_estimated_mb", "INTEGER NOT NULL DEFAULT 0"),
             ("source", "TEXT NOT NULL DEFAULT 'local'"),

@@ -90,14 +90,18 @@
     deletingModelIds: {},
     startingRoles: {
       actor: false,
-      director: false
+      director: false,
+      vision: false
     },
     activatingModelKey: null,
     importForm: {
       filePath: "",
+      mmprojPath: "",
       role: "actor",
       displayName: ""
     },
+    visionProgressCallback: null,
+    visionPanelRefreshCallback: null,
     simulationMode: false,
     actorNeedsSetupAlert: false,
     streaming: null,
@@ -105,6 +109,7 @@
     pendingSendDraft: null,
     pendingRegenMessageId: null,
     directorStreamStatus: null,
+    lastLoreEvent: null,
     updateState: {
       updatesInfo: null,
       isChecking: false,
@@ -902,13 +907,28 @@
   }
 
   function closeModal(id) {
+    if (id === "modalEditor") {
+      state.visionPanelRefreshCallback = null;
+      if (typeof state.visionProgressCallback === "function") {
+        state.visionProgressCallback = null;
+        api().cancelVisionExtraction().catch(function () {});
+      }
+    }
     var modal = byId(id);
     if (modal) {
       modal.classList.remove("open");
     }
+    if (id === "modalModels" && typeof state.visionPanelRefreshCallback === "function") {
+      state.visionPanelRefreshCallback();
+    }
   }
 
   function closeAllModals() {
+    state.visionPanelRefreshCallback = null;
+    if (typeof state.visionProgressCallback === "function") {
+      state.visionProgressCallback = null;
+      api().cancelVisionExtraction().catch(function () {});
+    }
     var openOnes = doc.querySelectorAll(".modal-backdrop.open");
     for (var i = 0; i < openOnes.length; i += 1) {
       openOnes[i].classList.remove("open");
@@ -1074,7 +1094,7 @@
   function renderAppAndMigrationInfo() {
     var info = state.appInfo || {};
     var mig = state.migration || info.migration || {};
-    var version = info.version ? String(info.version) : "2.1.0";
+    var version = info.version ? String(info.version) : "2.2.0-alpha.3";
     var versionLabel = version.charAt(0) === "v" ? version : "v" + version;
     var isNative = Boolean(!info._is_fallback && api() && api().isTauriRuntime());
 
@@ -1580,13 +1600,17 @@
     var dirActive = Boolean(state.directorEnabled && story.settings.director_enabled);
     var dirStatus = !dirActive
       ? "disabled"
-      : (state.directorStreamStatus === "checking"
-        ? "checking"
-        : (state.directorStreamStatus === "updating" ? "updating" : (dualAi.director_status || "standby")));
+      : (state.directorStreamStatus === "event_planning"
+        ? "event_planning"
+        : (state.directorStreamStatus === "checking"
+          ? "checking"
+          : (state.directorStreamStatus === "updating" ? "updating" : (dualAi.director_status || "standby"))));
 
     var dirText;
     if (!dirActive) {
       dirText = "Regista (RAM): disattivato";
+    } else if (dirStatus === "event_planning") {
+      dirText = "Regista (RAM): sta ideando un evento dal Lorebook…";
     } else if (dirStatus === "checking") {
       dirText = "Regista (RAM): verifica coerenza scena…";
     } else if (dirStatus === "updating") {
@@ -1614,6 +1638,34 @@
 
     setText("directorLiveLabel", dirText);
     setText("actorLiveLabel", actorText);
+
+    var eventBanner = byId("directorEventBanner");
+    if (eventBanner) {
+      var activeEv = state.lastLoreEvent && state.lastLoreEvent.storyId === story.id
+        ? state.lastLoreEvent
+        : null;
+      if (activeEv && activeEv.title) {
+        var evLabel = "✦ Evento Lorebook: " + activeEv.title + (activeEv.cliche ? " · " + activeEv.cliche : "");
+        eventBanner.textContent = evLabel;
+        eventBanner.title = activeEv.summary || evLabel;
+        eventBanner.classList.remove("is-hidden");
+      } else {
+        eventBanner.textContent = "";
+        eventBanner.title = "";
+        eventBanner.classList.add("is-hidden");
+      }
+    }
+
+    var enabledLoreCount = (story.lorebook || []).filter(function (e) {
+      return e && e.enabled && (String(e.title || "").trim() || String(e.content || "").trim());
+    }).length;
+    var btnComposerLore = byId("btnTriggerLoreEvent");
+    if (btnComposerLore) {
+      btnComposerLore.disabled = Boolean(state.isBusy || state.streaming || enabledLoreCount === 0);
+      btnComposerLore.title = enabledLoreCount === 0
+        ? "Aggiungi o attiva almeno una voce nel Lorebook (Pannello Regia → Memoria & Lore) per lanciare un evento"
+        : ("Chiede subito all'AI Regista di creare un evento dal Lorebook (" + enabledLoreCount + (enabledLoreCount === 1 ? " voce attiva" : " voci attive") + ")");
+    }
 
     var alertBanner = byId("actorNotReadyBanner");
     if (alertBanner) {
@@ -2228,6 +2280,54 @@
         }
       });
 
+      var loreEventsEnabled = story.settings.lore_events_enabled !== false;
+      var loreEventsFreq = story.settings.lore_events_frequency || "medium";
+      var usableLoreCount = (story.lorebook || []).filter(function (e) {
+        return e && e.enabled && (String(e.title || "").trim() || String(e.content || "").trim());
+      }).length;
+      var loreEventsSwitch = el("input", {
+        type: "checkbox",
+        id: "switchLoreEventsEnabled",
+        checked: Boolean(loreEventsEnabled),
+        disabled: !state.directorEnabled,
+        attrs: { "aria-label": "Attiva o disattiva Eventi dal Lorebook (Regia)" },
+        onChange: function (ev) {
+          var on = Boolean(ev.currentTarget.checked);
+          handleUpdateStorySettings(
+            { lore_events_enabled: on },
+            on
+              ? "Eventi automatici dal Lorebook attivati."
+              : "Eventi automatici dal Lorebook disattivati."
+          );
+        }
+      });
+
+      var loreFreqOptions = [
+        { id: "low", label: "Raro" },
+        { id: "medium", label: "Equilibrato" },
+        { id: "high", label: "Vivace" }
+      ];
+      var loreFreqSegmented = el(
+        "div",
+        { className: "segmented", attrs: { role: "group", "aria-label": "Ritmo eventi Lorebook" } },
+        loreFreqOptions.map(function (opt) {
+          var isSel = loreEventsFreq === opt.id;
+          return el("button", {
+            type: "button",
+            className: "segmented-btn" + (isSel ? " active" : ""),
+            text: opt.label,
+            disabled: !state.directorEnabled || !loreEventsEnabled,
+            attrs: { "aria-pressed": String(isSel) },
+            onClick: function () {
+              handleUpdateStorySettings(
+                { lore_events_frequency: opt.id },
+                "Ritmo eventi Lorebook: " + opt.label + "."
+              );
+            }
+          });
+        })
+      );
+
       var simSwitch = el("input", {
         type: "checkbox",
         id: "switchSimPanel",
@@ -2298,6 +2398,35 @@
               el("span", { className: "switch-track" })
             ])
           ])
+        ]),
+        el("div", { className: "ai-slot" }, [
+          el("div", { className: "switch-row" }, [
+            el("div", { className: "stack-sm" }, [
+              el("span", { className: "ai-slot-name", text: "Eventi dal Lorebook (Cliché Narrativi)" }),
+              el("span", {
+                className: "ai-slot-device",
+                text: "La Regista sfrutta le voci attive del Lorebook e i classici cliché della narrazione per creare imprevisti credibili."
+              })
+            ]),
+            el("label", { className: "switch switch-compact" }, [
+              loreEventsSwitch,
+              el("span", { className: "switch-track" })
+            ])
+          ]),
+          el("div", { className: "control-row" }, [
+            el("span", { className: "control-label", text: "Ritmo eventi" }),
+            loreFreqSegmented
+          ]),
+          el("button", {
+            type: "button",
+            id: "btnPanelTriggerLoreEvent",
+            className: "btn btn-xs btn-lore-event btn-block",
+            disabled: Boolean(state.isBusy || state.streaming || usableLoreCount === 0),
+            text: usableLoreCount > 0
+              ? ("⚡ Lancia evento ora (" + usableLoreCount + (usableLoreCount === 1 ? " voce Lorebook)" : " voci Lorebook)"))
+              : "⚡ Lancia evento ora (aggiungi una voce al Lorebook)",
+            onClick: handleTriggerLoreEvent
+          })
         ]),
         el("label", { className: "checkbox-row" }, [
           simSwitch,
@@ -2437,12 +2566,22 @@
 
     container.appendChild(el("div", { className: "panel-heading" }, [
       el("h3", { className: "panel-title", text: "Lorebook (Mondo & Oggetti)" }),
-      el("button", {
-        type: "button",
-        className: "btn btn-xs btn-primary",
-        text: "+ Voce",
-        onClick: function () { openLoreModal(null); }
-      })
+      el("div", { className: "row-inline" }, [
+        el("button", {
+          type: "button",
+          className: "btn btn-xs btn-lore-event",
+          text: "⚡ Evento",
+          title: "Chiede subito all'AI Regista di creare un evento usando una voce attiva del Lorebook",
+          disabled: Boolean(state.isBusy || state.streaming || !(story.lorebook || []).some(function (e) { return e && e.enabled && (String(e.title || "").trim() || String(e.content || "").trim()); })),
+          onClick: handleTriggerLoreEvent
+        }),
+        el("button", {
+          type: "button",
+          className: "btn btn-xs btn-primary",
+          text: "+ Voce",
+          onClick: function () { openLoreModal(null); }
+        })
+      ])
     ]));
 
     var loreStack = el("div", { className: "list-stack" });
@@ -2517,6 +2656,7 @@
       state.pendingScrollToBottom = false;
       state.autoFollowBottom = false;
       state.lastAppliedBottomScrollTop = 0;
+      state.lastLoreEvent = null;
       state.preferences = await api().updatePreferences({ active_story_id: loaded.id });
       closeDrawers();
       renderAll();
@@ -2656,7 +2796,9 @@
     if (state.startingRoles[role]) {
       return;
     }
-    var roleLabel = role === "director" ? "AI Regista (RAM)" : "AI Attore (GPU VRAM)";
+    var roleLabel = role === "director"
+      ? "AI Regista (RAM)"
+      : (role === "vision" ? "Modello Vision (VRAM su richiesta)" : "AI Attore (GPU VRAM)");
     state.startingRoles[role] = true;
     renderAll();
     if (isModalOpen("modalModels")) {
@@ -2798,6 +2940,7 @@
     state.actorNeedsSetupAlert = false;
     state.isBusy = true;
     state.streamCompleted = false;
+    state.lastLoreEvent = null;
     state.pendingSendDraft = null;
     state.pendingRegenMessageId = null;
     state.pendingScrollToBottom = true;
@@ -2827,6 +2970,102 @@
           state.stories = await api().listStories();
           renderCenterStage();
           renderLeftPanel();
+        } else {
+          state.pendingScrollToBottom = shouldFollowRes;
+          renderCenterStage();
+        }
+        if (shouldFollowRes) {
+          scrollNarrativeToBottomIfNear(true);
+        }
+      }
+    } catch (err) {
+      state.isBusy = false;
+      state.streaming = null;
+      state.pendingScrollToBottom = false;
+      state.autoFollowBottom = false;
+      if (isActorNotReadyError(err)) {
+        state.actorNeedsSetupAlert = true;
+        renderCenterStage();
+        showToast("L'AI Attore non è ancora pronta: apri «Modelli AI» o attiva «Prova simulata».");
+        return;
+      }
+      renderCenterStage();
+      showToast(getErrorMessage(err));
+    }
+  }
+
+  async function handleTriggerLoreEvent() {
+    if (state.isBusy || state.streaming) {
+      return;
+    }
+    var story = getActiveStory();
+    if (!story) {
+      return;
+    }
+    var enabledLore = (story.lorebook || []).filter(function (e) {
+      return e && e.enabled && (String(e.title || "").trim() || String(e.content || "").trim());
+    });
+    if (enabledLore.length === 0) {
+      showToast("Aggiungi o attiva almeno una voce nel Lorebook (Pannello Regia → Memoria & Lore) prima di lanciare un evento.");
+      return;
+    }
+    var activeChars = (story.active_character_ids || [])
+      .map(getCharacterById)
+      .filter(Boolean);
+    if (activeChars.length === 0) {
+      showToast("Seleziona almeno un personaggio AI in scena prima di lanciare un evento.");
+      return;
+    }
+
+    var actorReady = isActorReady();
+    var useSim = Boolean(state.simulationMode);
+    if (!actorReady && !useSim) {
+      state.actorNeedsSetupAlert = true;
+      renderCenterStage();
+      showToast("L'AI Attore non è ancora pronta: apri «Modelli AI» o attiva «Prova simulata».");
+      return;
+    }
+    var dualAi = getDualAiState();
+    if (!useSim && (!state.directorEnabled || dualAi.director_status !== "ready")) {
+      showToast("Per lanciare un evento dal Lorebook avvia prima l'AI Regista in RAM (Pannello Regia) oppure attiva «Prova simulata».");
+      return;
+    }
+
+    var targetCharId = state.composerTargetCharId || null;
+    state.actorNeedsSetupAlert = false;
+    state.isBusy = true;
+    state.streamCompleted = false;
+    state.lastLoreEvent = null;
+    state.pendingSendDraft = null;
+    state.pendingRegenMessageId = null;
+    state.pendingScrollToBottom = true;
+    state.autoFollowBottom = true;
+    renderCenterStage();
+
+    try {
+      var res = await api().triggerLoreEvent(story.id, targetCharId, useSim);
+      if (res && res.story && Array.isArray(res.story.messages)) {
+        var nextStory = res.story;
+        var streamTargetId = res.message_id || (state.streaming && state.streaming.messageId);
+        if (state.streaming && state.streaming.storyId === nextStory.id && streamTargetId) {
+          var liveText = state.streaming.text;
+          var placeholder = nextStory.messages.find(function (m) { return m.id === streamTargetId; });
+          if (placeholder && Array.isArray(placeholder.variants) && liveText) {
+            var pvIdx = clampInt(placeholder.active_variant, 0, Math.max(0, placeholder.variants.length - 1), 0);
+            placeholder.variants[pvIdx] = liveText;
+          }
+        }
+        replaceStoryInList(nextStory);
+        state.activeStory = nextStory;
+        var shouldFollowRes = Boolean(state.autoFollowBottom);
+        if (state.streamCompleted && !state.streaming) {
+          state.isBusy = false;
+          state.autoFollowBottom = false;
+          state.pendingScrollToBottom = shouldFollowRes;
+          state.stories = await api().listStories();
+          renderCenterStage();
+          renderLeftPanel();
+          renderRightPanel();
         } else {
           state.pendingScrollToBottom = shouldFollowRes;
           renderCenterStage();
@@ -2887,6 +3126,7 @@
     state.actorNeedsSetupAlert = false;
     state.isBusy = true;
     state.streamCompleted = false;
+    state.lastLoreEvent = null;
     state.pendingSendDraft = prevDraft;
     state.pendingRegenMessageId = null;
     state.editingMsgId = null;
@@ -3141,6 +3381,7 @@
       "Ripristina questo punto",
       async function () {
         var updated = await api().rewindStory(story.id, msgId);
+        state.lastLoreEvent = null;
         replaceStoryInList(updated);
         state.stories = await api().listStories();
         renderAll();
@@ -3411,6 +3652,338 @@
     );
   }
 
+  function hasReadyVisionModel() {
+    var list = Array.isArray(state.models) ? state.models : [];
+    return list.some(function (m) {
+      if (m.role !== "vision") {
+        return false;
+      }
+      var installed = m.status === "installed" || m.status === "active";
+      if (!installed) {
+        return false;
+      }
+      return !m.needs_mmproj || Boolean(m.mmproj_path);
+    });
+  }
+
+  function resizeImageFileToDataUri(file, maxDim, quality) {
+    return new Promise(function (resolve, reject) {
+      if (!file) {
+        reject(new Error("File immagine non valido."));
+        return;
+      }
+      var typeLow = String(file.type || "").toLowerCase();
+      var nameLow = String(file.name || "").toLowerCase();
+      var allowed =
+        typeLow === "image/jpeg" ||
+        typeLow === "image/jpg" ||
+        typeLow === "image/png" ||
+        typeLow === "image/webp" ||
+        /\.(jpe?g|png|webp)$/i.test(nameLow);
+      if (!allowed) {
+        reject(new Error("Formato non supportato («" + (file.name || "file") + "»): usa PNG, JPG o WEBP."));
+        return;
+      }
+
+      var reader = new FileReader();
+      reader.onerror = function () {
+        reject(new Error("Impossibile leggere l'immagine selezionata."));
+      };
+      reader.onload = function () {
+        var img = new Image();
+        img.onerror = function () {
+          reject(new Error("Il file «" + (file.name || "immagine") + "» non è un'immagine valida."));
+        };
+        img.onload = function () {
+          try {
+            var w = img.naturalWidth || img.width || 0;
+            var h = img.naturalHeight || img.height || 0;
+            if (w <= 0 || h <= 0) {
+              reject(new Error("Dimensioni immagine non valide."));
+              return;
+            }
+            var scale = Math.min(1, maxDim / Math.max(w, h));
+            var outW = Math.max(1, Math.round(w * scale));
+            var outH = Math.max(1, Math.round(h * scale));
+            var canvas = doc.createElement("canvas");
+            canvas.width = outW;
+            canvas.height = outH;
+            var ctx = canvas.getContext("2d");
+            if (!ctx) {
+              reject(new Error("Impossibile elaborare l'immagine nel canvas."));
+              return;
+            }
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, outW, outH);
+            ctx.drawImage(img, 0, 0, outW, outH);
+            var dataUri = canvas.toDataURL("image/jpeg", quality);
+            resolve({
+              name: file.name || "immagine.jpg",
+              dataUri: dataUri
+            });
+          } catch (err) {
+            reject(err);
+          }
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function createVisionAppearanceHelper(opts) {
+    var targetKind = opts.targetKind || "character";
+    var getName = opts.getName;
+    var textarea = opts.textarea;
+    var fieldId = opts.fieldId;
+    var labelText = opts.labelText;
+
+    var selectedImages = [];
+    var isOpen = false;
+    var isAnalyzing = false;
+    var replaceExisting = true;
+    var statusMessage = "";
+
+    var toggleBtn = el("button", {
+      type: "button",
+      className: "btn btn-xs btn-soft",
+      text: "✨ Compila da immagini",
+      onClick: function () {
+        isOpen = !isOpen;
+        renderPanel();
+      }
+    });
+
+    var fileInput = doc.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "image/png,image/jpeg,image/webp";
+    fileInput.multiple = true;
+    fileInput.className = "is-hidden";
+
+    var panel = el("div", { className: "vision-box is-hidden" });
+
+    async function addFiles(fileList) {
+      if (isAnalyzing || !fileList || fileList.length === 0) {
+        return;
+      }
+      var files = Array.prototype.slice.call(fileList);
+      var slotsLeft = 4 - selectedImages.length;
+      if (slotsLeft <= 0) {
+        showToast("Puoi caricare al massimo 4 immagini per volta.");
+        return;
+      }
+      if (files.length > slotsLeft) {
+        showToast("Selezionate le prime " + slotsLeft + " immagini (massimo 4 totali).");
+        files = files.slice(0, slotsLeft);
+      }
+      for (var i = 0; i < files.length; i += 1) {
+        try {
+          var item = await resizeImageFileToDataUri(files[i], 1024, 0.88);
+          selectedImages.push(item);
+        } catch (err) {
+          showToast(getErrorMessage(err));
+        }
+      }
+      renderPanel();
+    }
+
+    fileInput.addEventListener("change", function () {
+      var list = fileInput.files;
+      addFiles(list);
+      fileInput.value = "";
+    });
+
+    async function runExtraction() {
+      if (isAnalyzing) {
+        return;
+      }
+      if (selectedImages.length === 0) {
+        showToast("Carica prima almeno un'immagine (max 4).");
+        return;
+      }
+      isAnalyzing = true;
+      statusMessage = "Preparazione analisi visiva in VRAM…";
+      renderPanel();
+
+      state.visionProgressCallback = function (payload) {
+        if (payload && payload.message) {
+          statusMessage = String(payload.message);
+          renderPanel();
+        }
+      };
+
+      try {
+        var uris = selectedImages.map(function (img) { return img.dataUri; });
+        var res = await api().extractAppearanceFromImages(
+          targetKind,
+          typeof getName === "function" ? String(getName() || "") : "",
+          uris
+        );
+        var generated = res && typeof res.appearance === "string" ? res.appearance.trim() : "";
+        if (generated) {
+          if (replaceExisting || !textarea.value.trim()) {
+            textarea.value = generated;
+          } else {
+            textarea.value = textarea.value.trim() + "\n\n" + generated;
+          }
+          showToast("Aspetto compilato dalle immagini! Controlla il testo e salva quando sei pronto.");
+        }
+        statusMessage = "Analisi completata.";
+      } catch (err) {
+        statusMessage = "";
+        showToast(getErrorMessage(err));
+      } finally {
+        isAnalyzing = false;
+        state.visionProgressCallback = null;
+        renderPanel();
+        refreshAiRuntimeAndCatalog().then(function () {
+          renderAppAndMigrationInfo();
+          renderRightPanel();
+        }).catch(function () {});
+      }
+    }
+
+    function renderPanel() {
+      clearNode(panel);
+      if (!isOpen) {
+        panel.classList.add("is-hidden");
+        toggleBtn.textContent = "✨ Compila da immagini";
+        return;
+      }
+      panel.classList.remove("is-hidden");
+      toggleBtn.textContent = "Chiudi strumento immagini";
+
+      var modelReady = hasReadyVisionModel();
+      if (!modelReady) {
+        panel.appendChild(el("div", { className: "row-wrap" }, [
+          el("span", {
+            className: "pill pill-sm pill-warn",
+            text: "Serve un modello Vision locale (una tantum)"
+          }),
+          el("button", {
+            type: "button",
+            className: "btn btn-xs btn-primary",
+            disabled: isAnalyzing,
+            text: "Scarica modello Vision…",
+            onClick: function () {
+              state.modelsFilter = "vision";
+              openModelsModal();
+            }
+          })
+        ]));
+      }
+
+      var dropzone = el("div", { className: "vision-dropzone" }, [
+        el("span", {
+          className: "help-note",
+          text: "Carica o trascina da 1 a 4 immagini (volto, figura intera, abiti · PNG, JPG, WEBP)."
+        }),
+        el("button", {
+          type: "button",
+          className: "btn btn-xs btn-soft",
+          disabled: isAnalyzing || selectedImages.length >= 4,
+          text: selectedImages.length >= 4 ? "Limite 4 raggiunto" : "Scegli immagini…",
+          onClick: function () { fileInput.click(); }
+        })
+      ]);
+      dropzone.addEventListener("dragover", function (ev) {
+        ev.preventDefault();
+        dropzone.classList.add("dragover");
+      });
+      dropzone.addEventListener("dragleave", function () {
+        dropzone.classList.remove("dragover");
+      });
+      dropzone.addEventListener("drop", function (ev) {
+        ev.preventDefault();
+        dropzone.classList.remove("dragover");
+        if (ev.dataTransfer && ev.dataTransfer.files) {
+          addFiles(ev.dataTransfer.files);
+        }
+      });
+      panel.appendChild(dropzone);
+
+      if (selectedImages.length > 0) {
+        var thumbs = el("div", { className: "vision-thumbs" });
+        selectedImages.forEach(function (item, idx) {
+          var removeBtn = el("button", {
+            type: "button",
+            className: "vision-thumb-remove",
+            text: "×",
+            disabled: isAnalyzing,
+            attrs: { title: "Rimuovi immagine", "aria-label": "Rimuovi immagine" },
+            onClick: function () {
+              selectedImages.splice(idx, 1);
+              renderPanel();
+            }
+          });
+          var imgEl = doc.createElement("img");
+          imgEl.className = "vision-thumb-img";
+          imgEl.src = item.dataUri;
+          imgEl.alt = item.name;
+          thumbs.appendChild(el("div", { className: "vision-thumb-card" }, [imgEl, removeBtn]));
+        });
+        panel.appendChild(thumbs);
+      }
+
+      var replaceCb = el("input", {
+        type: "checkbox",
+        checked: replaceExisting,
+        disabled: isAnalyzing,
+        onChange: function (ev) {
+          replaceExisting = Boolean(ev.currentTarget.checked);
+        }
+      });
+      panel.appendChild(el("label", { className: "checkbox-row" }, [
+        replaceCb,
+        doc.createTextNode("Sostituisci l'eventuale testo già presente nell'aspetto")
+      ]));
+
+      if (isAnalyzing || statusMessage) {
+        var statusNodes = isAnalyzing
+          ? makeSpinnerNodes(statusMessage || "Analisi immagini in corso…")
+          : [doc.createTextNode(statusMessage)];
+        panel.appendChild(el("div", { className: "vision-status-line" }, statusNodes));
+      }
+
+      var actionChildren = [
+        el("button", {
+          type: "button",
+          className: "btn btn-sm btn-primary",
+          disabled: isAnalyzing || selectedImages.length === 0,
+          text: isAnalyzing ? "Analisi in corso…" : "Analizza e compila aspetto",
+          onClick: runExtraction
+        })
+      ];
+      if (isAnalyzing) {
+        actionChildren.push(el("button", {
+          type: "button",
+          className: "btn btn-sm btn-danger",
+          text: "Annulla analisi",
+          onClick: function () {
+            api().cancelVisionExtraction().catch(function () {});
+          }
+        }));
+      }
+      panel.appendChild(el("div", { className: "row-wrap" }, actionChildren));
+    }
+
+    state.visionPanelRefreshCallback = function () {
+      if (isOpen) {
+        renderPanel();
+      }
+    };
+
+    return el("div", { className: "field" }, [
+      el("div", { className: "field-label-row" }, [
+        el("label", { htmlFor: fieldId, text: labelText }),
+        toggleBtn
+      ]),
+      fileInput,
+      panel,
+      textarea
+    ]);
+  }
+
   function openCharacterModal(existing) {
     var ch = existing || {
       name: "", subtitle: "", appearance: "", personality: "",
@@ -3433,7 +4006,13 @@
           el("div", { className: "field" }, [el("label", { htmlFor: "fCharName", text: "Nome" }), fName]),
           el("div", { className: "field" }, [el("label", { htmlFor: "fCharSub", text: "Ruolo breve" }), fSub])
         ]));
-        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fCharApp", text: "Aspetto fisico" }), fApp]));
+        body.appendChild(createVisionAppearanceHelper({
+          targetKind: "character",
+          getName: function () { return fName.value; },
+          textarea: fApp,
+          fieldId: "fCharApp",
+          labelText: "Aspetto fisico"
+        }));
         body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fCharPers", text: "Personalità" }), fPers]));
         body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fCharSpeech", text: "Modo di parlare" }), fSpeech]));
         body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fCharBound", text: "Confini e preferenze (paletti)" }), fBound]));
@@ -3497,7 +4076,13 @@
         }));
         body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fPersName", text: "Nome del tuo personaggio" }), fName]));
         body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fPersRole", text: "Ruolo / descrizione breve" }), fRole]));
-        body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fPersApp", text: "Aspetto" }), fApp]));
+        body.appendChild(createVisionAppearanceHelper({
+          targetKind: "persona",
+          getName: function () { return fName.value; },
+          textarea: fApp,
+          fieldId: "fPersApp",
+          labelText: "Aspetto"
+        }));
         body.appendChild(el("div", { className: "field" }, [el("label", { htmlFor: "fPersNotes", text: "Note per la regia (facoltative)" }), fNotes]));
         body.appendChild(el("label", { className: "checkbox-row" }, [
           fDefault,
@@ -4435,6 +5020,7 @@
     } else {
       var canActor = m.role === "actor" || m.role === "both";
       var canDirector = m.role === "director" || m.role === "both";
+      var canVision = m.role === "vision";
 
       if (canActor) {
         if (state.activatingModelKey === m.id + ":actor" || (isActiveActor && dual.actor_status === "starting")) {
@@ -4471,6 +5057,28 @@
             disabled: Boolean(state.startingRoles.director || state.activatingModelKey),
             text: "Attiva come Regista",
             onClick: function () { handleActivateModel(m.id, "director"); }
+          }));
+        }
+      }
+      if (canVision) {
+        var visionMissingMmproj = Boolean(m.needs_mmproj && !m.mmproj_path);
+        if (visionMissingMmproj) {
+          actions.push(el("span", { className: "pill pill-sm pill-warn", text: "Manca mmproj" }));
+          actions.push(el("button", {
+            type: "button",
+            className: "btn btn-sm btn-soft",
+            text: "Scarica completo",
+            onClick: function () { handleDownloadModel(m.id); }
+          }));
+        } else if (status === "active") {
+          actions.push(el("span", { className: "pill pill-sm pill-ok", text: "✓ Selezionato per Vision" }));
+        } else {
+          actions.push(el("button", {
+            type: "button",
+            className: "btn btn-sm btn-primary",
+            disabled: Boolean(state.startingRoles.vision || state.activatingModelKey),
+            text: "Seleziona per Analisi Immagini",
+            onClick: function () { handleActivateModel(m.id, "vision"); }
           }));
         }
       }
@@ -4557,6 +5165,12 @@
           className: "chip" + (state.modelsFilter === "director" ? " active" : ""),
           text: "AI Regista (CPU + RAM)",
           onClick: function () { state.modelsFilter = "director"; renderModelsCatalogSection(); }
+        }),
+        el("button", {
+          type: "button",
+          className: "chip" + (state.modelsFilter === "vision" ? " active" : ""),
+          text: "Analisi Immagini (Vision)",
+          onClick: function () { state.modelsFilter = "vision"; renderModelsCatalogSection(); }
         })
       ]),
       el("span", {
@@ -4571,6 +5185,9 @@
     });
     var directorList = models.filter(function (m) {
       return m.role === "director" || m.role === "both";
+    });
+    var visionList = models.filter(function (m) {
+      return m.role === "vision";
     });
 
     if (state.modelsFilter === "all" || state.modelsFilter === "actor") {
@@ -4606,6 +5223,23 @@
         dirStack
       ]));
     }
+
+    if (state.modelsFilter === "all" || state.modelsFilter === "vision") {
+      var visionStack = el("div", { className: "list-stack" });
+      if (visionList.length === 0) {
+        visionStack.appendChild(el("p", { className: "help-note", text: "Nessun modello Vision nel catalogo." }));
+      } else {
+        visionList.forEach(function (m) { visionStack.appendChild(renderModelCard(m)); });
+      }
+      container.appendChild(el("div", { className: "stack-sm mt-md" }, [
+        el("h3", { className: "models-section-title", text: "Analisi Immagini (Vision) — Scheda Video su richiesta" }),
+        el("p", {
+          className: "help-note",
+          text: "Viene caricato in VRAM solo quando premi «Compila da immagini» nei Personaggi o nei Profili, poi si richiude subito liberando la scheda video."
+        }),
+        visionStack
+      ]));
+    }
   }
 
   function renderModelsImportSection() {
@@ -4631,10 +5265,12 @@
       className: "select",
       onChange: function (ev) {
         state.importForm.role = ev.currentTarget.value;
+        renderModelsImportSection();
       }
     }, [
-      el("option", { value: "actor", text: "AI Attore — GPU VRAM", selected: state.importForm.role !== "director" }),
-      el("option", { value: "director", text: "AI Regista — CPU + RAM", selected: state.importForm.role === "director" })
+      el("option", { value: "actor", text: "AI Attore — GPU VRAM", selected: state.importForm.role !== "director" && state.importForm.role !== "vision" }),
+      el("option", { value: "director", text: "AI Regista — CPU + RAM", selected: state.importForm.role === "director" }),
+      el("option", { value: "vision", text: "Analisi Immagini (Vision) — GPU VRAM", selected: state.importForm.role === "vision" })
     ]);
 
     var nameInput = el("input", {
@@ -4647,6 +5283,33 @@
     nameInput.addEventListener("input", function (ev) {
       state.importForm.displayName = ev.currentTarget.value;
     });
+
+    var mmprojField = null;
+    if (state.importForm.role === "vision") {
+      var mmprojInput = el("input", {
+        type: "text",
+        id: "importModelMmproj",
+        className: "input",
+        value: state.importForm.mmprojPath || "",
+        placeholder: "C:\\Modelli\\mmproj-model.gguf (facoltativo se nella stessa cartella)"
+      });
+      mmprojInput.addEventListener("input", function (ev) {
+        state.importForm.mmprojPath = ev.currentTarget.value;
+      });
+      mmprojField = el("div", { className: "field" }, [
+        el("label", { htmlFor: "importModelMmproj", text: "Modulo visivo mmproj (.gguf)" }),
+        el("div", { className: "import-path-row" }, [
+          mmprojInput,
+          el("button", {
+            type: "button",
+            id: "btnBrowseMmprojGguf",
+            className: "btn btn-sm",
+            text: "Scegli mmproj .gguf…",
+            onClick: function () { handleBrowseGgufFile("mmprojPath"); }
+          })
+        ])
+      ]);
+    }
 
     container.appendChild(el("section", { className: "panel-card" }, [
       el("div", { className: "panel-heading" }, [
@@ -4665,10 +5328,11 @@
             id: "btnBrowseGguf",
             className: "btn btn-sm",
             text: "Scegli file .gguf dal PC…",
-            onClick: handleBrowseGgufFile
+            onClick: function () { handleBrowseGgufFile("filePath"); }
           })
         ])
       ]),
+      mmprojField,
       el("div", { className: "two-col-form" }, [
         el("div", { className: "field" }, [
           el("label", { htmlFor: "importModelRole", text: "Ruolo del modello" }),
@@ -4815,7 +5479,9 @@
     if (state.startingRoles[role] || state.activatingModelKey) {
       return;
     }
-    var roleLabel = role === "director" ? "AI Regista (RAM)" : "AI Attore (GPU VRAM)";
+    var roleLabel = role === "director"
+      ? "AI Regista (RAM)"
+      : (role === "vision" ? "Modello Vision (VRAM su richiesta)" : "AI Attore (GPU VRAM)");
     state.startingRoles[role] = true;
     state.activatingModelKey = modelId + ":" + role;
     renderAll();
@@ -4879,7 +5545,8 @@
     }
   }
 
-  async function handleBrowseGgufFile() {
+  async function handleBrowseGgufFile(targetField) {
+    var fieldKey = targetField === "mmprojPath" ? "mmprojPath" : "filePath";
     try {
       var selected = await api().browseGgufFile();
       var chosenPath = null;
@@ -4889,7 +5556,7 @@
         chosenPath = selected.trim();
       }
       if (chosenPath) {
-        state.importForm.filePath = chosenPath;
+        state.importForm[fieldKey] = chosenPath;
         renderModelsImportSection();
       } else if (!api().isTauriRuntime()) {
         showToast("Selettore file nativo disponibile in AI-Chara-Play.exe (puoi scrivere il percorso .gguf a mano).");
@@ -4909,9 +5576,11 @@
       var imported = await api().importLocalModel(
         filePath,
         state.importForm.role || "actor",
-        String(state.importForm.displayName || "").trim() || null
+        String(state.importForm.displayName || "").trim() || null,
+        state.importForm.role === "vision" ? (String(state.importForm.mmprojPath || "").trim() || null) : null
       );
       state.importForm.filePath = "";
+      state.importForm.mmprojPath = "";
       state.importForm.displayName = "";
       await refreshAiRuntimeAndCatalog();
       renderModelsCatalogSection();
@@ -5398,7 +6067,7 @@
     clearNode(body);
 
     var uState = state.updateState;
-    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.1.0");
+    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.2.0-alpha.3");
     var upd = uState.updatesInfo || {
       app_name: "AI Chara-Play",
       current_version: currentVer,
@@ -5767,8 +6436,9 @@
       }
     }
     if (btn) {
+      var pairedText = sessions === 1 ? "1 abbinato" : sessions + " abbinati";
       btn.title = enabled
-        ? "Wi-Fi locale attivo su porta " + lan.active_port + " (" + sessions + " collegati)"
+        ? "Wi-Fi locale attivo su porta " + lan.active_port + " (" + pairedText + ")"
         : "Collega Smartphone Android 15+ sulla rete Wi-Fi locale (QR + PIN)";
     }
   }
@@ -5812,7 +6482,29 @@
       updateLanTopbarButton();
       showToast(nextEnabled
         ? "Collegamento Wi-Fi locale attivato su porta " + state.lanStatus.active_port + "."
-        : "Collegamento Wi-Fi locale spento.");
+        : "Collegamento Wi-Fi locale spento (gli smartphone abbinati restano salvati).");
+    } catch (err) {
+      state.lanErrorMsg = getErrorMessage(err);
+      showToast(state.lanErrorMsg);
+    } finally {
+      state.lanBusy = false;
+      renderLanModalBody();
+    }
+  }
+
+  async function handleToggleLanAutoStart(nextAutoStart) {
+    if (!api() || state.lanBusy || typeof api().setLanAutoStart !== "function") {
+      return;
+    }
+    state.lanBusy = true;
+    state.lanErrorMsg = "";
+    renderLanModalBody();
+    try {
+      state.lanStatus = await api().setLanAutoStart(Boolean(nextAutoStart));
+      updateLanTopbarButton();
+      showToast(nextAutoStart
+        ? "Il collegamento Wi-Fi si attiverà automaticamente all'apertura del PC."
+        : "Avvio automatico del collegamento Wi-Fi disattivato.");
     } catch (err) {
       state.lanErrorMsg = getErrorMessage(err);
       showToast(state.lanErrorMsg);
@@ -5870,7 +6562,7 @@
         state.lanCustomPinDraft = "";
       }
       updateLanTopbarButton();
-      showToast("PIN aggiornato: le vecchie sessioni smartphone sono state scollegate.");
+      showToast("PIN aggiornato per nuovi abbinamenti (gli smartphone già abbinati restano collegati).");
     } catch (err) {
       state.lanErrorMsg = getErrorMessage(err);
       showToast(state.lanErrorMsg);
@@ -5894,11 +6586,14 @@
     }
 
     var isOn = Boolean(lan.enabled && lan.running);
+    var pairedCount = Number(lan.active_sessions || 0);
+    var pairedLabel = pairedCount === 1 ? "1 smartphone abbinato" : pairedCount + " smartphone abbinati";
+    var savedLabel = pairedCount === 1 ? "1 smartphone salvato" : pairedCount + " smartphone salvati";
     setText(
       "lanFooterSummary",
       isOn
-        ? "Attivo su " + lan.lan_url + " · " + (lan.active_sessions || 0) + " smartphone collegati"
-        : "Collegamento Wi-Fi spento (nessuna porta aperta)"
+        ? "Attivo su " + lan.lan_url + " · " + pairedLabel
+        : "Collegamento Wi-Fi spento · " + savedLabel
     );
 
     if (state.lanErrorMsg || lan.last_error) {
@@ -5922,8 +6617,8 @@
         el("p", {
           className: "help-note",
           text: isOn
-            ? "Solo l'app companion Android (Android 15+) sulla tua rete Wi-Fi privata può collegarsi con QR + PIN."
-            : "All'avvio del PC il collegamento è sempre spento. Attivalo solo quando vuoi usare AI Chara-Play dal telefono."
+            ? "Solo l'app companion Android (Android 15+) sulla tua rete Wi-Fi privata può collegarsi. Gli smartphone abbinati restano salvati anche dopo il riavvio."
+            : "Nessuna porta di rete aperta al momento. Gli smartphone già abbinati restano salvati e si ricollegheranno appena riattivi il collegamento."
         })
       ]),
       el("button", {
@@ -5936,6 +6631,38 @@
           handleToggleLanEnabled(!isOn);
         }
       })
+    ]));
+
+    // 1b. Avvio automatico collegamento Wi-Fi all'apertura del PC
+    var autoStartSwitch = el("input", {
+      type: "checkbox",
+      id: "switchLanAutoStart",
+      disabled: state.lanBusy
+    });
+    autoStartSwitch.checked = Boolean(lan.auto_start);
+    autoStartSwitch.addEventListener("change", function () {
+      handleToggleLanAutoStart(autoStartSwitch.checked);
+    });
+    body.appendChild(el("section", { className: "panel-card" }, [
+      el("div", { className: "switch-row" }, [
+        el("div", { className: "switch-meta" }, [
+          el("label", {
+            htmlFor: "switchLanAutoStart",
+            className: "switch-label",
+            text: "Avvia collegamento Wi-Fi all'apertura del PC"
+          }),
+          el("span", {
+            className: "switch-state-text",
+            text: lan.auto_start
+              ? "Attivo — all'avvio di AI Chara-Play il telefono si ricollega da solo sulla Wi-Fi di casa"
+              : "Spento — accendi il collegamento manualmente quando vuoi usare lo smartphone"
+          })
+        ]),
+        el("label", { className: "switch switch-compact" }, [
+          autoStartSwitch,
+          el("span", { className: "switch-track" })
+        ])
+      ])
     ]));
 
     // 2. Scelta Porta Automatica / Porta Manuale + Scheda di rete
@@ -6123,11 +6850,11 @@
       ])
     ]));
 
-    // 4. Dispositivi collegati
+    // 4. Dispositivi abbinati (salvati in locale nel PC)
     var devices = Array.isArray(lan.active_devices) ? lan.active_devices : [];
     var devChildren = [
       el("div", { className: "panel-heading" }, [
-        el("h3", { className: "panel-title", text: "Smartphone collegati (" + devices.length + ")" }),
+        el("h3", { className: "panel-title", text: "Smartphone abbinati (" + devices.length + ")" }),
         devices.length > 0
           ? el("button", {
               type: "button",
@@ -6135,10 +6862,23 @@
               disabled: state.lanBusy,
               text: "Disconnetti tutti",
               onClick: async function () {
-                state.lanStatus = await api().disconnectAllLanDevices();
-                updateLanTopbarButton();
+                if (state.lanBusy) {
+                  return;
+                }
+                state.lanBusy = true;
+                state.lanErrorMsg = "";
                 renderLanModalBody();
-                showToast("Tutti gli smartphone sono stati scollegati.");
+                try {
+                  state.lanStatus = await api().disconnectAllLanDevices();
+                  updateLanTopbarButton();
+                  showToast("Tutti gli smartphone abbinati sono stati rimossi.");
+                } catch (err) {
+                  state.lanErrorMsg = getErrorMessage(err);
+                  showToast(state.lanErrorMsg);
+                } finally {
+                  state.lanBusy = false;
+                  renderLanModalBody();
+                }
               }
             })
           : null
@@ -6148,7 +6888,7 @@
     if (devices.length === 0) {
       devChildren.push(el("p", {
         className: "help-note",
-        text: "Nessuno smartphone collegato in questo momento."
+        text: "Nessuno smartphone abbinato al momento. Una volta collegato con QR + PIN, verrà ricordato anche dopo la chiusura del PC."
       }));
     } else {
       var devList = el("div", { className: "list-stack" });
@@ -6164,10 +6904,23 @@
             disabled: state.lanBusy,
             text: "Disconnetti",
             onClick: async function () {
-              state.lanStatus = await api().disconnectLanDevice(dev.id);
-              updateLanTopbarButton();
+              if (state.lanBusy) {
+                return;
+              }
+              state.lanBusy = true;
+              state.lanErrorMsg = "";
               renderLanModalBody();
-              showToast("Smartphone scollegato.");
+              try {
+                state.lanStatus = await api().disconnectLanDevice(dev.id);
+                updateLanTopbarButton();
+                showToast("Smartphone scollegato.");
+              } catch (err) {
+                state.lanErrorMsg = getErrorMessage(err);
+                showToast(state.lanErrorMsg);
+              } finally {
+                state.lanBusy = false;
+                renderLanModalBody();
+              }
             }
           })
         ]));
@@ -6245,6 +6998,9 @@
           renderAppAndMigrationInfo();
           if (isModalOpen("modalModels")) {
             renderModelsCatalogSection();
+          }
+          if (typeof state.visionPanelRefreshCallback === "function") {
+            state.visionPanelRefreshCallback();
           }
         }).catch(function () {});
         if (st === "completed" || st === "installed") {
@@ -6341,6 +7097,12 @@
       }
       if (st === "ready") {
         showToast(payload.message || "Aggiornamento scaricato e verificato (SHA-256).");
+      }
+    });
+
+    await api().onEvent("vision_extraction_progress", function (payload) {
+      if (typeof state.visionProgressCallback === "function") {
+        state.visionProgressCallback(payload);
       }
     });
 
@@ -6527,6 +7289,25 @@
 
       if (evType === "director_status") {
         state.directorStreamStatus = payload.status || null;
+        if (payload.status === "event_planning") {
+          setText("directorLiveLabel", "Regista (RAM): sta ideando un evento dal Lorebook…");
+          return;
+        }
+        if (payload.status === "event_triggered") {
+          var evTitle = payload.lore_event_title || "Lorebook";
+          var evCliche = payload.lore_event_cliche || "";
+          var evSummary = payload.lore_event_summary || "";
+          state.lastLoreEvent = {
+            storyId: storyId,
+            title: evTitle,
+            cliche: evCliche,
+            summary: evSummary
+          };
+          state.directorStreamStatus = "ready";
+          renderCenterStage();
+          showToast("✦ Evento Regia (" + evTitle + (evCliche ? " · " + evCliche : "") + ")");
+          return;
+        }
         if (payload.status === "checking") {
           setText("directorLiveLabel", "Regista (RAM): verifica coerenza scena…");
           return;
@@ -6973,6 +7754,13 @@
       });
     }
 
+    var btnTriggerLoreEvent = byId("btnTriggerLoreEvent");
+    if (btnTriggerLoreEvent) {
+      btnTriggerLoreEvent.addEventListener("click", function () {
+        handleTriggerLoreEvent();
+      });
+    }
+
     var userPersonaSelect = byId("userPersonaSelect");
     if (userPersonaSelect) {
       userPersonaSelect.addEventListener("change", function (ev) {
@@ -7041,7 +7829,11 @@
     for (var b = 0; b < backdrops.length; b += 1) {
       backdrops[b].addEventListener("click", function (ev) {
         if (ev.target === ev.currentTarget) {
-          ev.currentTarget.classList.remove("open");
+          if (ev.currentTarget.id) {
+            closeModal(ev.currentTarget.id);
+          } else {
+            ev.currentTarget.classList.remove("open");
+          }
         }
       });
     }

@@ -22,6 +22,7 @@ pub enum HubEvent {
     StoriesChanged { reason: String },
     AiStatus(DualAiInfo),
     SessionRevoked { device_id: Option<String>, reason: String },
+    ServerPaused { reason: String },
 }
 
 /// Bus eventi condiviso in tempo reale tra finestra Desktop Tauri e stream SSE verso Android.
@@ -100,6 +101,12 @@ impl SharedEventHub {
     pub fn emit_session_revoked(&self, device_id: Option<String>, reason: &str) {
         let _ = self.tx.send(HubEvent::SessionRevoked {
             device_id,
+            reason: reason.to_string(),
+        });
+    }
+
+    pub fn emit_server_paused(&self, reason: &str) {
+        let _ = self.tx.send(HubEvent::ServerPaused {
             reason: reason.to_string(),
         });
     }

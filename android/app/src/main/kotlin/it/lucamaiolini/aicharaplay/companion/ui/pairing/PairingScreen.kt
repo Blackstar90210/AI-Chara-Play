@@ -28,8 +28,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,6 +79,8 @@ fun PairingScreen(
     onQrScanned: (String) -> Unit,
     onCheckPing: () -> Unit,
     onPair: () -> Unit,
+    onReconnectSaved: () -> Unit = {},
+    onForgetSaved: () -> Unit = {},
     onUseEmulatorPreset: () -> Unit
 ) {
     var showScanner by remember { mutableStateOf(false) }
@@ -118,6 +122,96 @@ fun PairingScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            // Riquadro riconnessione rapida quando esiste già un PC abbinato salvato
+            val savedSession = state.session
+            if (savedSession != null) {
+                SalottoPanelCard(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "PC già abbinato",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "${savedSession.host}:${savedSession.port}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = if (state.isBootstrapping) {
+                                "Riconnessione automatica al PC in corso…"
+                            } else {
+                                state.savedReconnectError
+                                    ?: "Il collegamento con il tuo PC è salvato. Assicurati che AI Chara-Play e il collegamento Wi-Fi siano accesi sul PC, poi tocca Riconnetti."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (!state.isBootstrapping && state.savedReconnectError != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = onReconnectSaved,
+                                enabled = !state.isBootstrapping && !state.isConnecting,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                            ) {
+                                if (state.isBootstrapping) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Riconnetti subito")
+                                }
+                            }
+                            TextButton(
+                                onClick = onForgetSaved,
+                                enabled = !state.isBootstrapping && !state.isConnecting,
+                                shape = MaterialTheme.shapes.small
+                            ) {
+                                Text("Dimentica PC")
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Oppure esegui un nuovo abbinamento (se è cambiato l'indirizzo IP del PC):",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             // Step 1: QR Code o indirizzo Wi-Fi locale
             SalottoPanelCard(
                 modifier = Modifier
@@ -149,7 +243,7 @@ fun PairingScreen(
                             .fillMaxWidth()
                             .height(44.dp),
                         shape = MaterialTheme.shapes.small,
-                        enabled = !state.isConnecting
+                        enabled = !state.isConnecting && !state.isBootstrapping
                     ) {
                         Icon(Icons.Rounded.QrCodeScanner, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
@@ -188,7 +282,7 @@ fun PairingScreen(
                     ) {
                         OutlinedButton(
                             onClick = onCheckPing,
-                            enabled = !state.isConnecting && state.endpointText.isNotBlank(),
+                            enabled = !state.isConnecting && !state.isBootstrapping && state.endpointText.isNotBlank(),
                             shape = MaterialTheme.shapes.small,
                             border = BorderStroke(1.dp, salottoBorderMedium()),
                             modifier = Modifier.weight(1f)
@@ -198,7 +292,7 @@ fun PairingScreen(
                         if (state.isEmulatorHost) {
                             TextButton(
                                 onClick = onUseEmulatorPreset,
-                                enabled = !state.isConnecting,
+                                enabled = !state.isConnecting && !state.isBootstrapping,
                                 shape = MaterialTheme.shapes.small
                             ) {
                                 Text("Emulatore 10.0.2.2")
@@ -319,7 +413,7 @@ fun PairingScreen(
                             .fillMaxWidth()
                             .height(48.dp)
                     ) {
-                        if (state.isConnecting || state.isBootstrapping) {
+                        if (state.isConnecting) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,

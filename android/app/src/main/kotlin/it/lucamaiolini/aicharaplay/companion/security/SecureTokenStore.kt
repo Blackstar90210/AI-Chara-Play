@@ -87,7 +87,7 @@ class SecureTokenStore(context: Context) {
         val port = lines[1].toIntOrNull() ?: return null
         val token = lines[2].trim()
         val deviceId = lines[3].trim()
-        if (!PrivateLanPolicy.isPrivateLanHost(host) || token.isEmpty()) return null
+        if (!PrivateLanPolicy.isPrivateLanHost(host) || port !in 1024..65535 || token.isEmpty()) return null
         return SavedLanSession(host, port, token, deviceId)
     }
 

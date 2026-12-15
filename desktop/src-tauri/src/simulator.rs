@@ -467,6 +467,171 @@ pub fn regenerate_simulated_variant(
     })
 }
 
+pub fn trigger_simulated_lore_event(
+    db: &DatabaseManager,
+    story_id: &str,
+    target_character_id: Option<&str>,
+    recent_lore_ids: &[String],
+) -> Result<(Story, Message, crate::prompt_builder::LoreEventDirective), String> {
+    db.with_conn(|conn| {
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Errore transazione evento Lorebook simulato: {e}"))?;
+
+        let story = get_story_by_id_conn(&tx, story_id)?
+            .ok_or_else(|| "Storia non trovata.".to_string())?;
+
+        let candidates = crate::prompt_builder::select_lorebook_for_director_events(
+            &story.lorebook,
+            recent_lore_ids,
+            10,
+        );
+        let chosen = candidates.first().cloned().ok_or_else(|| {
+            "Aggiungi o attiva almeno una voce nel Lorebook di questa storia prima di lanciare un evento."
+                .to_string()
+        })?;
+
+        let speaker = pick_speaker_conn(&tx, &story, target_character_id)?;
+        let (cliche, directive, reply_text) =
+            build_simulated_lore_event_reply(&story, &speaker, &chosen);
+
+        let max_pos: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(position), -1) FROM messages WHERE story_id = ?1",
+                params![story_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("Errore lettura posizione messaggi: {e}"))?;
+
+        let msg_id = new_id("msg");
+        let hhmm = local_hhmm();
+        let variants_json = serde_json::to_string(&vec![reply_text])
+            .map_err(|e| format!("Errore serializzazione evento simulato: {e}"))?;
+
+        tx.execute(
+            "INSERT INTO messages(id, story_id, position, role, speaker_id, speaker_name, avatar_initials, avatar_accent, active_variant, variants_json, timestamp_label)
+             VALUES (?1, ?2, ?3, 'assistant', ?4, ?5, ?6, ?7, 0, ?8, ?9)",
+            params![
+                msg_id,
+                story_id,
+                max_pos + 1,
+                speaker.id,
+                speaker.name,
+                speaker.avatar_initials,
+                speaker.avatar_accent,
+                variants_json,
+                hhmm
+            ],
+        )
+        .map_err(|e| format!("Impossibile salvare l'evento Lorebook simulato: {e}"))?;
+
+        tx.execute(
+            "UPDATE stories SET updated_at = ?1 WHERE id = ?2",
+            params![utc_now_iso(), story_id],
+        )
+        .map_err(|e| format!("Errore aggiornamento data storia: {e}"))?;
+
+        let updated_story = get_story_by_id_conn(&tx, story_id)?
+            .ok_or_else(|| "Storia non trovata dopo evento simulato.".to_string())?;
+        let inserted_msg = get_message_by_id_conn(&tx, story_id, &msg_id)?
+            .ok_or_else(|| "Messaggio evento appena inserito non trovato.".to_string())?;
+
+        tx.commit()
+            .map_err(|e| format!("Errore commit evento Lorebook simulato: {e}"))?;
+
+        let ev = crate::prompt_builder::LoreEventDirective {
+            lore_id: chosen.id,
+            lore_title: if chosen.title.trim().is_empty() {
+                "Voce Lorebook".to_string()
+            } else {
+                chosen.title.trim().to_string()
+            },
+            cliche,
+            directive,
+        };
+        Ok((updated_story, inserted_msg, ev))
+    })
+}
+
+fn build_simulated_lore_event_reply(
+    story: &Story,
+    speaker: &Character,
+    entry: &crate::db::LorebookEntry,
+) -> (String, String, String) {
+    let title = if entry.title.trim().is_empty() {
+        "un dettaglio dimenticato"
+    } else {
+        entry.title.trim()
+    };
+    let (snippet, truncated) = truncate_chars(entry.content.trim(), 95);
+    let ellipsis = if truncated { "…" } else { "" };
+    let detail_clause = if snippet.is_empty() {
+        String::new()
+    } else {
+        format!(": {snippet}{ellipsis}")
+    };
+    let detail_sentence = if snippet.is_empty() {
+        String::new()
+    } else {
+        format!("{snippet}{ellipsis} ")
+    };
+
+    let (cliche, scene_beat) = match story.settings.literary_style.as_str() {
+        "noir" => (
+            "Il segreto che affiora",
+            format!(
+                "*Un dettaglio legato a «{title}» catturò all'improvviso l'attenzione di {}, spezzando la calma apparente della stanza.* «Aspetta… guarda lì. Non è una coincidenza{detail_clause}.» *{} abbassò appena la voce, lasciando a te decidere come reagire a quella pista inattesa.*",
+                speaker.name, speaker.name
+            ),
+        ),
+        "fantasy_epico" => (
+            "La pistola di Čechov",
+            format!(
+                "*Un fremito sottile percorse l'aria proprio mentre l'eco di «{title}» tornava a farsi presente sulla scena.* «I segni non mentono mai,» *mormorò {} con sguardo vigile.* «{detail_sentence}Dobbiamo decidere ora come muoverci.»",
+                speaker.name
+            ),
+        ),
+        "intimista" => (
+            "Interruzione sul momento più teso",
+            format!(
+                "*Un piccolo imprevisto legato a «{title}» spezzò il silenzio, attirando lo sguardo di {} proprio nell'istante più delicato.* «Guarda cos'è appena saltato fuori{detail_clause}…» *{} esitò un attimo, lasciando a te la prossima parola.*",
+                speaker.name, speaker.name
+            ),
+        ),
+        "contemporaneo" => (
+            "Imprevisto improvviso",
+            format!(
+                "*All'improvviso qualcosa legato a «{title}» cambiò il ritmo del momento, facendo voltare {} di scatto.* «Non ci credo, proprio adesso{detail_clause}…» *{} si fermò a osservarti in attesa della tua mossa.*",
+                speaker.name, speaker.name
+            ),
+        ),
+        "classico" => (
+            "Arrivo inatteso",
+            format!(
+                "*Un imprevisto legato a «{title}» interruppe l'equilibrio della conversazione, inducendo {} a sollevare lo sguardo con composta sorpresa.* «Sembra che questa serata abbia ancora qualcosa in serbo{detail_clause}.» *Attese in silenzio la tua risposta.*",
+                speaker.name
+            ),
+        ),
+        "personalizzato" => (
+            "Colpo di scena",
+            format!(
+                "*Un dettaglio legato a «{title}» irruppe nella scena seguendo il tono personale della storia, attirando subito lo sguardo di {}.* «Sembra che sia tornato in gioco proprio adesso{detail_clause}.» *{} rimase in attesa della tua prossima mossa.*",
+                speaker.name, speaker.name
+            ),
+        ),
+        _ => (
+            "La pistola di Čechov",
+            format!(
+                "*Nelle ombre della stanza riaffiorò un dettaglio inatteso legato a «{title}», e {} si irrigidì per un breve istante.* «Non credevo sarebbe tornato in gioco proprio stanotte{detail_clause}.» *{} rimase fermo in attesa di vedere che cosa avresti deciso di fare.*",
+                speaker.name, speaker.name
+            ),
+        ),
+    };
+
+    let directive = format!("Riaffiora in scena «{title}» ({cliche}).");
+    (cliche.to_string(), directive, scene_beat)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -680,5 +845,65 @@ mod tests {
         assert!(!last_only_reply.contains("quel cassetto"));
         assert!(!last_only_reply.contains("un breve silenzio"));
         assert_eq!(after_only_thought.memory.summary, summary_before);
+    }
+
+    #[test]
+    fn trigger_simulated_lore_event_uses_enabled_entries_rotates_and_rejects_empty_lorebook() {
+        use crate::db::{StoryCreateInput, StorySettingsPatch};
+
+        let db = seeded_db();
+        // story_venezia_01 ha voci Lorebook abilitate nel seed
+        let (st1, msg1, ev1) = trigger_simulated_lore_event(&db, "story_venezia_01", None, &[])
+            .expect("first lore event");
+        assert_eq!(msg1.role, "assistant");
+        assert!(msg1.variants[0].contains(&ev1.lore_title));
+        assert!(!ev1.cliche.is_empty());
+
+        // Passando l'id precedente in recent_lore_ids deve ruotare su un'altra voce del Lorebook
+        let (st2, _msg2, ev2) = trigger_simulated_lore_event(
+            &db,
+            "story_venezia_01",
+            None,
+            std::slice::from_ref(&ev1.lore_id),
+        )
+        .expect("second rotated lore event");
+        assert_eq!(st2.messages.len(), st1.messages.len() + 1);
+        assert_ne!(ev2.lore_id, ev1.lore_id);
+
+        // Impostazioni lore_events_enabled & lore_events_frequency persistono e validano i valori
+        let patched = db
+            .update_story_settings(
+                "story_venezia_01",
+                StorySettingsPatch {
+                    lore_events_enabled: Some(false),
+                    lore_events_frequency: Some("high".to_string()),
+                    ..Default::default()
+                },
+            )
+            .expect("patch lore events settings");
+        assert!(!patched.settings.lore_events_enabled);
+        assert_eq!(patched.settings.lore_events_frequency, "high");
+
+        let bad = db.update_story_settings(
+            "story_venezia_01",
+            StorySettingsPatch {
+                lore_events_frequency: Some("folle".to_string()),
+                ..Default::default()
+            },
+        );
+        assert!(bad.is_err());
+
+        // Storia senza voci Lorebook abilitate deve restituire errore chiaro
+        let empty_lore_story = db
+            .create_story(StoryCreateInput {
+                title: "Senza Lore".to_string(),
+                scenario_id: None,
+                user_persona_id: None,
+                active_character_ids: vec!["char_elena".to_string()],
+            })
+            .expect("create story without lore");
+        let err = trigger_simulated_lore_event(&db, &empty_lore_story.id, None, &[])
+            .expect_err("must reject empty lorebook");
+        assert!(err.contains("Lorebook"));
     }
 }

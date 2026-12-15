@@ -1,6 +1,6 @@
 # AI Chara-Play v2.0 — Contratto API & Architettura Nativa
 
-**Versione contratto:** `2.1.0` (Fase 5 — Server LAN `axum` + Companion Android 15 `.apk`)  
+**Versione contratto:** `2.2.0-alpha.4` (Eventi Narrativi dal Lorebook & Cliché + Abbinamento Persistente LAN + Vision Locale + Companion Android 15 `.apk`)  
 **Responsabile Backend:** Dario (`dario-motore-ai_locale`)  
 **Destinatari:** Viola (`desktop/ui/`), Divisione Android (`android/`), Pietro (QA), Maria Grazia (Sicurezza)
 
@@ -301,6 +301,7 @@ Tutti i 40 comandi delle Fasi 1–2 restano invariati e retrocompatibili (inclus
 | `start_ai_role` | `{ role: "actor" \| "director" }` | `RoleInstanceSnapshot`: `{ role, status, status_message, model_id, model_name, mem_estimated_mb, last_update_ms }` |
 | `stop_ai_role` | `{ role: "actor" \| "director" }` | `RoleInstanceSnapshot` |
 | `start_story_with_ai` | `{ storyId: string, targetCharacterId?: string \| null, useSimulation?: bool \| null }` | `ChatStartResult`: `{ story_id, message_id, speaker_id, speaker_name, variant_index, variants_total, simulated, story, message }` — utilizzabile solo quando `story.messages` è vuoto (altrimenti errore `"La storia è già iniziata: scrivi il prossimo turno o rigenera l'ultima risposta."`). Se `useSimulation: true` inserisce la sola apertura `assistant` simulata ed emette `message_start`/`token`/`message_done`; altrimenti richiede Attore `ready` (errore `ACTOR_NOT_READY: ...` se assente), usa `build_actor_prompt` con turno sintetico non salvato in DB e avvia streaming SSE reale + regia asincrona |
+| `trigger_lore_event` | `{ storyId: string, targetCharacterId?: string \| null, useSimulation?: bool \| null }` | `ChatStartResult` — chiede subito all'AI Regista di ideare un evento sfruttando una voce abilitata del Lorebook e i classici cliché calibrati sullo stile (richiede almeno 1 voce Lorebook abilitata; in modalità reale richiede Attore + Regista pronti, in *Prova simulata* genera un evento simulato). Emette `director_status` (`event_planning` → `event_triggered`) + streaming risposta dell'AI Attore |
 | `send_chat_message` | `{ storyId: string, input: { content, user_persona_id?, target_character_id?, use_simulation? } }` | `ChatStartResult`: `{ story_id, message_id, speaker_id, speaker_name, variant_index, variants_total, simulated, story, message }` — se `use_simulation: true` usa simulatore; altrimenti richiede Attore `ready`, salva turno utente + placeholder AI, avvia streaming reale + regia asincrona |
 | `regenerate_chat_variant` | `{ storyId: string, messageId: string, useSimulation?: bool }` | `ChatStartResult` — genera una nuova variante in streaming (o simulata) usando il contesto precedente al messaggio |
 | `stop_generation` | `{ storyId: string }` | `{ stopped: bool }` — interrompe immediatamente lo streaming SSE dell'Attore |
@@ -309,7 +310,7 @@ Tutti i 40 comandi delle Fasi 1–2 restano invariati e retrocompatibili (inclus
   - `event: "message_start"`: `{ story_id, event, message_id, speaker_id, speaker_name, variant_index, variants_total, is_regeneration }`
   - `event: "token"`: `{ story_id, event, message_id, delta }`
   - `event: "message_done"`: `{ story_id, event, message_id, full_text, variant_index, tokens_generated, tokens_per_sec, is_regeneration }`
-  - `event: "director_status"`: `{ story_id, event, status: "checking" \| "updating" \| "ready", memory_updated?, activated_lore_ids? }`
+  - `event: "director_status"`: `{ story_id, event, status: "checking" \| "event_planning" \| "event_triggered" \| "updating" \| "ready", memory_updated?, activated_lore_ids?, lore_event_title?, lore_event_cliche?, lore_event_summary? }`
   - `event: "error"`: `{ story_id, event, message_id?, code, message }`
 
 ---
@@ -395,10 +396,11 @@ Salva in `data/exports/<slug>.json` (`media_type`: `"application/json; charset=u
 
 Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente le API JSON/SSE per l'applicazione companion nativa Android (`.apk`, Android 15 / API 35+)** sulla rete Wi-Fi privata locale. Non espone alcuna interfaccia web HTML/PWA.
 
-### 10.1 Sicurezza di Rete & Abbinamento QR + PIN
-- **Spento di default:** all'avvio di `AI-Chara-Play.exe` il server LAN non apre alcuna porta finché l'utente non attiva l'interruttore nella modale *Collega Smartphone*.
+### 10.1 Sicurezza di Rete & Abbinamento Persistente QR + PIN
+- **Spento di default (con auto-avvio opzionale):** alla prima installazione il server LAN è spento; l'utente può attivarlo manualmente oppure abilitare l'interruttore *«Avvia collegamento Wi-Fi all'apertura del PC»* (`auto_start`, salvato in `preferences.lan_config`), sempre confinato alla rete Wi-Fi privata.
 - **Filtro IP privato obbligatorio:** sono consentite solo connessioni da reti private RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), IPv6 ULA (`fc00::/7`) e loopback (`127.0.0.1` / `::1`, usata anche dal ponte emulatore `10.0.2.2`). Qualsiasi altro indirizzo riceve `403 Forbidden` (`LAN_FORBIDDEN_ORIGIN`).
 - **Autenticazione obbligatoria su tutti gli endpoint protetti (incluso loopback):** ogni chiamata alle API dati/chat richiede `Authorization: Bearer <session_token>` ottenuto via `/api/v2/lan/pair`.
+- **Persistenza sicura dei dispositivi abbinati (`lan_paired_devices`):** gli smartphone abbinati sono salvati in SQLite memorizzando **esclusivamente salt casuale e impronta crittografica SHA-256** del token (mai token in chiaro né su disco né in RAM; verifica `subtle::ConstantTimeEq`, massimo 32 dispositivi). Nessuna scadenza automatica (`expires_in_seconds: 0`): restano abbinati tra i riavvii del PC, lo spegnimento del Wi-Fi e la rigenerazione del PIN finché non vengono revocati esplicitamente via **Disconnetti** dal PC o **Scollega** da Android.
 - **PIN a 6 cifre + Anti brute-force:** il QR Code contiene **solo** `aicp://pair?host=<LAN_IP>&port=<PORT>&v=2` (mai il PIN). Dopo **5 tentativi errati** dallo stesso IP, l'accesso viene bloccato per **60 secondi** (`429 PIN_RATE_LIMITED`).
 - **Gestione porta:** modalità selezionabile **Porta Automatica** (preferisce `8780` con fallback su porta libera `8780..8799` o OS ephemeral) oppure **Porta Manuale** (`1024..65535`).
 - **Zero segreti nei log:** PIN, hash, salt, token Bearer e trascrizioni reali non vengono mai stampati nei log.
@@ -407,13 +409,14 @@ Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente l
 
 | Comando (`invoke(...)`) | Parametri | Risposta |
 |---|---|---|
-| `get_lan_status` | nessuno | `LanStatus`: stato server, porta (`port_mode`, `manual_port`, `active_port`), interfacce di rete (`interfaces`, `selected_interface_ip`), `lan_url`, `qr_payload`, `qr_svg`, `pin_display`, `pin_mode`, `active_devices`, `active_sessions`, `last_error` |
-| `set_lan_enabled` | `{ enabled: bool }` | `LanStatus` — avvia o arresta in tempo reale il listener `axum`; alla disattivazione revoca tutte le sessioni |
+| `get_lan_status` | nessuno | `LanStatus`: stato server (`enabled`, `running`, `auto_start`), porta (`port_mode`, `manual_port`, `active_port`), interfacce di rete (`interfaces`, `selected_interface_ip`), `lan_url`, `qr_payload`, `qr_svg`, `pin_display`, `pin_mode`, `active_devices`, `active_sessions`, `last_error` |
+| `set_lan_enabled` | `{ enabled: bool }` | `LanStatus` — avvia o mette in pausa in tempo reale il listener `axum`; alla disattivazione invia `server_paused` preservando gli smartphone abbinati |
+| `set_lan_auto_start` | `{ enabled: bool }` | `LanStatus` — salva in SQLite (`lan_config.auto_start`) l'avvio automatico del server Wi-Fi all'apertura del PC |
 | `set_lan_port_config` | `{ portMode: "auto" \| "manual", manualPort?: number }` | `LanStatus` — salva preferenza porta su SQLite e riavvia il server LAN se acceso |
 | `set_lan_interface` | `{ ip: string }` | `LanStatus` — seleziona l'indirizzo IP LAN esposto nel QR Code (utile con più schede/VPN) |
-| `regenerate_lan_pin` | `{ customPin?: string \| null }` | `LanStatus` — rigenera PIN casuale o imposta PIN a 6 cifre personalizzato revocando le sessioni esistenti |
-| `disconnect_lan_device` | `{ deviceId: string }` | `LanStatus` — revoca immediatamente il token del singolo dispositivo connesso |
-| `disconnect_all_lan_devices` | nessuno | `LanStatus` — revoca tutti i dispositivi connessi |
+| `regenerate_lan_pin` | `{ customPin?: string \| null }` | `LanStatus` — rigenera PIN casuale o imposta PIN a 6 cifre personalizzato per nuovi abbinamenti mantenendo collegati gli smartphone già abbinati |
+| `disconnect_lan_device` | `{ deviceId: string }` | `LanStatus` — revoca immediatamente il token del singolo dispositivo (RAM + SQLite) ed emette `session_revoked` |
+| `disconnect_all_lan_devices` | nessuno | `LanStatus` — revoca tutti i dispositivi abbinati (RAM + SQLite) ed emette `session_revoked` |
 
 - **Evento Tauri `"lan_state_changed"`:** emesso ad ogni cambio stato server, pairing, disconnessione o aggiornamento sessioni (`LanStatus`).
 - **Evento Tauri `"stories_changed"`:** `{ story_id?: string, reason: string }` — notifica la UI desktop quando una storia/messaggio/impostazione viene creata o modificata dall'app Android (e alimenta anche il canale SSE verso Android quando le modifiche arrivano dal Desktop).
@@ -423,7 +426,7 @@ Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente l
 #### Endpoint di abbinamento (senza Bearer token, solo IP privato + server acceso)
 - `GET /` → `404 Not Found` JSON `{"error":"ANDROID_COMPANION_ONLY","message":"..."}` (nessuna UI web).
 - `GET /api/v2/lan/ping` → `{ app_name, version, protocol: "aicp-lan-v2", min_android_sdk: 35, requires_pin: true, pin_mode }`.
-- `POST /api/v2/lan/pair` (`{ pin, device_name?, android_sdk? }`) → `200 OK` `{ session_token, device_id, expires_in_seconds: 43200, server_version, app_name }` | `401 PIN_REQUIRED` | `429 PIN_RATE_LIMITED`.
+- `POST /api/v2/lan/pair` (`{ pin, device_name?, android_sdk? }`) → `200 OK` `{ session_token, device_id, expires_in_seconds: 0, server_version, app_name }` | `401 PIN_REQUIRED` | `429 PIN_RATE_LIMITED`.
 
 #### Endpoint protetti (`Authorization: Bearer <session_token>`)
 - `POST /api/v2/lan/logout` → revoca la sessione corrente.
@@ -436,6 +439,7 @@ Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente l
 - `PATCH /api/v2/lan/stories/{id}/settings` (`StorySettingsPatch`) → `Story`.
 - `DELETE /api/v2/lan/stories/{id}` → `DeleteResult`.
 - `POST /api/v2/lan/stories/{id}/start` (`{ target_character_id?, use_simulation? }`) → `ChatStartResult`.
+- `POST /api/v2/lan/stories/{id}/lore-event` (`{ target_character_id?, use_simulation? }`) → `ChatStartResult` (forza un evento dal Lorebook con l'AI Regista o simulatore).
 - `POST /api/v2/lan/stories/{id}/messages` (`SendMessageInput`) → `ChatStartResult`.
 - `POST /api/v2/lan/stories/{id}/messages/{msg_id}/regenerate` (`{ use_simulation? }`) → `ChatStartResult`.
 - `PATCH /api/v2/lan/stories/{id}/messages/{msg_id}` (`{ content }`) → `Message`.
@@ -452,5 +456,19 @@ Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente l
   - `event: story_updated` (`{ story_id, reason }`)
   - `event: stories_changed` (`{ reason }`)
   - `event: ai_status` (`DualAiInfo`)
-  - `event: session_revoked` (`{ reason }`)
+  - `event: session_revoked` (`{ reason }`) — revoca esplicita del dispositivo (Android cancella il token salvato)
+  - `event: server_paused` (`{ reason }`) — chiusura/pausa del collegamento PC (Android chiude lo stream SSE ma conserva il collegamento salvato)
   - `event: ping` (`{ ts }`, heartbeat periodico ogni 15s)
+
+---
+
+## 11. Analisi Immagini Locale in VRAM (`v2.2.0-alpha.1`)
+
+- **Ruolo modello `"vision"` (`CatalogModelSpec` / `InstalledModel`):** affianca al file `.gguf` principale il modulo visivo `mmproj_path` (`--mmproj`), eseguito su richiesta via `llama-server.exe` CUDA (`127.0.0.1:8773`, `--n-gpu-layers 999 --flash-attn auto --jinja --ctx-size 8192`) e arrestato subito dopo l'analisi.
+- **Passaggio sicuro VRAM:** se l'AI Attore (`8771`) è attiva in VRAM durante la richiesta, viene messa in pausa temporaneamente e riavviata automaticamente al termine dell'analisi (o su annullamento).
+- **Comandi Tauri (`desktop/src-tauri/`):**
+  - `extract_appearance_from_images({ targetKind: "character" | "persona", targetName: string, images: string[] })` → `{ appearance: string }` (accetta `1..=4` data URI `PNG`/`JPEG`/`WEBP` validati su header MIME, base64 rigoroso e magic bytes, max `4 MB` ciascuno / `12 MB` totali).
+  - `cancel_vision_extraction()` → `{ stopped: bool }`.
+  - `import_local_model({ filePath, role, displayName?, mmprojPath? })` → supporta anche `role: "vision"` con rilevamento automatico o selezione manuale del file `mmproj*.gguf`.
+  - `activate_model({ modelId, role: "vision" })` → seleziona il modello Vision attivo per le analisi su richiesta senza lasciarlo residente in VRAM.
+- **Evento Tauri `"vision_extraction_progress"`:** `{ stage, message }` (`pausing_actor`, `starting_vision`, `analyzing`, `restoring_actor`).

@@ -110,6 +110,8 @@ private fun CompanionAppRoot(
                     onQrScanned = viewModel::applyQrScanned,
                     onCheckPing = viewModel::checkServerPing,
                     onPair = viewModel::pairWithPin,
+                    onReconnectSaved = viewModel::reconnectSavedSession,
+                    onForgetSaved = viewModel::disconnectFromPc,
                     onUseEmulatorPreset = viewModel::applyEmulatorPreset
                 )
 
@@ -126,6 +128,7 @@ private fun CompanionAppRoot(
                     onBack = viewModel::backToStories,
                     onToggleExplicit = viewModel::toggleExplicitMode,
                     onStartWithAi = viewModel::startStoryWithAi,
+                    onTriggerLoreEvent = viewModel::triggerLoreEvent,
                     onSendMessage = viewModel::sendMessage,
                     onStopGeneration = viewModel::stopGeneration,
                     onRegenerateVariant = viewModel::regenerateVariant,

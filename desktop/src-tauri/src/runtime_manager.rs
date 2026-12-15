@@ -127,7 +127,11 @@ fn bytes_to_mb_tenths(bytes: u64) -> f64 {
 /// Cerca il binario `llama-server.exe` in `runtime/cuda/` (actor) o `runtime/cpu/` (director)
 /// con fallback su `runtime/llama-server.exe`.
 pub fn find_llama_server_binary(runtime_dir: &Path, role: &str) -> Option<PathBuf> {
-    let subfolder = if role == "actor" { "cuda" } else { "cpu" };
+    let subfolder = if role == "actor" || role == "vision" {
+        "cuda"
+    } else {
+        "cpu"
+    };
     let exe_names = ["llama-server.exe", "llama-server"];
 
     for name in exe_names {

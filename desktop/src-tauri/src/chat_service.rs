@@ -39,7 +39,88 @@ pub fn make_chat_event(story_id: &str, event_name: &str) -> ChatStreamEvent {
         code: None,
         message: None,
         is_regeneration: None,
+        lore_event_title: None,
+        lore_event_cliche: None,
+        lore_event_summary: None,
     }
+}
+
+fn sanitize_ui_single_line(raw: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut last_was_space = true;
+    for ch in raw.trim().chars().take(max_chars) {
+        if ch.is_control() || ch.is_whitespace() {
+            if !last_was_space {
+                out.push(' ');
+                last_was_space = true;
+            }
+        } else {
+            out.push(ch);
+            last_was_space = false;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+fn build_fallback_lore_event(
+    story: &Story,
+    recent_lore_ids: &[String],
+) -> Option<prompt_builder::LoreEventDirective> {
+    let candidates = prompt_builder::select_lorebook_for_director_events(
+        &story.lorebook,
+        recent_lore_ids,
+        10,
+    );
+    let entry = candidates.first()?;
+    let raw_title = sanitize_ui_single_line(&entry.title, 100);
+    let title = if raw_title.is_empty() {
+        "Dettaglio dell'ambientazione".to_string()
+    } else {
+        raw_title.clone()
+    };
+    let cliche = match story.settings.literary_style.as_str() {
+        "noir" => "Il segreto che affiora",
+        "fantasy_epico" => "La pistola di Čechov",
+        "intimista" => "Interruzione sul momento più teso",
+        "contemporaneo" => "Imprevisto ambientale",
+        "classico" => "Arrivo inatteso",
+        _ => "La pistola di Čechov",
+    };
+    let content_preview = sanitize_ui_single_line(&entry.content, 180);
+    let directive = if raw_title.is_empty() {
+        if content_preview.is_empty() {
+            "Riaffiora all'improvviso in scena un dettaglio inatteso dell'ambientazione, cambiando il ritmo del momento.".to_string()
+        } else {
+            format!("Entra concretamente in gioco un dettaglio dell'ambientazione: {content_preview}")
+        }
+    } else if content_preview.is_empty() {
+        format!("Riaffiora all'improvviso in scena un elemento legato a «{raw_title}», cambiando il ritmo del momento.")
+    } else {
+        format!("Entra concretamente in gioco «{raw_title}»: {content_preview}")
+    };
+    Some(prompt_builder::LoreEventDirective {
+        lore_id: entry.id.clone(),
+        lore_title: title,
+        cliche: cliche.to_string(),
+        directive,
+    })
+}
+
+fn emit_lore_event_triggered(
+    events: &SharedEventHub,
+    story_id: &str,
+    lore_ev: &prompt_builder::LoreEventDirective,
+) {
+    let mut ev = make_chat_event(story_id, "director_status");
+    ev.status = Some("event_triggered".to_string());
+    ev.lore_event_title = Some(sanitize_ui_single_line(&lore_ev.lore_title, 100));
+    ev.lore_event_cliche = Some(sanitize_ui_single_line(&lore_ev.cliche, 80));
+    ev.lore_event_summary = Some(sanitize_ui_single_line(&lore_ev.directive, 160));
+    ev.activated_lore_ids = Some(vec![lore_ev.lore_id.clone()]);
+    events.emit_chat(ev);
 }
 
 pub fn emit_simulated_chat_sequence<F>(
@@ -81,8 +162,8 @@ pub fn emit_simulated_chat_sequence<F>(
     emit(done_ev);
 }
 
-#[derive(Clone)]
-struct PromptBuildContext {
+#[derive(Debug, Clone)]
+pub(crate) struct PromptBuildContext {
     story: Story,
     speaker: Character,
     active_chars: Vec<Character>,
@@ -122,8 +203,9 @@ impl PromptBuildContext {
     fn build_actor_prompt(
         &self,
         pre_turn_analysis: Option<&prompt_builder::PreTurnAnalysis>,
+        is_manual_lore_event_turn: bool,
     ) -> prompt_builder::BuiltPrompt {
-        prompt_builder::build_actor_prompt_with_analysis(
+        prompt_builder::build_actor_prompt_for_turn(
             &self.story,
             &self.speaker,
             &self.active_chars,
@@ -132,25 +214,9 @@ impl PromptBuildContext {
             self.scenario.as_ref(),
             ACTOR_CONTEXT_TOKENS,
             pre_turn_analysis,
+            is_manual_lore_event_turn,
         )
     }
-}
-
-fn build_prompt_for_story(
-    db: &DatabaseManager,
-    story: &Story,
-    speaker: &Character,
-    user_persona: &Persona,
-    all_personas: &[Persona],
-) -> Result<prompt_builder::BuiltPrompt, String> {
-    let ctx = PromptBuildContext::from_db(
-        db,
-        story.clone(),
-        speaker.clone(),
-        user_persona.clone(),
-        all_personas.to_vec(),
-    )?;
-    Ok(ctx.build_actor_prompt(None))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -160,36 +226,150 @@ async fn maybe_run_pre_turn_brief(
     orch: &DualAIOrchestrator,
     story_id: &str,
     prompt_ctx: &PromptBuildContext,
+    lore_event_mode_requested: prompt_builder::LoreEventRequestMode,
     cancel_flag: &AtomicBool,
 ) -> Option<prompt_builder::PreTurnAnalysis> {
     if cancel_flag.load(Ordering::SeqCst)
-        || prompt_ctx.story.messages.is_empty()
-        || !prompt_ctx.story.settings.pre_turn_director
-        || !prompt_ctx.story.settings.director_enabled
         || !db.get_director_enabled().unwrap_or(false)
         || !orch.is_director_ready()
     {
         return None;
     }
 
+    let is_opening = prompt_builder::story_is_opening_turn(&prompt_ctx.story);
+    let has_opening_context = prompt_builder::should_run_opening_pre_turn_director(
+        &prompt_ctx.story,
+        prompt_ctx.scenario.as_ref(),
+    );
+
+    let (last_event_assistant_count, recent_lore_ids) = orch.lore_event_state_for_story(story_id);
+
+    let effective_lore_mode = match lore_event_mode_requested {
+        prompt_builder::LoreEventRequestMode::Forced => {
+            if prompt_builder::story_has_usable_lorebook(&prompt_ctx.story) {
+                prompt_builder::LoreEventRequestMode::Forced
+            } else {
+                prompt_builder::LoreEventRequestMode::None
+            }
+        }
+        prompt_builder::LoreEventRequestMode::Auto => {
+            if prompt_ctx.story.settings.director_enabled
+                && prompt_builder::should_consider_auto_lore_event(
+                    &prompt_ctx.story,
+                    last_event_assistant_count,
+                )
+            {
+                prompt_builder::LoreEventRequestMode::Auto
+            } else {
+                prompt_builder::LoreEventRequestMode::None
+            }
+        }
+        prompt_builder::LoreEventRequestMode::None => prompt_builder::LoreEventRequestMode::None,
+    };
+
+    let want_coherence_check = prompt_ctx.story.settings.pre_turn_director
+        && prompt_ctx.story.settings.director_enabled
+        && (!is_opening || has_opening_context);
+
+    let want_lore_event = effective_lore_mode != prompt_builder::LoreEventRequestMode::None;
+
+    if !want_coherence_check && !want_lore_event {
+        return None;
+    }
+
     let mut check_ev = make_chat_event(story_id, "director_status");
-    check_ev.status = Some("checking".to_string());
+    check_ev.status = Some(
+        if effective_lore_mode == prompt_builder::LoreEventRequestMode::Forced {
+            "event_planning".to_string()
+        } else {
+            "checking".to_string()
+        },
+    );
     events.emit_chat(check_ev);
 
-    let pre_msgs = prompt_builder::build_pre_turn_director_prompt(
-        &prompt_ctx.story,
-        &prompt_ctx.speaker,
-        &prompt_ctx.user_persona,
-        prompt_builder::DEFAULT_PRE_TURN_RECENT_TURNS,
-    );
-    let last_user_visible = prompt_builder::last_visible_user_message(&prompt_ctx.story);
-    let analysis = orch
-        .run_pre_turn_director_brief(&pre_msgs, last_user_visible.as_deref(), cancel_flag)
+    let pre_msgs = if want_coherence_check {
+        prompt_builder::build_pre_turn_director_prompt_full(
+            &prompt_ctx.story,
+            &prompt_ctx.speaker,
+            &prompt_ctx.user_persona,
+            prompt_ctx.scenario.as_ref(),
+            prompt_builder::DEFAULT_PRE_TURN_RECENT_TURNS,
+            effective_lore_mode,
+            &recent_lore_ids,
+        )
+    } else {
+        prompt_builder::build_lore_event_only_director_prompt(
+            &prompt_ctx.story,
+            &prompt_ctx.speaker,
+            &prompt_ctx.user_persona,
+            prompt_ctx.scenario.as_ref(),
+            prompt_builder::DEFAULT_PRE_TURN_RECENT_TURNS,
+            effective_lore_mode == prompt_builder::LoreEventRequestMode::Forced,
+            &recent_lore_ids,
+        )
+    };
+
+    let last_user_visible = if is_opening || !want_coherence_check {
+        None
+    } else {
+        prompt_builder::last_visible_user_message(&prompt_ctx.story)
+    };
+
+    let mut analysis = orch
+        .run_pre_turn_director_brief_with_lore(
+            &pre_msgs,
+            last_user_visible.as_deref(),
+            &prompt_ctx.story.lorebook,
+            want_lore_event,
+            cancel_flag,
+        )
         .await;
 
-    let mut ready_ev = make_chat_event(story_id, "director_status");
-    ready_ev.status = Some("ready".to_string());
-    events.emit_chat(ready_ev);
+    // Se l'utente ha premuto esplicitamente «Lancia evento ora» e il modello CPU ha avuto timeout
+    // o non ha restituito un evento valido, garantiamo un fallback pulito dalla voce meno recente.
+    if !cancel_flag.load(Ordering::SeqCst)
+        && effective_lore_mode == prompt_builder::LoreEventRequestMode::Forced
+    {
+        let has_event = analysis
+            .as_ref()
+            .and_then(|a| a.lore_event.as_ref())
+            .is_some();
+        if !has_event {
+            if let Some(fallback_ev) = build_fallback_lore_event(&prompt_ctx.story, &recent_lore_ids)
+            {
+                match analysis.as_mut() {
+                    Some(existing) => existing.lore_event = Some(fallback_ev),
+                    None => {
+                        analysis = Some(prompt_builder::PreTurnAnalysis {
+                            brief_text: String::new(),
+                            barrier_active: false,
+                            barrier_description: String::new(),
+                            filtered_last_user_turn: None,
+                            hidden_behind_barrier: None,
+                            lore_event: Some(fallback_ev),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if !cancel_flag.load(Ordering::SeqCst) {
+        if let Some(lore_ev) = analysis.as_ref().and_then(|a| a.lore_event.as_ref()) {
+            let next_assistant_count =
+                prompt_builder::count_assistant_messages(&prompt_ctx.story) + 1;
+            orch.record_lore_event(story_id, next_assistant_count, &lore_ev.lore_id);
+            emit_lore_event_triggered(events, story_id, lore_ev);
+        } else {
+            let mut ready_ev = make_chat_event(story_id, "director_status");
+            ready_ev.status = Some("ready".to_string());
+            events.emit_chat(ready_ev);
+        }
+    } else {
+        let mut ready_ev = make_chat_event(story_id, "director_status");
+        ready_ev.status = Some("ready".to_string());
+        events.emit_chat(ready_ev);
+    }
 
     analysis
 }
@@ -242,8 +422,13 @@ async fn stream_actor_response_and_emit(
     let _ = db.update_message_variant_text(story_id, msg_id, variant_idx, &full_text);
 
     let elapsed = started.elapsed().as_secs_f64().max(0.05);
-    let approx_tokens = (full_text.chars().count() / 4).max(1);
-    let tok_per_sec = ((approx_tokens as f64 / elapsed) * 10.0).round() / 10.0;
+    let (approx_tokens, tok_per_sec) = if full_text.trim().is_empty() {
+        (0usize, 0.0f64)
+    } else {
+        let t = (full_text.chars().count() / 4).max(1);
+        let tps = ((t as f64 / elapsed) * 10.0).round() / 10.0;
+        (t, tps)
+    };
 
     let mut done_ev = make_chat_event(story_id, "message_done");
     done_ev.message_id = Some(msg_id.to_string());
@@ -267,8 +452,9 @@ fn spawn_actor_stream_and_director(
     msg_id: String,
     speaker: &Character,
     story_director_enabled: bool,
-    prompt_ctx: Option<PromptBuildContext>,
-    prebuilt: Option<prompt_builder::BuiltPrompt>,
+    prompt_ctx: PromptBuildContext,
+    lore_event_mode: prompt_builder::LoreEventRequestMode,
+    is_manual_lore_event_turn: bool,
 ) {
     let mut start_ev = make_chat_event(&story_id, "message_start");
     start_ev.message_id = Some(msg_id.clone());
@@ -282,18 +468,41 @@ fn spawn_actor_stream_and_director(
 
     spawn_bg(async move {
         let cancel_flag = gen_guard.cancel_flag();
+        let is_opening = prompt_builder::story_is_opening_turn(&prompt_ctx.story);
         events.emit_chat(start_ev);
 
-        let built = if let Some(ctx) = prompt_ctx {
-            let analysis =
-                maybe_run_pre_turn_brief(&events, &db, &orch, &story_id, &ctx, &cancel_flag).await;
-            ctx.build_actor_prompt(analysis.as_ref())
-        } else {
-            prebuilt.expect("prebuilt prompt required when prompt_ctx is None")
-        };
+        let analysis = maybe_run_pre_turn_brief(
+            &events,
+            &db,
+            &orch,
+            &story_id,
+            &prompt_ctx,
+            lore_event_mode,
+            &cancel_flag,
+        )
+        .await;
+        if cancel_flag.load(Ordering::SeqCst) {
+            // Annullato prima dell'avvio dell'AI Attore (es. durante il controllo pre-turno o evento):
+            // ripulisce l'eventuale placeholder vuoto al turno 1 o su lancio evento manuale.
+            if is_opening || is_manual_lore_event_turn {
+                let _ = db.delete_empty_message_if_present(&story_id, &msg_id);
+            }
+            let mut done_ev = make_chat_event(&story_id, "message_done");
+            done_ev.message_id = Some(msg_id.clone());
+            done_ev.full_text = Some(String::new());
+            done_ev.variant_index = Some(0);
+            done_ev.tokens_generated = Some(0);
+            done_ev.tokens_per_sec = Some(0.0);
+            done_ev.is_regeneration = Some(false);
+            events.emit_chat(done_ev);
+            drop(gen_guard);
+            events.emit_story_updated(&story_id, "message_done");
+            return;
+        }
+        let built = prompt_ctx.build_actor_prompt(analysis.as_ref(), is_manual_lore_event_turn);
         let activated_lore_ids = built.activated_lore_ids.clone();
 
-        let _ = stream_actor_response_and_emit(
+        let generated_text = stream_actor_response_and_emit(
             &events,
             &db,
             &orch,
@@ -306,6 +515,9 @@ fn spawn_actor_stream_and_director(
             &built,
         )
         .await;
+        if generated_text.trim().is_empty() && (is_opening || is_manual_lore_event_turn) {
+            let _ = db.delete_empty_message_if_present(&story_id, &msg_id);
+        }
         // Rilascia il lock di generazione prima del post-turno asincrono del Regista
         let was_cancelled = cancel_flag.load(Ordering::SeqCst);
         drop(gen_guard);
@@ -333,11 +545,7 @@ fn spawn_actor_stream_and_director(
     });
 }
 
-pub fn validate_start_story_preconditions(
-    db: &DatabaseManager,
-    orchestrator: &DualAIOrchestrator,
-    story_id: &str,
-) -> Result<Story, String> {
+fn validate_story_is_empty(db: &DatabaseManager, story_id: &str) -> Result<Story, String> {
     let story = db.get_story(story_id)?;
     if !story.messages.is_empty() {
         return Err(
@@ -345,10 +553,49 @@ pub fn validate_start_story_preconditions(
                 .to_string(),
         );
     }
+    Ok(story)
+}
+
+pub fn validate_start_story_preconditions(
+    db: &DatabaseManager,
+    orchestrator: &DualAIOrchestrator,
+    story_id: &str,
+) -> Result<Story, String> {
+    let story = validate_story_is_empty(db, story_id)?;
     if orchestrator.is_generating(story_id) {
         return Err("È già in corso una risposta per questa storia.".to_string());
     }
     Ok(story)
+}
+
+fn prepare_real_start_story_under_lock(
+    db: &DatabaseManager,
+    story_id: &str,
+    target_character_id: Option<&str>,
+) -> Result<(Story, Character, Message, PromptBuildContext), String> {
+    let story = validate_story_is_empty(db, story_id)?;
+    let speaker = db.pick_speaker_for_story(story_id, target_character_id)?;
+    let all_personas = db.list_personas()?;
+    let user_persona = all_personas
+        .iter()
+        .find(|p| p.id == story.user_persona_id)
+        .cloned()
+        .or_else(|| all_personas.first().cloned())
+        .ok_or_else(|| "Personaggio utente della storia non trovato.".to_string())?;
+
+    let prompt_ctx =
+        PromptBuildContext::from_db(db, story, speaker.clone(), user_persona, all_personas)?;
+    let ai_msg = db.append_message(
+        story_id,
+        "assistant",
+        &speaker.id,
+        &speaker.name,
+        &speaker.avatar_initials,
+        &speaker.avatar_accent,
+        "",
+    )?;
+    let story_with_placeholder = db.get_story(story_id)?;
+    Ok((story_with_placeholder, speaker, ai_msg, prompt_ctx))
 }
 
 pub fn start_story_with_ai_sim_core<F>(
@@ -379,41 +626,21 @@ where
     })
 }
 
-pub fn prepare_real_start_story_with_ai(
+#[cfg(test)]
+pub(crate) fn prepare_real_start_story_with_ai(
     db: &DatabaseManager,
     orchestrator: &DualAIOrchestrator,
     story_id: &str,
     target_character_id: Option<&str>,
-) -> Result<(Story, Character, Message, prompt_builder::BuiltPrompt), String> {
-    let story = validate_start_story_preconditions(db, orchestrator, story_id)?;
+) -> Result<(Story, Character, Message, PromptBuildContext), String> {
+    validate_start_story_preconditions(db, orchestrator, story_id)?;
     if !orchestrator.is_actor_ready() {
         return Err(
             "ACTOR_NOT_READY: Il modello AI Attore non è ancora caricato. Seleziona o scarica un modello dalla schermata Modelli AI."
                 .to_string(),
         );
     }
-
-    let speaker = db.pick_speaker_for_story(story_id, target_character_id)?;
-    let all_personas = db.list_personas()?;
-    let user_persona = all_personas
-        .iter()
-        .find(|p| p.id == story.user_persona_id)
-        .cloned()
-        .or_else(|| all_personas.first().cloned())
-        .ok_or_else(|| "Personaggio utente della storia non trovato.".to_string())?;
-
-    let built = build_prompt_for_story(db, &story, &speaker, &user_persona, &all_personas)?;
-    let ai_msg = db.append_message(
-        story_id,
-        "assistant",
-        &speaker.id,
-        &speaker.name,
-        &speaker.avatar_initials,
-        &speaker.avatar_accent,
-        "",
-    )?;
-    let story_with_placeholder = db.get_story(story_id)?;
-    Ok((story_with_placeholder, speaker, ai_msg, built))
+    prepare_real_start_story_under_lock(db, story_id, target_character_id)
 }
 
 pub fn start_story_with_ai_shared(
@@ -436,9 +663,16 @@ pub fn start_story_with_ai_shared(
         return Ok(res);
     }
 
-    let (story_with_placeholder, speaker, ai_msg, built) =
-        prepare_real_start_story_with_ai(&db, &orchestrator, story_id, target_character_id)?;
+    if !orchestrator.is_actor_ready() {
+        return Err(
+            "ACTOR_NOT_READY: Il modello AI Attore non è ancora caricato. Seleziona o scarica un modello dalla schermata Modelli AI."
+                .to_string(),
+        );
+    }
+    // Acquisisce il lock di generazione PRIMA di leggere/mutare SQLite (elimina race condition TOCTOU).
     let gen_guard = orchestrator.begin_generation(story_id)?;
+    let (story_with_placeholder, speaker, ai_msg, prompt_ctx) =
+        prepare_real_start_story_under_lock(&db, story_id, target_character_id)?;
 
     events.emit_story_updated(story_id, "ai_first_move_started");
     spawn_actor_stream_and_director(
@@ -450,8 +684,9 @@ pub fn start_story_with_ai_shared(
         ai_msg.id.clone(),
         &speaker,
         story_with_placeholder.settings.director_enabled,
-        None,
-        Some(built),
+        prompt_ctx,
+        prompt_builder::LoreEventRequestMode::None,
+        false,
     );
 
     Ok(ChatStartResult {
@@ -571,8 +806,9 @@ pub fn send_chat_message_shared(
         ai_msg.id.clone(),
         &speaker,
         updated_story.settings.director_enabled,
-        Some(prompt_ctx),
-        None,
+        prompt_ctx,
+        prompt_builder::LoreEventRequestMode::Auto,
+        false,
     );
 
     Ok(ChatStartResult {
@@ -585,6 +821,116 @@ pub fn send_chat_message_shared(
         simulated: false,
         story: Some(story_with_placeholder),
         message: None,
+    })
+}
+
+pub fn trigger_lore_event_shared(
+    db: Arc<DatabaseManager>,
+    orchestrator: Arc<DualAIOrchestrator>,
+    events: Arc<SharedEventHub>,
+    story_id: &str,
+    target_character_id: Option<&str>,
+    use_simulation: Option<bool>,
+) -> Result<ChatStartResult, String> {
+    if use_simulation == Some(true) {
+        let _gen_guard = orchestrator.begin_generation(story_id)?;
+        let (_, recent_lore_ids) = orchestrator.lore_event_state_for_story(story_id);
+        let (updated_story, ai_msg, lore_ev) = simulator::trigger_simulated_lore_event(
+            &db,
+            story_id,
+            target_character_id,
+            &recent_lore_ids,
+        )?;
+        let assistant_count = prompt_builder::count_assistant_messages(&updated_story);
+        orchestrator.record_lore_event(story_id, assistant_count, &lore_ev.lore_id);
+        emit_lore_event_triggered(&events, story_id, &lore_ev);
+        emit_simulated_chat_sequence(story_id, &ai_msg, false, |ev| events.emit_chat(ev));
+        events.emit_story_updated(story_id, "lore_event_triggered");
+
+        return Ok(ChatStartResult {
+            story_id: story_id.to_string(),
+            message_id: ai_msg.id.clone(),
+            speaker_id: ai_msg.speaker_id.clone(),
+            speaker_name: ai_msg.speaker_name.clone(),
+            variant_index: ai_msg.active_variant,
+            variants_total: ai_msg.variants.len(),
+            simulated: true,
+            story: Some(updated_story),
+            message: Some(ai_msg),
+        });
+    }
+
+    if !orchestrator.is_actor_ready() {
+        return Err(
+            "ACTOR_NOT_READY: Il modello AI Attore non è ancora caricato. Seleziona o scarica un modello dalla schermata Modelli AI."
+                .to_string(),
+        );
+    }
+    if !db.get_director_enabled().unwrap_or(false) || !orchestrator.is_director_ready() {
+        return Err(
+            "DIRECTOR_NOT_READY: Per lanciare un evento dal Lorebook attiva e avvia l'AI Regista in RAM dal Pannello Regia (oppure attiva la Prova simulata)."
+                .to_string(),
+        );
+    }
+
+    // Acquisisce il lock di generazione PRIMA di leggere/mutare SQLite (elimina race condition TOCTOU).
+    let gen_guard = orchestrator.begin_generation(story_id)?;
+    let story = db.get_story(story_id)?;
+    if !prompt_builder::story_has_usable_lorebook(&story) {
+        return Err(
+            "Aggiungi o attiva almeno una voce nel Lorebook di questa storia prima di lanciare un evento."
+                .to_string(),
+        );
+    }
+
+    let speaker = db.pick_speaker_for_story(story_id, target_character_id)?;
+    let all_personas = db.list_personas()?;
+    let user_persona = all_personas
+        .iter()
+        .find(|p| p.id == story.user_persona_id)
+        .cloned()
+        .or_else(|| all_personas.first().cloned())
+        .ok_or_else(|| "Personaggio utente della storia non trovato.".to_string())?;
+
+    let prompt_ctx =
+        PromptBuildContext::from_db(&db, story.clone(), speaker.clone(), user_persona, all_personas)?;
+
+    let ai_msg = db.append_message(
+        story_id,
+        "assistant",
+        &speaker.id,
+        &speaker.name,
+        &speaker.avatar_initials,
+        &speaker.avatar_accent,
+        "",
+    )?;
+    let story_with_placeholder = db.get_story(story_id)?;
+
+    events.emit_story_updated(story_id, "lore_event_started");
+    spawn_actor_stream_and_director(
+        events,
+        db,
+        orchestrator,
+        gen_guard,
+        story_id.to_string(),
+        ai_msg.id.clone(),
+        &speaker,
+        story_with_placeholder.settings.director_enabled,
+        prompt_ctx,
+        prompt_builder::LoreEventRequestMode::Forced,
+        true,
+    );
+
+    Ok(ChatStartResult {
+        story_id: story_id.to_string(),
+        message_id: ai_msg.id.clone(),
+        speaker_id: speaker.id,
+        speaker_name: speaker.name,
+        variant_index: 0,
+        variants_total: 1,
+        simulated: false,
+        story: Some(story_with_placeholder),
+        message: Some(ai_msg),
     })
 }
 
@@ -659,6 +1005,12 @@ pub fn regenerate_chat_variant_shared(
 
     let mut story_slice = story.clone();
     story_slice.messages = story.messages[..msg_idx].to_vec();
+    // Se si rigenera il 1° messaggio e la memoria non è bloccata dall'utente, ignora eventuali note
+    // post-turno prodotte dal tentativo precedente scartato per ripartire puliti dallo Scenario.
+    if msg_idx == 0 && !story_slice.memory.locked_by_user {
+        story_slice.memory.summary.clear();
+        story_slice.memory.director_notes.clear();
+    }
 
     let prompt_ctx = PromptBuildContext {
         story: story_slice,
@@ -695,10 +1047,11 @@ pub fn regenerate_chat_variant_shared(
             &orchestrator,
             &story_id_bg,
             &prompt_ctx,
+            prompt_builder::LoreEventRequestMode::None,
             &cancel_flag,
         )
         .await;
-        let built = prompt_ctx.build_actor_prompt(analysis.as_ref());
+        let built = prompt_ctx.build_actor_prompt(analysis.as_ref(), false);
         let _ = stream_actor_response_and_emit(
             &events,
             &db,

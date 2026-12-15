@@ -529,6 +529,14 @@ fn parse_settings_from_json(val: Option<&Value>) -> StorySettings {
     if let Some(dir_en) = json_opt_bool(obj, &["director_enabled"]) {
         settings.director_enabled = dir_en;
     }
+    if let Some(lore_ev) = json_opt_bool(obj, &["lore_events_enabled"]) {
+        settings.lore_events_enabled = lore_ev;
+    }
+    if let Some(freq) = json_opt_str(obj, &["lore_events_frequency"]) {
+        if let Ok(valid) = crate::db::validate_lore_events_frequency(&freq) {
+            settings.lore_events_frequency = valid;
+        }
+    }
 
     settings
 }
@@ -662,6 +670,11 @@ fn parse_json_chat(content: &str, fallback_title: &str) -> Result<ParsedChatData
             creativity: export.story.settings.creativity.clone(),
             director_enabled: export.story.settings.director_enabled,
             pre_turn_director: export.story.settings.pre_turn_director,
+            lore_events_enabled: export.story.settings.lore_events_enabled,
+            lore_events_frequency: crate::db::validate_lore_events_frequency(
+                &export.story.settings.lore_events_frequency,
+            )
+            .unwrap_or_else(|_| "medium".to_string()),
         };
 
         let memory = if export.story.memory.summary.trim().is_empty()

@@ -116,6 +116,7 @@ fun ChatScreen(
     onBack: () -> Unit,
     onToggleExplicit: () -> Unit,
     onStartWithAi: () -> Unit,
+    onTriggerLoreEvent: () -> Unit,
     onSendMessage: (String) -> Unit,
     onStopGeneration: () -> Unit,
     onRegenerateVariant: (String) -> Unit,
@@ -216,6 +217,10 @@ fun ChatScreen(
             onDismiss = { showDirectorSheet = false },
             onPatchSettings = onPatchSettings,
             onToggleGlobalDirector = onToggleGlobalDirector,
+            onTriggerLoreEvent = {
+                showDirectorSheet = false
+                onTriggerLoreEvent()
+            },
             onUpdateMemory = onUpdateMemory,
             onAddLorebookEntry = onAddLorebookEntry,
             onToggleLorebookEntry = onToggleLorebookEntry,
@@ -248,6 +253,8 @@ fun ChatScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             val subtitle = when {
+                                !state.sseConnected -> "Riconnessione automatica al PC in corso…"
+                                state.directorEventPlanning -> "Regista (RAM): sta ideando un evento dal Lorebook…"
                                 state.directorChecking -> "Regista (RAM): verifica coerenza scena…"
                                 state.directorUpdating -> "Regista (RAM): aggiorna memoria…"
                                 state.dualAi.actorStatus == "ready" -> "AI Attore (GPU) pronta"
@@ -257,7 +264,11 @@ fun ChatScreen(
                             Text(
                                 text = subtitle,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (!state.sseConnected) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -386,6 +397,24 @@ fun ChatScreen(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val loreBanner = state.lastLoreEventBanner
+                        if (!loreBanner.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f))
+                            ) {
+                                Text(
+                                    text = loreBanner,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
                         val activeChars = state.characters.filter { it.id in story.activeCharacterIds }
                         if (activeChars.size > 1) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -444,6 +473,20 @@ fun ChatScreen(
                                         style = MaterialTheme.typography.labelMedium.copy(fontStyle = FontStyle.Italic),
                                         color = MaterialTheme.colorScheme.primary
                                     )
+                                }
+                                val enabledLoreCount = story.lorebook.count {
+                                    it.enabled && (it.title.isNotBlank() || it.content.isNotBlank())
+                                }
+                                if (enabledLoreCount > 0 && !isGenerating) {
+                                    SalottoGhostHelperChip(
+                                        onClick = onTriggerLoreEvent
+                                    ) {
+                                        Text(
+                                            text = "⚡ Evento",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                             if (isGenerating) {
@@ -910,6 +953,7 @@ private fun DirectorBottomSheet(
     onDismiss: () -> Unit,
     onPatchSettings: (StorySettingsPatch, String?) -> Unit,
     onToggleGlobalDirector: (Boolean) -> Unit,
+    onTriggerLoreEvent: () -> Unit,
     onUpdateMemory: (String, String, Boolean) -> Unit,
     onAddLorebookEntry: (String, String, String, Boolean) -> Unit,
     onToggleLorebookEntry: (String) -> Unit,
@@ -1029,6 +1073,73 @@ private fun DirectorBottomSheet(
                                         StorySettingsPatch(preTurnDirector = enabled),
                                         if (enabled) "Coerenza Massima attivata" else "Coerenza Massima disattivata"
                                     )
+                                }
+                            )
+                        }
+
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Eventi dal Lorebook (Cliché Narrativi)", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "La Regista sfrutta le voci attive del Lorebook e i classici cliché della narrazione per creare imprevisti credibili.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = story.settings.loreEventsEnabled,
+                                enabled = state.directorEnabled,
+                                onCheckedChange = { enabled ->
+                                    onPatchSettings(
+                                        StorySettingsPatch(loreEventsEnabled = enabled),
+                                        if (enabled) "Eventi automatici Lorebook attivati" else "Eventi automatici Lorebook disattivati"
+                                    )
+                                }
+                            )
+                        }
+
+                        val loreFreqOptions = listOf(
+                            "low" to "Raro",
+                            "medium" to "Equilibrato",
+                            "high" to "Vivace"
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            loreFreqOptions.forEach { (freqId, label) ->
+                                FilterChip(
+                                    selected = story.settings.loreEventsFrequency == freqId,
+                                    enabled = state.directorEnabled && story.settings.loreEventsEnabled,
+                                    onClick = {
+                                        onPatchSettings(
+                                            StorySettingsPatch(loreEventsFrequency = freqId),
+                                            "Ritmo eventi Lorebook: $label"
+                                        )
+                                    },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+
+                        val usableLoreCount = story.lorebook.count {
+                            it.enabled && (it.title.isNotBlank() || it.content.isNotBlank())
+                        }
+                        val sheetGenerating = state.streamingMessageId != null || state.isSending
+                        Button(
+                            onClick = onTriggerLoreEvent,
+                            enabled = !sheetGenerating && usableLoreCount > 0,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (usableLoreCount > 0) {
+                                    "⚡ Lancia evento dal Lorebook ora ($usableLoreCount)"
+                                } else {
+                                    "⚡ Aggiungi una voce al Lorebook per lanciare eventi"
                                 }
                             )
                         }

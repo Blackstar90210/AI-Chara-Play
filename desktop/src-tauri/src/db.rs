@@ -124,6 +124,18 @@ fn validate_creativity(raw: &str) -> Result<String, String> {
     }
 }
 
+pub fn validate_lore_events_frequency(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    match trimmed.as_str() {
+        "low" | "medium" | "high" => Ok(trimmed),
+        _ => Err(format!("Ritmo eventi Lorebook non valido: {raw}")),
+    }
+}
+
+fn default_lore_events_frequency() -> String {
+    "medium".to_string()
+}
+
 fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     T: Deserialize<'de>,
@@ -212,6 +224,17 @@ pub struct PersonaInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoredLanPairedDevice {
+    pub device_id: String,
+    pub device_name: String,
+    pub client_ip: String,
+    pub token_salt_hex: String,
+    pub token_hash_hex: String,
+    pub paired_at: String,
+    pub last_seen_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Character {
     pub id: String,
     pub name: String,
@@ -291,6 +314,10 @@ pub struct StorySettings {
     pub director_enabled: bool,
     #[serde(default = "default_true")]
     pub pre_turn_director: bool,
+    #[serde(default = "default_true")]
+    pub lore_events_enabled: bool,
+    #[serde(default = "default_lore_events_frequency")]
+    pub lore_events_frequency: String,
 }
 
 impl Default for StorySettings {
@@ -304,6 +331,8 @@ impl Default for StorySettings {
             creativity: "balanced".to_string(),
             director_enabled: true,
             pre_turn_director: true,
+            lore_events_enabled: true,
+            lore_events_frequency: default_lore_events_frequency(),
         }
     }
 }
@@ -321,6 +350,8 @@ pub struct StorySettingsPatch {
     pub creativity: Option<String>,
     pub director_enabled: Option<bool>,
     pub pre_turn_director: Option<bool>,
+    pub lore_events_enabled: Option<bool>,
+    pub lore_events_frequency: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -449,6 +480,8 @@ pub struct InstalledModel {
     pub role: String,
     pub name: String,
     pub file_path: String,
+    #[serde(default)]
+    pub mmproj_path: String,
     pub size_bytes: u64,
     pub mem_estimated_mb: u64,
     pub source: String,
@@ -667,6 +700,97 @@ impl DatabaseManager {
             )
             .map_err(|e| format!("Impossibile salvare preferenza '{trimmed}': {e}"))?;
             Ok(())
+        })
+    }
+
+    // ------------------------------------------------------------------
+    // Dispositivi Smartphone abbinati (solo impronta crittografica token)
+    // ------------------------------------------------------------------
+    pub fn list_lan_paired_devices(&self) -> Result<Vec<StoredLanPairedDevice>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT device_id, device_name, client_ip, token_salt_hex, token_hash_hex, paired_at, last_seen_at
+                     FROM lan_paired_devices
+                     ORDER BY paired_at ASC",
+                )
+                .map_err(|e| format!("Errore lettura dispositivi abbinati: {e}"))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(StoredLanPairedDevice {
+                        device_id: r.get(0)?,
+                        device_name: r.get(1)?,
+                        client_ip: r.get(2)?,
+                        token_salt_hex: r.get(3)?,
+                        token_hash_hex: r.get(4)?,
+                        paired_at: r.get(5)?,
+                        last_seen_at: r.get(6)?,
+                    })
+                })
+                .map_err(|e| format!("Errore query dispositivi abbinati: {e}"))?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.map_err(|e| format!("Errore riga dispositivo abbinato: {e}"))?);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn upsert_lan_paired_device(&self, dev: &StoredLanPairedDevice) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO lan_paired_devices(
+                    device_id, device_name, client_ip, token_salt_hex, token_hash_hex, paired_at, last_seen_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    dev.device_id,
+                    dev.device_name,
+                    dev.client_ip,
+                    dev.token_salt_hex,
+                    dev.token_hash_hex,
+                    dev.paired_at,
+                    dev.last_seen_at,
+                ],
+            )
+            .map_err(|e| format!("Impossibile salvare il dispositivo abbinato: {e}"))?;
+            Ok(())
+        })
+    }
+
+    pub fn touch_lan_paired_device(
+        &self,
+        device_id: &str,
+        client_ip: &str,
+        last_seen_at: &str,
+    ) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE lan_paired_devices SET client_ip = ?2, last_seen_at = ?3 WHERE device_id = ?1",
+                params![device_id, client_ip, last_seen_at],
+            )
+            .map_err(|e| format!("Impossibile aggiornare ultima attività dispositivo: {e}"))?;
+            Ok(())
+        })
+    }
+
+    pub fn delete_lan_paired_device(&self, device_id: &str) -> Result<bool, String> {
+        self.with_conn(|conn| {
+            let n = conn
+                .execute(
+                    "DELETE FROM lan_paired_devices WHERE device_id = ?1",
+                    params![device_id],
+                )
+                .map_err(|e| format!("Impossibile rimuovere il dispositivo abbinato: {e}"))?;
+            Ok(n > 0)
+        })
+    }
+
+    pub fn delete_all_lan_paired_devices(&self) -> Result<usize, String> {
+        self.with_conn(|conn| {
+            let n = conn
+                .execute("DELETE FROM lan_paired_devices", [])
+                .map_err(|e| format!("Impossibile rimuovere i dispositivi abbinati: {e}"))?;
+            Ok(n)
         })
     }
 
@@ -1272,6 +1396,8 @@ impl DatabaseManager {
                 creativity: "balanced".to_string(),
                 director_enabled: global_director,
                 pre_turn_director: true,
+                lore_events_enabled: true,
+                lore_events_frequency: default_lore_events_frequency(),
             };
 
             let memory = StoryMemory {
@@ -1400,6 +1526,11 @@ impl DatabaseManager {
                     .unwrap_or_else(|_| "balanced".to_string()),
                 director_enabled: input.settings.director_enabled,
                 pre_turn_director: input.settings.pre_turn_director,
+                lore_events_enabled: input.settings.lore_events_enabled,
+                lore_events_frequency: validate_lore_events_frequency(
+                    &input.settings.lore_events_frequency,
+                )
+                .unwrap_or_else(|_| default_lore_events_frequency()),
             };
 
             let memory = StoryMemory {
@@ -1644,6 +1775,12 @@ impl DatabaseManager {
             }
             if let Some(pre_turn) = patch.pre_turn_director {
                 story.settings.pre_turn_director = pre_turn;
+            }
+            if let Some(lore_ev) = patch.lore_events_enabled {
+                story.settings.lore_events_enabled = lore_ev;
+            }
+            if let Some(freq) = patch.lore_events_frequency {
+                story.settings.lore_events_frequency = validate_lore_events_frequency(&freq)?;
             }
 
             let now = utc_now_iso();
@@ -2155,6 +2292,43 @@ impl DatabaseManager {
         })
     }
 
+    /// Rimuove un messaggio placeholder se tutte le sue varianti risultano vuote
+    /// (es. generazione interrotta dall'utente prima dell'emissione del primo token al turno 1).
+    pub fn delete_empty_message_if_present(
+        &self,
+        story_id: &str,
+        message_id: &str,
+    ) -> Result<bool, String> {
+        self.with_conn(|conn| {
+            let tx = conn
+                .transaction()
+                .map_err(|e| format!("Errore transazione pulizia messaggio vuoto: {e}"))?;
+            let Some(msg) = get_message_by_id_conn(&tx, story_id, message_id)? else {
+                return Ok(false);
+            };
+            let is_empty = msg.variants.iter().all(|v| v.trim().is_empty());
+            if !is_empty {
+                return Ok(false);
+            }
+            let deleted = tx
+                .execute(
+                    "DELETE FROM messages WHERE id = ?1 AND story_id = ?2",
+                    params![message_id, story_id],
+                )
+                .map_err(|e| format!("Impossibile rimuovere il messaggio vuoto: {e}"))?;
+            if deleted > 0 {
+                tx.execute(
+                    "UPDATE stories SET updated_at = ?1 WHERE id = ?2",
+                    params![utc_now_iso(), story_id],
+                )
+                .map_err(|e| format!("Errore aggiornamento data storia: {e}"))?;
+            }
+            tx.commit()
+                .map_err(|e| format!("Errore commit pulizia messaggio vuoto: {e}"))?;
+            Ok(deleted > 0)
+        })
+    }
+
     pub fn apply_director_memory_update(
         &self,
         story_id: &str,
@@ -2203,7 +2377,7 @@ impl DatabaseManager {
         self.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT id, role, name, file_path, size_bytes, mem_estimated_mb, source, is_active, added_at
+                    "SELECT id, role, name, file_path, COALESCE(mmproj_path, ''), size_bytes, mem_estimated_mb, source, is_active, added_at
                      FROM installed_models ORDER BY is_active DESC, added_at DESC, rowid DESC",
                 )
                 .map_err(|e| format!("Errore query modelli installati: {e}"))?;
@@ -2222,7 +2396,7 @@ impl DatabaseManager {
     pub fn get_installed_model(&self, id: &str) -> Result<Option<InstalledModel>, String> {
         self.with_conn(|conn| {
             conn.query_row(
-                "SELECT id, role, name, file_path, size_bytes, mem_estimated_mb, source, is_active, added_at
+                "SELECT id, role, name, file_path, COALESCE(mmproj_path, ''), size_bytes, mem_estimated_mb, source, is_active, added_at
                  FROM installed_models WHERE id = ?1",
                 params![id],
                 row_to_installed_model,
@@ -2235,7 +2409,7 @@ impl DatabaseManager {
     pub fn get_active_model(&self, role: &str) -> Result<Option<InstalledModel>, String> {
         self.with_conn(|conn| {
             conn.query_row(
-                "SELECT id, role, name, file_path, size_bytes, mem_estimated_mb, source, is_active, added_at
+                "SELECT id, role, name, file_path, COALESCE(mmproj_path, ''), size_bytes, mem_estimated_mb, source, is_active, added_at
                  FROM installed_models WHERE role = ?1 AND is_active = 1 LIMIT 1",
                 params![role],
                 row_to_installed_model,
@@ -2256,11 +2430,36 @@ impl DatabaseManager {
         mem_estimated_mb: u64,
         source: &str,
     ) -> Result<InstalledModel, String> {
-        if role != "actor" && role != "director" {
-            return Err("Il ruolo del modello deve essere 'actor' oppure 'director'.".to_string());
+        self.upsert_installed_model_with_mmproj(
+            id,
+            role,
+            name,
+            file_path,
+            "",
+            size_bytes,
+            mem_estimated_mb,
+            source,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_installed_model_with_mmproj(
+        &self,
+        id: &str,
+        role: &str,
+        name: &str,
+        file_path: &str,
+        mmproj_path: &str,
+        size_bytes: u64,
+        mem_estimated_mb: u64,
+        source: &str,
+    ) -> Result<InstalledModel, String> {
+        if role != "actor" && role != "director" && role != "vision" {
+            return Err("Il ruolo del modello deve essere 'actor', 'director' oppure 'vision'.".to_string());
         }
         let clean_id = id.trim();
         let clean_name = name.trim();
+        let clean_mmproj = mmproj_path.trim();
         if clean_id.is_empty() || clean_name.is_empty() {
             return Err("Identificativo e nome del modello sono obbligatori.".to_string());
         }
@@ -2285,13 +2484,14 @@ impl DatabaseManager {
             let mem_i64 = mem_estimated_mb.min(i64::MAX as u64) as i64;
 
             tx.execute(
-                "INSERT OR REPLACE INTO installed_models(id, role, name, file_path, size_bytes, mem_estimated_mb, source, is_active, added_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT OR REPLACE INTO installed_models(id, role, name, file_path, mmproj_path, size_bytes, mem_estimated_mb, source, is_active, added_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     clean_id,
                     role,
                     clean_name,
                     file_path,
+                    clean_mmproj,
                     size_i64,
                     mem_i64,
                     source,
@@ -2309,6 +2509,7 @@ impl DatabaseManager {
                 role: role.to_string(),
                 name: clean_name.to_string(),
                 file_path: file_path.to_string(),
+                mmproj_path: clean_mmproj.to_string(),
                 size_bytes,
                 mem_estimated_mb,
                 source: source.to_string(),
@@ -2319,8 +2520,8 @@ impl DatabaseManager {
     }
 
     pub fn set_active_model(&self, id: &str, role: &str) -> Result<Option<InstalledModel>, String> {
-        if role != "actor" && role != "director" {
-            return Err("Ruolo modello non valido (usa 'actor' o 'director').".to_string());
+        if role != "actor" && role != "director" && role != "vision" {
+            return Err("Ruolo modello non valido (usa 'actor', 'director' o 'vision').".to_string());
         }
 
         self.with_conn(|conn| {
@@ -2355,7 +2556,7 @@ impl DatabaseManager {
 
             let activated = tx
                 .query_row(
-                    "SELECT id, role, name, file_path, size_bytes, mem_estimated_mb, source, is_active, added_at
+                    "SELECT id, role, name, file_path, COALESCE(mmproj_path, ''), size_bytes, mem_estimated_mb, source, is_active, added_at
                      FROM installed_models WHERE id = ?1",
                     params![id],
                     row_to_installed_model,
@@ -2366,6 +2567,17 @@ impl DatabaseManager {
             tx.commit()
                 .map_err(|e| format!("Errore commit attivazione modello: {e}"))?;
             Ok(activated)
+        })
+    }
+
+    pub fn set_model_mmproj_path(&self, id: &str, mmproj_path: &str) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE installed_models SET mmproj_path = ?1 WHERE id = ?2",
+                params![mmproj_path.trim(), id.trim()],
+            )
+            .map_err(|e| format!("Impossibile aggiornare il modulo visivo mmproj: {e}"))?;
+            Ok(())
         })
     }
 
@@ -2385,11 +2597,12 @@ fn row_to_installed_model(r: &rusqlite::Row<'_>) -> rusqlite::Result<InstalledMo
         role: r.get(1)?,
         name: r.get(2)?,
         file_path: r.get(3)?,
-        size_bytes: r.get::<_, i64>(4)?.max(0) as u64,
-        mem_estimated_mb: r.get::<_, i64>(5)?.max(0) as u64,
-        source: r.get(6)?,
-        is_active: r.get::<_, i64>(7)? != 0,
-        added_at: r.get(8)?,
+        mmproj_path: r.get(4)?,
+        size_bytes: r.get::<_, i64>(5)?.max(0) as u64,
+        mem_estimated_mb: r.get::<_, i64>(6)?.max(0) as u64,
+        source: r.get(7)?,
+        is_active: r.get::<_, i64>(8)? != 0,
+        added_at: r.get(9)?,
     })
 }
 
@@ -2534,11 +2747,22 @@ pub fn init_tables_conn(conn: &Connection) -> Result<(), String> {
             role TEXT NOT NULL,
             name TEXT NOT NULL,
             file_path TEXT NOT NULL,
+            mmproj_path TEXT NOT NULL DEFAULT '',
             size_bytes INTEGER NOT NULL DEFAULT 0,
             mem_estimated_mb INTEGER NOT NULL DEFAULT 0,
             source TEXT NOT NULL DEFAULT 'local',
             is_active INTEGER NOT NULL DEFAULT 0,
             added_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS lan_paired_devices (
+            device_id TEXT PRIMARY KEY,
+            device_name TEXT NOT NULL,
+            client_ip TEXT NOT NULL DEFAULT '',
+            token_salt_hex TEXT NOT NULL,
+            token_hash_hex TEXT NOT NULL,
+            paired_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL
         );
         ",
     )
@@ -2557,7 +2781,31 @@ pub fn init_indexes_conn(conn: &Connection) -> Result<(), String> {
 
 pub fn init_schema_conn(conn: &Connection) -> Result<(), String> {
     init_tables_conn(conn)?;
+    ensure_installed_models_mmproj_column(conn)?;
     init_indexes_conn(conn)
+}
+
+fn ensure_installed_models_mmproj_column(conn: &Connection) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(installed_models);")
+        .map_err(|e| format!("Errore ispezione tabella installed_models: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(1))
+        .map_err(|e| format!("Errore lettura colonne installed_models: {e}"))?;
+    let mut has_mmproj = false;
+    for col in rows {
+        if col.map_err(|e| format!("Errore colonna installed_models: {e}"))? == "mmproj_path" {
+            has_mmproj = true;
+            break;
+        }
+    }
+    if !has_mmproj {
+        conn.execute_batch(
+            "ALTER TABLE installed_models ADD COLUMN mmproj_path TEXT NOT NULL DEFAULT '';",
+        )
+        .map_err(|e| format!("Errore aggiornamento colonna installed_models.mmproj_path: {e}"))?;
+    }
+    Ok(())
 }
 
 pub fn seed_if_empty_conn(conn: &mut Connection) -> Result<(), String> {
@@ -2744,6 +2992,8 @@ pub fn seed_if_empty_conn(conn: &mut Connection) -> Result<(), String> {
         creativity: "balanced".to_string(),
         director_enabled: true,
         pre_turn_director: true,
+        lore_events_enabled: true,
+        lore_events_frequency: default_lore_events_frequency(),
     })
     .map_err(|e| format!("Errore serializzazione settings story1: {e}"))?;
     let story1_memory = serde_json::to_string(&StoryMemory {
@@ -2778,6 +3028,8 @@ pub fn seed_if_empty_conn(conn: &mut Connection) -> Result<(), String> {
         creativity: "balanced".to_string(),
         director_enabled: true,
         pre_turn_director: true,
+        lore_events_enabled: true,
+        lore_events_frequency: default_lore_events_frequency(),
     })
     .map_err(|e| format!("Errore serializzazione settings story2: {e}"))?;
     let story2_memory = serde_json::to_string(&StoryMemory {
@@ -3088,6 +3340,14 @@ pub fn parse_story_settings_lossy(raw: &str) -> StorySettings {
         }
         if let Some(v) = map.get("pre_turn_director").and_then(|v| v.as_bool()) {
             settings.pre_turn_director = v;
+        }
+        if let Some(v) = map.get("lore_events_enabled").and_then(|v| v.as_bool()) {
+            settings.lore_events_enabled = v;
+        }
+        if let Some(v) = map.get("lore_events_frequency").and_then(|v| v.as_str()) {
+            if let Ok(valid) = validate_lore_events_frequency(v) {
+                settings.lore_events_frequency = valid;
+            }
         }
     }
     settings
@@ -4051,6 +4311,8 @@ mod tests {
                 creativity: "vivid".to_string(),
                 director_enabled: false,
                 pre_turn_director: false,
+                lore_events_enabled: true,
+                lore_events_frequency: "medium".to_string(),
             },
             memory: StoryMemory {
                 summary: "Riassunto importato".to_string(),

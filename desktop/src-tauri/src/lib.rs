@@ -111,6 +111,10 @@ pub fn run() {
             builder.build()?;
             if let Some(state) = app.try_state::<AppState>() {
                 state.events.attach_app_handle(app.handle().clone());
+                let lan = std::sync::Arc::clone(&state.lan);
+                tauri::async_runtime::spawn(async move {
+                    lan.maybe_auto_start().await;
+                });
             }
             Ok(())
         })
@@ -169,9 +173,12 @@ pub fn run() {
             commands::import_local_model,
             commands::activate_model,
             commands::delete_model,
+            commands::extract_appearance_from_images,
+            commands::cancel_vision_extraction,
             commands::start_ai_role,
             commands::stop_ai_role,
             commands::start_story_with_ai,
+            commands::trigger_lore_event,
             commands::send_chat_message,
             commands::regenerate_chat_variant,
             commands::stop_generation,
@@ -185,6 +192,7 @@ pub fn run() {
             commands::apply_github_update,
             commands::get_lan_status,
             commands::set_lan_enabled,
+            commands::set_lan_auto_start,
             commands::set_lan_port_config,
             commands::set_lan_interface,
             commands::regenerate_lan_pin,
