@@ -103,17 +103,26 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.2.0-alpha.6",
+        current_version: "2.2.0-alpha.7",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.2.0-alpha.6",
+        latest_version: "2.2.0-alpha.7",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         local_history: [
+          {
+            version: "2.2.0-alpha.7",
+            name: "v2.2.0-alpha.7 — Nuovi modelli AI nel catalogo",
+            published_at: "15.12.2026",
+            highlights: [
+              "Quattro nuovi modelli scaricabili dal Gestore Modelli: Cydonia 24B v4.3 e Gemma 4 12B Heretic come AI Attore, Qwen 3.5 9B e 4B come AI Regista. I modelli precedenti restano disponibili.",
+              "L'AI Regista spegne il ragionamento interno dei modelli «thinking» (come Qwen 3.5) e ripulisce eventuali pensieri rimasti: memoria e Lorebook restano veloci e ordinati."
+            ]
+          },
           {
             version: "2.2.0-alpha.6",
             name: "v2.2.0-alpha.6 — Stile letterario Erotico",
@@ -479,6 +488,70 @@
           filename: "Qwen2.5-VL-7B-Instruct-abliterated.Q4_K_M.gguf",
           mmproj_path: null,
           needs_mmproj: true,
+          download_progress: 0,
+          job_id: null
+        },
+        {
+          id: "cydonia-24b-v43-iq4xs",
+          name: "Cydonia 24B v4.3 — Prosa Letteraria Uncensored (IQ4_XS)",
+          role: "actor",
+          recommended: false,
+          badge: "Nuovo · Prosa migliorata",
+          size_gb: 12.76,
+          mem_estimated_mb: 15100,
+          description: "Ultima versione di Cydonia (base Mistral Small 24B): prosa letteraria ricca e zero censure, compressione IQ4_XS calibrata per i 16 GB VRAM. Da provare in italiano contro la v4.1.",
+          status: "not_downloaded",
+          active_roles: [],
+          is_custom: false,
+          filename: "TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf",
+          download_progress: 0,
+          job_id: null
+        },
+        {
+          id: "gemma4-12b-heretic-q5km",
+          name: "Gemma 4 12B Heretic — Dialoghi Uncensored (Q5_K_M)",
+          role: "actor",
+          recommended: false,
+          badge: "Nuovo · Da provare",
+          size_gb: 8.55,
+          mem_estimated_mb: 10800,
+          description: "Gemma 4 12B senza rifiuti (metodo Heretic): erede di Gemma 3 per dialoghi e scene intimiste in italiano, ampio margine nei 16 GB VRAM. Richiede un motore llama.cpp recente (scaricato in automatico).",
+          status: "not_downloaded",
+          active_roles: [],
+          is_custom: false,
+          filename: "gemma-4-12b-heretic-Q5_K_M.gguf",
+          download_progress: 0,
+          job_id: null
+        },
+        {
+          id: "qwen35-9b-abliterated-regista-q4km",
+          name: "Qwen 3.5 9B Abliterated — Regista Semantico (Q4_K_M)",
+          role: "director",
+          recommended: false,
+          badge: "Nuovo · Regista evoluto",
+          size_gb: 5.63,
+          mem_estimated_mb: 6900,
+          description: "Regista di nuova generazione su RAM/CPU (~7 GB): comprensione più fine dell'italiano per memoria, Lorebook ed eventi. Il ragionamento interno è disattivato per mantenere veloci e puliti i dati di regia.",
+          status: "not_downloaded",
+          active_roles: [],
+          is_custom: false,
+          filename: "Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf",
+          download_progress: 0,
+          job_id: null
+        },
+        {
+          id: "qwen35-4b-abliterated-regista-q4km",
+          name: "Qwen 3.5 4B Abliterated — Regista Leggero (Q4_K_M)",
+          role: "director",
+          recommended: false,
+          badge: "Nuovo · Leggero e veloce",
+          size_gb: 2.71,
+          mem_estimated_mb: 3500,
+          description: "Regista compatto di nuova generazione (~3,5 GB RAM): rapido su CPU Ryzen 5800X, successore naturale di Qwen 2.5 3B per memoria e Lorebook anche con scene esplicite.",
+          status: "not_downloaded",
+          active_roles: [],
+          is_custom: false,
+          filename: "Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf",
           download_progress: 0,
           job_id: null
         }
@@ -957,7 +1030,7 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.2.0-alpha.6",
+      version: "2.2.0-alpha.7",
       phase: "Fase 6 — Vision Locale in VRAM + LAN QR+PIN & Companion Android 15",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",

@@ -1,6 +1,6 @@
 # AI Chara-Play v2.0 — Contratto API & Architettura Nativa
 
-**Versione contratto:** `2.2.0-alpha.6` (Stile Erotico + Salva nel Lorebook da un messaggio + Eventi Narrativi dal Lorebook & Cliché + Abbinamento Persistente LAN + Vision Locale + Companion Android 15 `.apk`)  
+**Versione contratto:** `2.2.0-alpha.7` (Nuovi modelli AI nel catalogo + Stile Erotico + Salva nel Lorebook da un messaggio + Eventi Narrativi dal Lorebook & Cliché + Abbinamento Persistente LAN + Vision Locale + Companion Android 15 `.apk`)  
 **Responsabile Backend:** Dario (`dario-motore-ai_locale`)  
 **Destinatari:** Viola (`desktop/ui/`), Divisione Android (`android/`), Pietro (QA), Maria Grazia (Sicurezza)
 

@@ -2,6 +2,17 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.2.0-alpha.7] - 15.12.2026
+### Aggiunto (Nuovi modelli AI nel catalogo del Gestore Modelli)
+- **Quattro nuovi modelli scaricabili (`model_manager.rs`, ponte `tauri-bridge.js`):** il catalogo passa da 8 a 12 modelli. I modelli precedenti restano disponibili e invariati; i nuovi non hanno l'etichetta «Consigliato» finché non vengono provati in italiano.
+  - **AI Attore (VRAM):** **Cydonia 24B v4.3** (`IQ4_XS`, 12,76 GB, versione più recente della v4.1) e **Gemma 4 12B Heretic** (`Q5_K_M`, 8,55 GB, senza rifiuti).
+  - **AI Regista (RAM/CPU):** **Qwen 3.5 9B Abliterated** (`Q4_K_M`, 5,63 GB) e **Qwen 3.5 4B Abliterated** (`Q4_K_M`, 2,71 GB), successori dei Qwen 2.5.
+  - Link di download verificati su Hugging Face (accesso libero, nessun login). Il motore `llama-server` si scarica già sempre nell'ultima versione ufficiale, quindi riconosce le architetture nuove.
+### Modificato
+- **AI Regista senza ragionamento interno (`llama_orchestrator.rs`):** le richieste del Regista ora includono `chat_template_kwargs.enable_thinking = false`, così i modelli «thinking» (come Qwen 3.5) non consumano i token e il tempo massimo in pensieri invisibili. Eventuali blocchi `<think>…</think>` rimasti nella risposta vengono comunque rimossi prima di cercare il JSON di memoria e Lorebook. Per i modelli senza ragionamento nulla cambia.
+- **Test:** il catalogo è verificato a 12 modelli (ruoli, id e nomi file senza duplicati, link validi); nuovo test sul Regista con risposta «thinking».
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla pre-release **`v2.2.0-alpha.7`** (`versionCode = 17` su Android).
+
 ## [2.2.0-alpha.6] - 15.12.2026
 ### Aggiunto (Stile letterario «Erotico» e Lorebook calibrato sul genere)
 - **Nuovo stile letterario `erotico` (`db.rs`, `prompt_builder.rs`, `exporters.rs`, `simulator.rs`):** ottava opzione accanto a Classico, Gotico, Noir, Fantasy Epico, Intimista, Contemporaneo e Personalizzato.

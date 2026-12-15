@@ -31,7 +31,7 @@ Applicazione desktop **100% portatile e gratuita per Windows** (zero installazio
 ### Motore Doppia AI & Gestore Modelli integrato
 - **Separazione VRAM / RAM:** `AI Attore` su GPU NVIDIA CUDA (`127.0.0.1:8771`) per risposte narrative fluide in streaming; `AI Regista` opzionale su CPU/RAM (`127.0.0.1:8772`) che aggiorna in background riassunto e appunti di regia.
 - **Installazione guidata del motore (`llama-server`):** scarica automaticamente la build CUDA/CPU ufficiale da `llama.cpp` dentro `runtime/` e consente la **disinstallazione completa con 1 clic** senza lasciare tracce.
-- **Gestore Modelli `.gguf`:** catalogo con 6 modelli consigliati (incluso il Regista Semantico 7B in RAM), importazione diretta di file `.gguf` già presenti sul tuo PC, **stima dei download in ore e minuti** ed **eliminazione modelli con 1 clic**.
+- **Gestore Modelli `.gguf`:** catalogo con 12 modelli (AI Attore, AI Regista e Vision, tra cui Cydonia 24B v4.3, Gemma 4 12B e i Registi Qwen 3.5), importazione diretta di file `.gguf` già presenti sul tuo PC, **stima dei download in ore e minuti** ed **eliminazione modelli con 1 clic**.
 
 ### Salotto Letterario & Regia Narrativa
 - **Scelta esplicita della prima mossa:** ogni nuova storia nasce pulita senza messaggi automatici; puoi scrivere subito il tuo turno oppure premere **Cedi la prima mossa all'AI**.

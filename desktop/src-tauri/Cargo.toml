@@ -1,6 +1,6 @@
 [package]
 name = "ai_chara_play"
-version = "2.2.0-alpha.6"
+version = "2.2.0-alpha.7"
 description = "AI Chara-Play — Applicazione desktop nativa portatile per roleplay narrativo con Doppia AI locale"
 authors = ["Luca Maiolini"]
 edition = "2021"

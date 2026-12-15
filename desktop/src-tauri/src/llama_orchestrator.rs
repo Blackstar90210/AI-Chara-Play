@@ -1792,11 +1792,15 @@ async fn post_director_json_with_fallback(
     timeout: Duration,
     label: &str,
 ) -> Result<String, String> {
+    // `chat_template_kwargs.enable_thinking = false` spegne il ragionamento interno dei modelli
+    // «thinking» (es. Qwen 3.5): i token del Regista servono tutti al JSON, non ai pensieri.
+    // I modelli senza questo parametro nel template lo ignorano.
     let structured_payload = json!({
         "messages": messages,
         "max_tokens": max_tokens,
         "temperature": temperature,
         "response_format": { "type": "json_object" },
+        "chat_template_kwargs": { "enable_thinking": false },
         "stream": false,
     });
 
@@ -1814,6 +1818,7 @@ async fn post_director_json_with_fallback(
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
+            "chat_template_kwargs": { "enable_thinking": false },
             "stream": false,
         });
         resp = http_client
@@ -1834,17 +1839,17 @@ async fn post_director_json_with_fallback(
         .await
         .map_err(|e| format!("JSON {label} non valido: {e}"))?;
 
-    let content = body
+    let raw_content = body
         .get("choices")
         .and_then(|c| c.get(0))
         .and_then(|c0| c0.get("message"))
         .and_then(|m| m.get("content"))
         .and_then(|s| s.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
+        .unwrap_or("");
 
-    Ok(content)
+    // Rete di sicurezza: se un modello «thinking» lascia comunque dei blocchi `<think>`,
+    // vengono tolti prima di cercare il JSON del Regista.
+    Ok(strip_think_tags(raw_content))
 }
 
 pub async fn request_pre_turn_director_from_url(
@@ -2316,6 +2321,7 @@ mod tests {
             let n1 = sock1.read(&mut buf1).await.unwrap_or(0);
             let req1 = String::from_utf8_lossy(&buf1[..n1]);
             assert!(req1.contains("response_format"));
+            assert!(req1.contains("enable_thinking"));
             let resp1 = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             sock1.write_all(resp1.as_bytes()).await.unwrap();
             sock1.shutdown().await.unwrap();
@@ -2326,6 +2332,7 @@ mod tests {
             let n2 = sock2.read(&mut buf2).await.unwrap_or(0);
             let req2 = String::from_utf8_lossy(&buf2[..n2]);
             assert!(!req2.contains("response_format"));
+            assert!(req2.contains("enable_thinking"));
             let inner = json!({
                 "posizioni": "Clara in doccia; Jeanne fuori tenda",
                 "barriera_attiva": true,
@@ -2365,6 +2372,46 @@ mod tests {
             parsed.filtered_last_user_turn.as_deref(),
             Some("«E cosa ne pensi?»")
         );
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn director_completion_strips_leftover_think_blocks_from_thinking_models() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.contains("\"enable_thinking\":false"));
+            let content = "<think>ragiono con {parentesi} che non sono il JSON</think>{\"summary\":\"Riassunto pulito\",\"director_notes\":\"Nota pulita\"}";
+            let body = json!({ "choices": [{ "message": { "content": content } }] }).to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+            sock.shutdown().await.unwrap();
+        });
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("http://{addr}/v1/chat/completions");
+        let msgs = vec![ChatMessage {
+            role: "user".to_string(),
+            content: "Aggiorna la memoria".to_string(),
+        }];
+        let raw = request_director_completion_from_url(&client, &url, &msgs)
+            .await
+            .expect("risposta 200 ok");
+        assert!(!raw.contains("<think>"));
+        let (summary, notes) =
+            extract_director_memory_json(&raw, "vecchio", "vecchie").expect("json estratto");
+        assert_eq!(summary, "Riassunto pulito");
+        assert_eq!(notes, "Nota pulita");
 
         server.await.unwrap();
     }

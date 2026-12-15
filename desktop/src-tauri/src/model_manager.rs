@@ -34,7 +34,7 @@ pub struct CatalogModelSpec {
     pub description: &'static str,
 }
 
-pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 8] = [
+pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 12] = [
     CatalogModelSpec {
         id: "nemomix-unleashed-12b-q5km",
         role: "actor",
@@ -138,6 +138,58 @@ pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 8] = [
         mmproj_filename: Some("Qwen2.5-VL-7B-Instruct-abliterated.mmproj-Q8_0.gguf"),
         mmproj_download_url: Some("https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-abliterated-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct-abliterated.mmproj-Q8_0.gguf"),
         description: "Modello visivo uncensored su GPU VRAM (Qwen 2.5 VL 7B + modulo occhi Q8_0): alternativa rapida e affidabile per compilare l'aspetto da foto o illustrazioni.",
+    },
+    CatalogModelSpec {
+        id: "cydonia-24b-v43-iq4xs",
+        role: "actor",
+        name: "Cydonia 24B v4.3 — Prosa Letteraria Uncensored (IQ4_XS)",
+        badge: "Nuovo · Prosa migliorata",
+        size_gb: 12.76,
+        mem_estimated_mb: 15100,
+        filename: "TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf",
+        download_url: "https://huggingface.co/bartowski/TheDrummer_Cydonia-24B-v4.3-GGUF/resolve/main/TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf",
+        mmproj_filename: None,
+        mmproj_download_url: None,
+        description: "Ultima versione di Cydonia (base Mistral Small 24B): prosa letteraria ricca e zero censure, compressione IQ4_XS calibrata per i 16 GB VRAM. Da provare in italiano contro la v4.1.",
+    },
+    CatalogModelSpec {
+        id: "gemma4-12b-heretic-q5km",
+        role: "actor",
+        name: "Gemma 4 12B Heretic — Dialoghi Uncensored (Q5_K_M)",
+        badge: "Nuovo · Da provare",
+        size_gb: 8.55,
+        mem_estimated_mb: 10800,
+        filename: "gemma-4-12b-heretic-Q5_K_M.gguf",
+        download_url: "https://huggingface.co/culturerevolt/gemma-4-12b-heretic-abliterated-GGUF/resolve/main/gemma-4-12b-heretic-Q5_K_M.gguf",
+        mmproj_filename: None,
+        mmproj_download_url: None,
+        description: "Gemma 4 12B senza rifiuti (metodo Heretic): erede di Gemma 3 per dialoghi e scene intimiste in italiano, ampio margine nei 16 GB VRAM. Richiede un motore llama.cpp recente (scaricato in automatico).",
+    },
+    CatalogModelSpec {
+        id: "qwen35-9b-abliterated-regista-q4km",
+        role: "director",
+        name: "Qwen 3.5 9B Abliterated — Regista Semantico (Q4_K_M)",
+        badge: "Nuovo · Regista evoluto",
+        size_gb: 5.63,
+        mem_estimated_mb: 6900,
+        filename: "Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf",
+        download_url: "https://huggingface.co/mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf",
+        mmproj_filename: None,
+        mmproj_download_url: None,
+        description: "Regista di nuova generazione su RAM/CPU (~7 GB): comprensione più fine dell'italiano per memoria, Lorebook ed eventi. Il ragionamento interno è disattivato per mantenere veloci e puliti i dati di regia.",
+    },
+    CatalogModelSpec {
+        id: "qwen35-4b-abliterated-regista-q4km",
+        role: "director",
+        name: "Qwen 3.5 4B Abliterated — Regista Leggero (Q4_K_M)",
+        badge: "Nuovo · Leggero e veloce",
+        size_gb: 2.71,
+        mem_estimated_mb: 3500,
+        filename: "Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf",
+        download_url: "https://huggingface.co/mradermacher/Huihui-Qwen3.5-4B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf",
+        mmproj_filename: None,
+        mmproj_download_url: None,
+        description: "Regista compatto di nuova generazione (~3,5 GB RAM): rapido su CPU Ryzen 5800X, successore naturale di Qwen 2.5 3B per memoria e Lorebook anche con scene esplicite.",
     },
 ];
 
@@ -1264,8 +1316,8 @@ mod tests {
     }
 
     #[test]
-    fn catalog_matches_expected_eight_models_with_director_and_vision() {
-        assert_eq!(RECOMMENDED_CATALOG.len(), 8);
+    fn catalog_matches_expected_twelve_models_with_director_and_vision() {
+        assert_eq!(RECOMMENDED_CATALOG.len(), 12);
         let ids: Vec<&str> = RECOMMENDED_CATALOG.iter().map(|m| m.id).collect();
         assert_eq!(
             ids,
@@ -1278,6 +1330,10 @@ mod tests {
                 "dolphin3-llama32-3b-regista-q4km",
                 "qwen3-vl-8b-abliterated-vision-q4km",
                 "qwen25-vl-7b-abliterated-vision-q4km",
+                "cydonia-24b-v43-iq4xs",
+                "gemma4-12b-heretic-q5km",
+                "qwen35-9b-abliterated-regista-q4km",
+                "qwen35-4b-abliterated-regista-q4km",
             ]
         );
         assert_eq!(RECOMMENDED_CATALOG[0].role, "actor");
@@ -1288,6 +1344,16 @@ mod tests {
         assert_eq!(RECOMMENDED_CATALOG[7].role, "vision");
         assert!(RECOMMENDED_CATALOG[6].mmproj_filename.is_some());
         assert!(RECOMMENDED_CATALOG[7].mmproj_filename.is_some());
+        assert_eq!(RECOMMENDED_CATALOG[8].role, "actor");
+        assert_eq!(RECOMMENDED_CATALOG[9].role, "actor");
+        assert_eq!(RECOMMENDED_CATALOG[10].role, "director");
+        assert_eq!(RECOMMENDED_CATALOG[11].role, "director");
+        let mut unique_ids: HashSet<&str> = HashSet::new();
+        let mut unique_files: HashSet<&str> = HashSet::new();
+        for spec in &RECOMMENDED_CATALOG {
+            assert!(unique_ids.insert(spec.id), "id duplicato: {}", spec.id);
+            assert!(unique_files.insert(spec.filename), "file duplicato: {}", spec.filename);
+        }
         for spec in &RECOMMENDED_CATALOG {
             validate_catalog_model_spec(spec).expect("catalog spec url & filename valid");
         }
@@ -1332,8 +1398,8 @@ mod tests {
         db.set_active_model("nemomix-unleashed-12b-q5km", "actor")
             .unwrap();
         let view = mgr.get_catalog_view().unwrap();
-        // 8 catalog entries + 1 local custom entry
-        assert_eq!(view.len(), 9);
+        // 12 catalog entries + 1 local custom entry
+        assert_eq!(view.len(), 13);
 
         let nemo = view
             .iter()
