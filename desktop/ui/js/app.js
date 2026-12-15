@@ -46,6 +46,11 @@
       hint: "Italiano naturale e moderno, dialoghi spontanei e diretti."
     },
     {
+      id: "erotico",
+      label: "Erotico",
+      hint: "Tensione sensuale, desiderio che cresce, pelle, respiro e sguardi. L'esplicitezza resta regolata dall'interruttore Modalità Esplicita."
+    },
+    {
       id: "personalizzato",
       label: "Personalizzato",
       hint: "Usa le tue istruzioni di stile scritte a mano nel riquadro sotto."

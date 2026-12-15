@@ -43,6 +43,13 @@ pub fn narrative_cliches_for_style(style: &str, custom_style_prompt: &str) -> St
             "Declinazione Contemporanea: notifiche o chiamate improvvise, imprevisti pratici (chiavi dimenticate, \
              blackout, pioggia improvvisa, vicino o collega inatteso), coincidenze imbarazzanti o rivelazioni casuali."
         }
+        "erotico" => {
+            "Declinazione Erotica: tensione sensuale che cresce per gradi, vicinanza forzata (blackout, temporale, \
+             spazio stretto, ospite che si ferma), interruzioni che spezzano il momento (passi, squillo, bussare alla porta), \
+             un oggetto, un profumo o un luogo del Lorebook che risveglia un desiderio o un ricordo intimo, \
+             una confessione sfiorata e mai finita, gelosie o rivalità che accendono l'attrazione, \
+             un gesto o uno sguardo che accorcia o infrange la distanza fra i personaggi."
+        }
         "personalizzato" => {
             let clean = sanitize_scenario_field(custom_style_prompt, 220);
             if clean.is_empty() {
@@ -224,6 +231,12 @@ pub fn style_instruction(style: &str) -> &'static str {
         "contemporaneo" => {
             "Stile letterario Contemporaneo: italiano vivo, moderno e diretto, dialoghi spontanei \
              e azioni essenziali senza arcaismi."
+        }
+        "erotico" => {
+            "Stile letterario Erotico: tensione sensuale e desiderio che crescono per gradi, attenzione a pelle, \
+             respiro, sguardi, profumi, tocchi e ritmo dei corpi; prosa italiana sensoriale e curata, \
+             mai volgare senza ragione né meccanica. Il livello di esplicitezza è regolato soltanto dalla \
+             MODALITÀ ESPLICITA; il consenso tra adulti resta sempre chiaro e la psicologia dei personaggi coerente."
         }
         _ => {
             "Stile letterario Gotico: luci fioche, ombre, tensione sottile, dettagli sensoriali \
@@ -2665,6 +2678,7 @@ mod tests {
             "fantasy_epico",
             "intimista",
             "contemporaneo",
+            "erotico",
         ] {
             story.settings.literary_style = style.to_string();
             story.settings.explicit_mode = false;
@@ -2678,6 +2692,20 @@ mod tests {
             assert!((b.repeat_penalty - 1.06).abs() < 0.001);
             assert!(b.messages[0].content.contains("MODALITÀ ESPLICITA: DISATTIVA"));
         }
+    }
+
+    #[test]
+    fn erotic_style_is_valid_and_calibrates_prompts_and_lore_cliches() {
+        assert_eq!(
+            crate::db::normalize_literary_style("Erotico").unwrap(),
+            "erotico"
+        );
+        assert!(style_instruction("erotico").contains("Stile letterario Erotico"));
+        assert!(style_instruction("erotico").contains("MODALITÀ ESPLICITA"));
+        let cliches = narrative_cliches_for_style("erotico", "");
+        assert!(cliches.contains("Declinazione Erotica"));
+        assert!(cliches.contains("La pistola di Čechov"));
+        assert!(!cliches.contains("Declinazione Gotica"));
     }
 
     #[test]

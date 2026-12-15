@@ -8,13 +8,14 @@ use std::sync::Mutex;
 pub const PERSONA_COLORS: [&str; 5] = ["#8E8578", "#A88B6E", "#7B8FA1", "#9C7A8E", "#7F9B82"];
 pub const CHAR_COLORS: [&str; 5] = ["#D4A359", "#7EA6B8", "#C97D8A", "#9B8AC4", "#7BB392"];
 
-pub const VALID_STYLES: [&str; 7] = [
+pub const VALID_STYLES: [&str; 8] = [
     "classico",
     "gotico",
     "noir",
     "fantasy_epico",
     "intimista",
     "contemporaneo",
+    "erotico",
     "personalizzato",
 ];
 

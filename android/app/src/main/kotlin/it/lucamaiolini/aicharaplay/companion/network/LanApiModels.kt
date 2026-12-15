@@ -297,5 +297,6 @@ val LITERARY_STYLES: List<LiteraryStyleOption> = listOf(
     LiteraryStyleOption("fantasy_epico", "Fantasy Epico", "Tono solenne, senso del mondo ed evocazione."),
     LiteraryStyleOption("intimista", "Intimista", "Sguardi, silenzi, sfumature emotive e vicinanza."),
     LiteraryStyleOption("contemporaneo", "Contemporaneo", "Italiano naturale, moderno e dialoghi diretti."),
+    LiteraryStyleOption("erotico", "Erotico", "Tensione sensuale e desiderio; esplicitezza regolata dalla Modalità Esplicita."),
     LiteraryStyleOption("personalizzato", "Personalizzato", "Istruzioni personalizzate scritte per la storia.")
 )

@@ -129,6 +129,7 @@ pub fn style_label(style_key: &str) -> &str {
         "fantasy_epico" | "fantasy" => "Fantasy Epico",
         "intimista" => "Intimista",
         "contemporaneo" => "Contemporaneo",
+        "erotico" => "Erotico",
         "personalizzato" => "Personalizzato",
         other => other,
     }

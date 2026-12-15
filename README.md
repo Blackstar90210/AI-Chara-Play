@@ -36,7 +36,7 @@ Applicazione desktop **100% portatile e gratuita per Windows** (zero installazio
 ### Salotto Letterario & Regia Narrativa
 - **Scelta esplicita della prima mossa:** ogni nuova storia nasce pulita senza messaggi automatici; puoi scrivere subito il tuo turno oppure premere **Cedi la prima mossa all'AI**.
 - **Anti-impersonazione utente rafforzata:** regole esplicite all'inizio e alla fine del contesto, esclusione della scheda attiva dell'utente al turno di apertura e *stop token* automatici sui nomi dei profili utente per impedire all'AI di parlare o agire al tuo posto.
-- **Stili, Esplicito e Controllo Totale:** 7 stili letterari (+ stile personalizzato), interruttore rapido **Esplicito ON/OFF**, chat multi-personaggio, varianti con rigenerazione, modifica dei messaggi, riavvolgimento (*rewind*), **Memoria Lunga** bloccabile dall'utente e **Lorebook** dinamico a parole chiave.
+- **Stili, Esplicito e Controllo Totale:** 8 stili letterari (Classico, Gotico, Noir, Fantasy Epico, Intimista, Contemporaneo, Erotico + stile personalizzato), interruttore rapido **Esplicito ON/OFF**, chat multi-personaggio, varianti con rigenerazione, modifica dei messaggi, riavvolgimento (*rewind*), **Memoria Lunga** bloccabile dall'utente e **Lorebook** dinamico a parole chiave.
 
 ### Archivio SQLite, Importa / Esporta e Migrazione V1
 - **Database locale statico (`rusqlite`):** se provieni dalla precedente V1 (`project_master.db` o vecchio `ai_chara_play.db`), il programma migra automaticamente i tuoi dati creando prima una copia di sicurezza in `data/backups/`.

@@ -66,6 +66,10 @@ fn style_opener(style: &str, custom_prompt: &str, speaker_name: &str) -> String 
             "*{} espirò piano e si sporse in avanti, cercando i tuoi occhi con sincerità diretta.*",
             speaker_name
         ),
+        "erotico" => format!(
+            "*{} lasciò che il respiro si facesse più lento, avvicinandosi fino a sentire il calore della tua pelle prima ancora di toccarla.*",
+            speaker_name
+        ),
         "personalizzato" => {
             let trimmed = custom_prompt.trim();
             if !trimmed.is_empty() {
@@ -609,6 +613,13 @@ fn build_simulated_lore_event_reply(
             "Arrivo inatteso",
             format!(
                 "*Un imprevisto legato a «{title}» interruppe l'equilibrio della conversazione, inducendo {} a sollevare lo sguardo con composta sorpresa.* «Sembra che questa serata abbia ancora qualcosa in serbo{detail_clause}.» *Attese in silenzio la tua risposta.*",
+                speaker.name
+            ),
+        ),
+        "erotico" => (
+            "Interruzione sul momento più teso",
+            format!(
+                "*Un imprevisto legato a «{title}» spezzò il momento proprio mentre la distanza fra voi si faceva più sottile, e {} trattenne il respiro.* «Proprio adesso…{detail_clause}» *Sorrise appena, senza allontanarsi, lasciando a te la prossima mossa.*",
                 speaker.name
             ),
         ),

@@ -15,6 +15,7 @@
     fantasy_epico: true,
     intimista: true,
     contemporaneo: true,
+    erotico: true,
     personalizzato: true
   };
   var DOS_RESERVED = {
@@ -102,17 +103,26 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.2.0-alpha.5",
+        current_version: "2.2.0-alpha.6",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.2.0-alpha.5",
+        latest_version: "2.2.0-alpha.6",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         local_history: [
+          {
+            version: "2.2.0-alpha.6",
+            name: "v2.2.0-alpha.6 — Stile letterario Erotico",
+            published_at: "15.12.2026",
+            highlights: [
+              "Nuovo stile letterario «Erotico» (PC e Android): tensione sensuale e desiderio che crescono per gradi, prosa italiana sensoriale e curata. L'esplicitezza resta regolata solo dall'interruttore Modalità Esplicita.",
+              "Il Lorebook è calibrato anche su questo stile: gli eventi dietro le quinte usano cliché adatti (vicinanza forzata, interruzioni nel momento più teso, oggetti o profumi che risvegliano il desiderio, confessioni sfiorate)."
+            ]
+          },
           {
             version: "2.2.0-alpha.5",
             name: "v2.2.0-alpha.5 — Salva nel Lorebook da un messaggio",
@@ -721,6 +731,7 @@
       fantasy_epico: "*Come custode di un patto più antico delle mura stesse, " + speakerName + " sollevò lo sguardo con calma solenne.*",
       intimista: "*" + speakerName + " accorciò di un passo la distanza, lasciando che lo sguardo dicesse ciò che la voce ancora tratteneva.*",
       contemporaneo: "*" + speakerName + " espirò piano e si sporse in avanti, cercando i tuoi occhi con sincerità diretta.*",
+      erotico: "*" + speakerName + " lasciò che il respiro si facesse più lento, avvicinandosi fino a sentire il calore della tua pelle prima ancora di toccarla.*",
       personalizzato: "*" + speakerName + " raccolse il filo del momento seguendo il tono personale impostato nella regia.*"
     };
     return openers[style] || openers.gotico;
@@ -946,7 +957,7 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.2.0-alpha.5",
+      version: "2.2.0-alpha.6",
       phase: "Fase 6 — Vision Locale in VRAM + LAN QR+PIN & Companion Android 15",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",

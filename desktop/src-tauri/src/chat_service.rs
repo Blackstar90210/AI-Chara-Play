@@ -89,6 +89,7 @@ fn build_fallback_lore_event(
         "intimista" => "Interruzione sul momento più teso",
         "contemporaneo" => "Imprevisto ambientale",
         "classico" => "Arrivo inatteso",
+        "erotico" => "Interruzione sul momento più teso",
         _ => "La pistola di Čechov",
     };
     let content_preview = sanitize_ui_single_line(&entry.content, 180);

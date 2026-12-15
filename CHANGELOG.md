@@ -2,6 +2,15 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.2.0-alpha.6] - 15.12.2026
+### Aggiunto (Stile letterario «Erotico» e Lorebook calibrato sul genere)
+- **Nuovo stile letterario `erotico` (`db.rs`, `prompt_builder.rs`, `exporters.rs`, `simulator.rs`):** ottava opzione accanto a Classico, Gotico, Noir, Fantasy Epico, Intimista, Contemporaneo e Personalizzato.
+  - Istruzione per l'AI Attore: tensione sensuale e desiderio che crescono per gradi, attenzione a pelle, respiro, sguardi, profumi e ritmo dei corpi, prosa italiana curata e mai volgare senza ragione.
+  - Lo stile **non attiva da solo** la Modalità Esplicita: il livello di esplicitezza resta regolato soltanto dall'interruttore **Esplicito ON/OFF** (a Modalità Esplicita spenta l'AI evita le scene sessualmente esplicite); il consenso tra adulti e la coerenza psicologica restano sempre richiesti.
+- **Lorebook calibrato sul genere (`prompt_builder.rs`, `chat_service.rs`, `simulator.rs`):** il repertorio dei classici cliché usato dall'AI Regista per gli eventi dal Lorebook ha una nuova *Declinazione Erotica* (vicinanza forzata come blackout o temporale, interruzioni nel momento più teso, oggetti/profumi/luoghi del Lorebook che risvegliano un desiderio o un ricordo intimo, confessioni sfiorate, gelosie e rivalità, gesti e sguardi che accorciano la distanza). Anche l'evento di ripiego e quello della *Prova simulata* seguono lo stile.
+- **Interfaccia allineata PC & Companion Android:** «Erotico» compare nei selettori di stile di PC (`desktop/ui/js/app.js`, ponte `tauri-bridge.js`) e Android (`LanApiModels.kt`, menu stile del Cassetto Regia). Le storie e i file importati o esportati con stile `erotico` sono riconosciuti.
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla pre-release **`v2.2.0-alpha.6`** (`versionCode = 16` su Android).
+
 ## [2.2.0-alpha.5] - 15.12.2026
 ### Aggiunto (Salva nel Lorebook da un messaggio — AI Regista Archivista)
 - **Trasforma un fumetto in una voce del Lorebook (`prompt_builder.rs`, `llama_orchestrator.rs`, `chat_service.rs`):**
