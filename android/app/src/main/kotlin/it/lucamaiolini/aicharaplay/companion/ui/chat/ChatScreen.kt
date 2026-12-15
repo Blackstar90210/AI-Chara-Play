@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -123,6 +124,7 @@ fun ChatScreen(
     onSwitchVariant: (String, Int) -> Unit,
     onEditMessage: (String, String) -> Unit,
     onRewindToMessage: (String) -> Unit,
+    onExtractLorebookFromMessage: (String) -> Unit,
     onSelectTargetCharacter: (String?) -> Unit,
     onPatchSettings: (StorySettingsPatch, String?) -> Unit,
     onToggleGlobalDirector: (Boolean) -> Unit,
@@ -378,7 +380,11 @@ fun ChatScreen(
                             onRegenerate = { onRegenerateVariant(msg.id) },
                             onSwitchVariant = { idx -> onSwitchVariant(msg.id, idx) },
                             onEdit = { editingMessage = msg },
-                            onRewind = { rewindTarget = msg }
+                            onRewind = { rewindTarget = msg },
+                            isSavingToLorebook = state.loreExtractingMessageId == msg.id,
+                            canSaveToLorebook = state.loreExtractingMessageId == null &&
+                                !state.isSending && state.streamingMessageId == null,
+                            onSaveToLorebook = { onExtractLorebookFromMessage(msg.id) }
                         )
                     }
                     item { Spacer(modifier = Modifier.height(8.dp)) }
@@ -637,7 +643,10 @@ private fun MessageBubbleCard(
     onRegenerate: () -> Unit,
     onSwitchVariant: (Int) -> Unit,
     onEdit: () -> Unit,
-    onRewind: () -> Unit
+    onRewind: () -> Unit,
+    isSavingToLorebook: Boolean = false,
+    canSaveToLorebook: Boolean = true,
+    onSaveToLorebook: () -> Unit = {}
 ) {
     val isUser = msg.role == "user"
     val rawText = msg.variants.getOrNull(msg.activeVariant).orEmpty()
@@ -726,6 +735,17 @@ private fun MessageBubbleCard(
                                 onClick = {
                                     menuExpanded = false
                                     onEdit()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (isSavingToLorebook) "Salvataggio nel Lorebook…" else "Salva nel Lorebook")
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null) },
+                                enabled = canSaveToLorebook,
+                                onClick = {
+                                    menuExpanded = false
+                                    onSaveToLorebook()
                                 }
                             )
                             DropdownMenuItem(

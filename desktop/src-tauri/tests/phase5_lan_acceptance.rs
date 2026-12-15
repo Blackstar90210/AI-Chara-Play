@@ -284,6 +284,54 @@ async fn acceptance_lan_server_pairing_auth_chat_sse_and_disconnect() {
     assert_eq!(lore_ev_json["simulated"], true);
     assert_eq!(lore_ev_json["story"]["messages"].as_array().unwrap().len(), 4);
 
+    // 7c. Endpoint protetto POST /api/v2/lan/stories/{id}/messages/{msg_id}/lorebook:
+    //     - 401 senza Bearer token
+    //     - 409 DIRECTOR_NOT_READY senza Regista in esecuzione (use_simulation=false)
+    //     - 200 OK in modalità simulata -> crea voce Lorebook nel DB della storia
+    let msg_id_for_lore = lore_ev_json["story"]["messages"][2]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let unauth_extract = client
+        .post(format!(
+            "{live_base}/api/v2/lan/stories/{story_id}/messages/{msg_id_for_lore}/lorebook"
+        ))
+        .json(&json!({ "use_simulation": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth_extract.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    let not_ready_extract = client
+        .post(format!(
+            "{live_base}/api/v2/lan/stories/{story_id}/messages/{msg_id_for_lore}/lorebook"
+        ))
+        .bearer_auth(&token)
+        .json(&json!({ "use_simulation": false }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(not_ready_extract.status(), reqwest::StatusCode::CONFLICT);
+
+    let sim_extract = client
+        .post(format!(
+            "{live_base}/api/v2/lan/stories/{story_id}/messages/{msg_id_for_lore}/lorebook"
+        ))
+        .bearer_auth(&token)
+        .json(&json!({ "use_simulation": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sim_extract.status(), reqwest::StatusCode::OK);
+    let extracted_entry: Value = sim_extract.json().await.unwrap();
+    assert!(!extracted_entry["title"].as_str().unwrap().is_empty());
+    assert!(!extracted_entry["keywords"].as_array().unwrap().is_empty());
+    assert!(extracted_entry["content"]
+        .as_str()
+        .unwrap()
+        .contains("Risposta simulata")
+        || !extracted_entry["content"].as_str().unwrap().is_empty());
+
     let mut collected = String::new();
     let deadline = tokio::time::sleep(Duration::from_secs(2));
     tokio::pin!(deadline);

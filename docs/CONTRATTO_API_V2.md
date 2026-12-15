@@ -1,6 +1,6 @@
 # AI Chara-Play v2.0 — Contratto API & Architettura Nativa
 
-**Versione contratto:** `2.2.0-alpha.4` (Eventi Narrativi dal Lorebook & Cliché + Abbinamento Persistente LAN + Vision Locale + Companion Android 15 `.apk`)  
+**Versione contratto:** `2.2.0-alpha.5` (Salva nel Lorebook da un messaggio + Eventi Narrativi dal Lorebook & Cliché + Abbinamento Persistente LAN + Vision Locale + Companion Android 15 `.apk`)  
 **Responsabile Backend:** Dario (`dario-motore-ai_locale`)  
 **Destinatari:** Viola (`desktop/ui/`), Divisione Android (`android/`), Pietro (QA), Maria Grazia (Sicurezza)
 
@@ -302,6 +302,7 @@ Tutti i 40 comandi delle Fasi 1–2 restano invariati e retrocompatibili (inclus
 | `stop_ai_role` | `{ role: "actor" \| "director" }` | `RoleInstanceSnapshot` |
 | `start_story_with_ai` | `{ storyId: string, targetCharacterId?: string \| null, useSimulation?: bool \| null }` | `ChatStartResult`: `{ story_id, message_id, speaker_id, speaker_name, variant_index, variants_total, simulated, story, message }` — utilizzabile solo quando `story.messages` è vuoto (altrimenti errore `"La storia è già iniziata: scrivi il prossimo turno o rigenera l'ultima risposta."`). Se `useSimulation: true` inserisce la sola apertura `assistant` simulata ed emette `message_start`/`token`/`message_done`; altrimenti richiede Attore `ready` (errore `ACTOR_NOT_READY: ...` se assente), usa `build_actor_prompt` con turno sintetico non salvato in DB e avvia streaming SSE reale + regia asincrona |
 | `trigger_lore_event` | `{ storyId: string, targetCharacterId?: string \| null, useSimulation?: bool \| null }` | `ChatStartResult` — chiede subito all'AI Regista di ideare un evento sfruttando una voce abilitata del Lorebook e i classici cliché calibrati sullo stile (richiede almeno 1 voce Lorebook abilitata; in modalità reale richiede Attore + Regista pronti, in *Prova simulata* genera un evento simulato). Emette `director_status` (`event_planning` → `event_triggered`) + streaming risposta dell'AI Attore |
+| `extract_lorebook_event_from_message` | `{ storyId: string, messageId: string, useSimulation?: bool \| null }` | `LorebookEntry` — l'AI Regista (CPU/RAM) trasforma il fumetto indicato (utente o AI) in una nuova voce Lorebook abilitata (`title`, 2–6 `keywords`, `content` ≤ 480 caratteri, `always_active`), escludendo sempre i pensieri privati `((...))` e rifiutando messaggi vuoti o di soli pensieri privati. In modalità reale richiede la Regista attiva e pronta (altrimenti errore `DIRECTOR_NOT_READY: …`); in *Prova simulata* crea una voce di prova senza AI. Se il JSON del Regista è troncato o non valido salva comunque una voce di ripiego pulita. Emette `director_status` (`lore_extracting` → `ready`) e `stories_changed` (`reason: "lorebook_updated"`) |
 | `send_chat_message` | `{ storyId: string, input: { content, user_persona_id?, target_character_id?, use_simulation? } }` | `ChatStartResult`: `{ story_id, message_id, speaker_id, speaker_name, variant_index, variants_total, simulated, story, message }` — se `use_simulation: true` usa simulatore; altrimenti richiede Attore `ready`, salva turno utente + placeholder AI, avvia streaming reale + regia asincrona |
 | `regenerate_chat_variant` | `{ storyId: string, messageId: string, useSimulation?: bool }` | `ChatStartResult` — genera una nuova variante in streaming (o simulata) usando il contesto precedente al messaggio |
 | `stop_generation` | `{ storyId: string }` | `{ stopped: bool }` — interrompe immediatamente lo streaming SSE dell'Attore |
@@ -310,7 +311,7 @@ Tutti i 40 comandi delle Fasi 1–2 restano invariati e retrocompatibili (inclus
   - `event: "message_start"`: `{ story_id, event, message_id, speaker_id, speaker_name, variant_index, variants_total, is_regeneration }`
   - `event: "token"`: `{ story_id, event, message_id, delta }`
   - `event: "message_done"`: `{ story_id, event, message_id, full_text, variant_index, tokens_generated, tokens_per_sec, is_regeneration }`
-  - `event: "director_status"`: `{ story_id, event, status: "checking" \| "event_planning" \| "event_triggered" \| "updating" \| "ready", memory_updated?, activated_lore_ids?, lore_event_title?, lore_event_cliche?, lore_event_summary? }`
+  - `event: "director_status"`: `{ story_id, event, status: "checking" \| "event_planning" \| "event_triggered" \| "lore_extracting" \| "updating" \| "ready", memory_updated?, activated_lore_ids?, lore_event_title?, lore_event_cliche?, lore_event_summary? }`
   - `event: "error"`: `{ story_id, event, message_id?, code, message }`
 
 ---
@@ -442,6 +443,7 @@ Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente l
 - `POST /api/v2/lan/stories/{id}/lore-event` (`{ target_character_id?, use_simulation? }`) → `ChatStartResult` (forza un evento dal Lorebook con l'AI Regista o simulatore).
 - `POST /api/v2/lan/stories/{id}/messages` (`SendMessageInput`) → `ChatStartResult`.
 - `POST /api/v2/lan/stories/{id}/messages/{msg_id}/regenerate` (`{ use_simulation? }`) → `ChatStartResult`.
+- `POST /api/v2/lan/stories/{id}/messages/{msg_id}/lorebook` (`{ use_simulation? }`) → `LorebookEntry` (salva il fumetto come nuova voce Lorebook tramite l'AI Regista; `401` senza Bearer token, `409` se la Regista non è pronta, `404` se storia/messaggio non esistono, `400` per messaggi vuoti o di soli pensieri privati).
 - `PATCH /api/v2/lan/stories/{id}/messages/{msg_id}` (`{ content }`) → `Message`.
 - `POST /api/v2/lan/stories/{id}/messages/{msg_id}/variant` (`{ variant_index }`) → `Message`.
 - `POST /api/v2/lan/stories/{id}/rewind` (`{ message_id }`) → `Story`.

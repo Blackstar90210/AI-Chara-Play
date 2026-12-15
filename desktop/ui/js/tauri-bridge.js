@@ -102,17 +102,26 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.2.0-alpha.4",
+        current_version: "2.2.0-alpha.5",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.2.0-alpha.4",
+        latest_version: "2.2.0-alpha.5",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         local_history: [
+          {
+            version: "2.2.0-alpha.5",
+            name: "v2.2.0-alpha.5 — Salva nel Lorebook da un messaggio",
+            published_at: "15.12.2026",
+            highlights: [
+              "Nuovo pulsante «📜 Al Lorebook» sotto ogni fumetto (PC) e voce «Salva nel Lorebook» nel menu del fumetto (Android): l'AI Regista (CPU/RAM) trasforma quel momento in una nuova voce del Lorebook con titolo, parole chiave e descrizione.",
+              "I pensieri privati ((...)) non vengono mai salvati; funziona anche in Prova simulata e la voce resta modificabile in Memoria & Lore."
+            ]
+          },
           {
             version: "2.2.0-alpha.4",
             name: "v2.2.0-alpha.4 — Eventi Narrativi dal Lorebook (AI Regista & Classici Cliché)",
@@ -937,7 +946,7 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.2.0-alpha.4",
+      version: "2.2.0-alpha.5",
       phase: "Fase 6 — Vision Locale in VRAM + LAN QR+PIN & Companion Android 15",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",
@@ -1791,6 +1800,62 @@
       content: String((input && input.content) || "").trim(),
       enabled: input && input.enabled !== undefined ? Boolean(input.enabled) : true,
       always_active: Boolean(input && input.always_active)
+    };
+    story.lorebook.push(entry);
+    story.updated_at = nowIso();
+    return clone(entry);
+  }
+
+  // Trasforma un fumetto della chat in una nuova voce del Lorebook tramite l'AI Regista (RAM/CPU).
+  // I pensieri privati ((...)) dei turni utente non vengono mai salvati.
+  async function extractLorebookFromMessage(storyId, messageId, useSimulation) {
+    if (isTauriRuntime()) {
+      return invokeRequired("extract_lorebook_event_from_message", {
+        storyId: storyId,
+        messageId: messageId,
+        useSimulation: Boolean(useSimulation)
+      });
+    }
+    var story = mockStore.stories.find(function (s) { return s.id === storyId; });
+    if (!story) {
+      throw new Error("Storia non trovata.");
+    }
+    var msg = (story.messages || []).find(function (m) { return m.id === messageId; });
+    if (!msg) {
+      throw new Error("Messaggio non trovato in questa storia.");
+    }
+    if (!Boolean(useSimulation) && mockStore.dual_ai.director_status !== "ready") {
+      var notReady = new Error("Per far aggiungere un evento al Lorebook dall'AI Regista attiva e avvia la Regista in RAM dal Pannello Regia (oppure attiva la Prova simulata).");
+      notReady.code = "DIRECTOR_NOT_READY";
+      throw notReady;
+    }
+    var variants = Array.isArray(msg.variants) ? msg.variants : [""];
+    var raw = String(variants[msg.active_variant || 0] || "").trim();
+    var visible = msg.role === "user" ? raw.replace(/\(\([\s\S]*?\)\)/g, " ") : raw;
+    visible = visible.replace(/\s+/g, " ").trim();
+    if (!visible) {
+      throw new Error(msg.role === "user"
+        ? "Questo messaggio contiene soltanto pensieri privati ((...)) nascosti all'AI e non può essere aggiunto al Lorebook."
+        : "Il messaggio non contiene testo narrativo da salvare nel Lorebook.");
+    }
+    var words = visible.split(" ").map(function (w) { return w.replace(/[*«»"'.,;:]/g, ""); })
+      .filter(Boolean);
+    var speaker = String(msg.speaker_name || "").trim() || "Personaggio";
+    var title = words.slice(0, 5).join(" ").slice(0, 72) || ("Evento: " + speaker);
+    var keywords = [];
+    words.forEach(function (w) {
+      if (keywords.length < 4 && w.length >= 4 && keywords.indexOf(w) === -1) {
+        keywords.push(w);
+      }
+    });
+    var snippet = visible.length > 220 ? visible.slice(0, 220) + "…" : visible;
+    var entry = {
+      id: nextId("lore"),
+      title: title,
+      keywords: keywords,
+      content: "Evento emerso dal turno di " + speaker + ": " + snippet,
+      enabled: true,
+      always_active: false
     };
     story.lorebook.push(entry);
     story.updated_at = nowIso();
@@ -3763,6 +3828,7 @@
     updateMemory: updateMemory,
     listLorebook: listLorebook,
     createLorebookEntry: createLorebookEntry,
+    extractLorebookFromMessage: extractLorebookFromMessage,
     updateLorebookEntry: updateLorebookEntry,
     deleteLorebookEntry: deleteLorebookEntry,
 

@@ -1,5 +1,7 @@
 use crate::commands::{ChatStartResult, ChatStreamEvent};
-use crate::db::{Character, DatabaseManager, Message, Persona, Scenario, SendMessageInput, Story};
+use crate::db::{
+    Character, DatabaseManager, LorebookEntry, Message, Persona, Scenario, SendMessageInput, Story,
+};
 use crate::events_hub::SharedEventHub;
 use crate::llama_orchestrator::{DualAIOrchestrator, GenerationGuard, ACTOR_CONTEXT_TOKENS};
 use crate::prompt_builder;
@@ -1080,4 +1082,65 @@ pub fn regenerate_chat_variant_shared(
         story: None,
         message: Some(updated_msg),
     })
+}
+
+pub async fn extract_lorebook_event_from_message_shared(
+    db: Arc<DatabaseManager>,
+    orchestrator: Arc<DualAIOrchestrator>,
+    events: Arc<SharedEventHub>,
+    story_id: &str,
+    message_id: &str,
+    use_simulation: Option<bool>,
+) -> Result<LorebookEntry, String> {
+    if use_simulation == Some(true) {
+        let entry =
+            simulator::extract_simulated_lorebook_from_message(&db, story_id, message_id)?;
+        events.emit_story_updated(story_id, "lorebook_updated");
+        return Ok(entry);
+    }
+
+    let story = db.get_story(story_id)?;
+    let target_msg = story
+        .messages
+        .iter()
+        .find(|m| m.id == message_id)
+        .cloned()
+        .ok_or_else(|| "Messaggio non trovato in questa storia.".to_string())?;
+
+    let visible_text = prompt_builder::extract_visible_message_for_lore(&target_msg)?;
+
+    if !db.get_director_enabled().unwrap_or(false) || !orchestrator.is_director_ready() {
+        return Err(
+            "DIRECTOR_NOT_READY: Per far aggiungere un evento al Lorebook dall'AI Regista attiva e avvia la Regista in RAM dal Pannello Regia (oppure attiva la Prova simulata)."
+                .to_string(),
+        );
+    }
+
+    let scenario = match story.scenario_id.as_deref() {
+        Some(sid) => db.list_scenarios()?.into_iter().find(|s| s.id == sid),
+        None => None,
+    };
+    let msgs = prompt_builder::build_extract_lore_from_message_prompt(
+        &story,
+        &target_msg,
+        &visible_text,
+        scenario.as_ref(),
+    );
+
+    let mut start_ev = make_chat_event(story_id, "director_status");
+    start_ev.status = Some("lore_extracting".to_string());
+    events.emit_chat(start_ev);
+
+    let extract_res = orchestrator
+        .run_director_extract_lore_from_message(&msgs, &target_msg.speaker_name, &visible_text)
+        .await;
+
+    let mut ready_ev = make_chat_event(story_id, "director_status");
+    ready_ev.status = Some("ready".to_string());
+    events.emit_chat(ready_ev);
+
+    let lore_input = extract_res?;
+    let entry = db.create_lorebook_entry(story_id, lore_input)?;
+    events.emit_story_updated(story_id, "lorebook_updated");
+    Ok(entry)
 }

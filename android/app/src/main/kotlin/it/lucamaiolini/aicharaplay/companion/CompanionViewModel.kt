@@ -61,6 +61,7 @@ data class CompanionUiState(
     val directorEventPlanning: Boolean = false,
     val directorUpdating: Boolean = false,
     val lastLoreEventBanner: String? = null,
+    val loreExtractingMessageId: String? = null,
 
     val personas: List<Persona> = emptyList(),
     val characters: List<Character> = emptyList(),
@@ -1090,6 +1091,53 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                 _ui.update { it.copy(toastMessage = "Voce Lorebook aggiunta.") }
             } catch (e: Exception) {
                 showErrorOrInvalidate(e)
+            }
+        }
+    }
+
+    /** Chiede all'AI Regista del PC di salvare il fumetto indicato come nuova voce del Lorebook. */
+    fun extractLorebookFromMessage(messageId: String) {
+        val sess = _ui.value.session ?: return
+        val story = _ui.value.activeStory ?: return
+        if (_ui.value.isSending || _ui.value.streamingMessageId != null) return
+        if (_ui.value.loreExtractingMessageId != null) return
+        val endpoint = LanEndpoint(sess.host, sess.port)
+        val directorReady = _ui.value.directorEnabled && _ui.value.dualAi.directorStatus == "ready"
+        val useSim = if (!directorReady && _ui.value.simulationFallback) true else null
+        viewModelScope.launch {
+            _ui.update { it.copy(loreExtractingMessageId = messageId) }
+            try {
+                val entry = api.extractLorebookFromMessage(
+                    endpoint,
+                    sess.sessionToken,
+                    story.id,
+                    messageId,
+                    useSim
+                )
+                val current = _ui.value.activeStory
+                if (current != null && current.id == story.id && current.lorebook.none { it.id == entry.id }) {
+                    updateStoryInState(current.copy(lorebook = current.lorebook + entry))
+                }
+                _ui.update {
+                    it.copy(
+                        loreExtractingMessageId = null,
+                        toastMessage = "📜 Aggiunta al Lorebook: «${entry.title}»"
+                    )
+                }
+            } catch (e: CancellationException) {
+                _ui.update { it.copy(loreExtractingMessageId = null) }
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(loreExtractingMessageId = null) }
+                if (e is LanApiException && e.httpCode == 409) {
+                    _ui.update {
+                        it.copy(
+                            toastMessage = e.message.removePrefix("DIRECTOR_NOT_READY:").trim()
+                        )
+                    }
+                } else {
+                    showErrorOrInvalidate(e)
+                }
             }
         }
     }

@@ -256,6 +256,21 @@ class LanApiClient {
         bodyJson = json.encodeToString(RegenerateInput(useSimulation))
     )
 
+    /** Chiede all'AI Regista del PC di trasformare un fumetto in una nuova voce del Lorebook. */
+    suspend fun extractLorebookFromMessage(
+        endpoint: LanEndpoint,
+        token: String,
+        storyId: String,
+        messageId: String,
+        useSimulation: Boolean? = null
+    ): LorebookEntry = executeJson(
+        endpoint,
+        "/api/v2/lan/stories/$storyId/messages/$messageId/lorebook",
+        method = "POST",
+        token = token,
+        bodyJson = json.encodeToString(RegenerateInput(useSimulation))
+    )
+
     suspend fun editMessage(
         endpoint: LanEndpoint,
         token: String,

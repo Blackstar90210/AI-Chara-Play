@@ -1,6 +1,6 @@
 use crate::chat_service::{
-    regenerate_chat_variant_shared, send_chat_message_shared, start_story_with_ai_shared,
-    trigger_lore_event_shared,
+    extract_lorebook_event_from_message_shared, regenerate_chat_variant_shared,
+    send_chat_message_shared, start_story_with_ai_shared, trigger_lore_event_shared,
 };
 #[cfg(test)]
 use crate::chat_service::{prepare_real_start_story_with_ai, start_story_with_ai_sim_core};
@@ -1243,6 +1243,26 @@ pub fn regenerate_chat_variant(
 }
 
 #[tauri::command]
+pub async fn extract_lorebook_event_from_message(
+    story_id: String,
+    message_id: String,
+    use_simulation: Option<bool>,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LorebookEntry, String> {
+    state.events.attach_app_handle(app_handle);
+    extract_lorebook_event_from_message_shared(
+        Arc::clone(&state.db),
+        Arc::clone(&state.orchestrator),
+        Arc::clone(&state.events),
+        &story_id,
+        &message_id,
+        use_simulation,
+    )
+    .await
+}
+
+#[tauri::command]
 pub fn trigger_lore_event(
     story_id: String,
     target_character_id: Option<String>,
@@ -1522,7 +1542,7 @@ mod tests {
 
         assert_eq!(json["app_name"], "AI Chara-Play");
         assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(json["version"], "2.2.0-alpha.4");
+        assert_eq!(json["version"], "2.2.0-alpha.5");
         assert_eq!(json["runtime_mode"], "tauri-native-portable");
         assert_eq!(
             json["phase"],

@@ -632,6 +632,58 @@ fn build_simulated_lore_event_reply(
     (cliche.to_string(), directive, scene_beat)
 }
 
+/// Estrae e salva una voce Lorebook in modalità Prova simulata a partire da un fumetto,
+/// escludendo rigorosamente eventuali pensieri privati `((...))` dei turni utente.
+pub fn extract_simulated_lorebook_from_message(
+    db: &DatabaseManager,
+    story_id: &str,
+    message_id: &str,
+) -> Result<crate::db::LorebookEntry, String> {
+    let story = db.get_story(story_id)?;
+    let target_msg = story
+        .messages
+        .iter()
+        .find(|m| m.id == message_id)
+        .ok_or_else(|| "Messaggio non trovato in questa storia.".to_string())?;
+
+    let visible = crate::prompt_builder::extract_visible_message_for_lore(target_msg)?;
+    let speaker = if target_msg.speaker_name.trim().is_empty() {
+        "Personaggio"
+    } else {
+        target_msg.speaker_name.trim()
+    };
+
+    let (snippet, truncated) = truncate_chars(&visible, 220);
+    let ellipsis = if truncated { "…" } else { "" };
+
+    let words: Vec<&str> = visible
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| matches!(c, '*' | '«' | '»' | '"' | '\'' | ',' | '.' | ';' | ':')))
+        .filter(|w| !w.is_empty())
+        .take(5)
+        .collect();
+    let title = if words.is_empty() {
+        format!("Evento: {speaker}")
+    } else {
+        let (t, _) = truncate_chars(&words.join(" "), 72);
+        t
+    };
+
+    let keywords = crate::prompt_builder::derive_keywords_from_text(&title, &visible, speaker);
+    let content = format!("Evento emerso dal turno di {speaker}: {snippet}{ellipsis}");
+
+    db.create_lorebook_entry(
+        story_id,
+        crate::db::LorebookInput {
+            title,
+            keywords,
+            content,
+            enabled: true,
+            always_active: false,
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -905,5 +957,43 @@ mod tests {
         let err = trigger_simulated_lore_event(&db, &empty_lore_story.id, None, &[])
             .expect_err("must reject empty lorebook");
         assert!(err.contains("Lorebook"));
+    }
+
+    #[test]
+    fn extract_simulated_lorebook_from_message_saves_entry_and_blocks_private_thoughts_only() {
+        let db = seeded_db();
+        let story = send_simulated_message(
+            &db,
+            "story_venezia_01",
+            SendMessageInput {
+                content: "((Segreto nella tasca.)) *Afferra il sigillo d'argento sul leggio.*".to_string(),
+                user_persona_id: None,
+                target_character_id: None,
+                use_simulation: Some(true),
+            },
+        )
+        .expect("send mixed");
+        let user_msg = &story.messages[story.messages.len() - 2];
+        let created = extract_simulated_lorebook_from_message(&db, "story_venezia_01", &user_msg.id)
+            .expect("extracted simulated lore");
+        assert!(!created.title.is_empty());
+        assert!(!created.content.contains("Segreto nella tasca"));
+        assert!(created.content.contains("sigillo d'argento"));
+        assert!(!created.keywords.is_empty());
+
+        let thought_only = db
+            .append_message(
+                "story_venezia_01",
+                "user",
+                "persona_viaggiatore",
+                "Matteo Ferri",
+                "MF",
+                "#8E8578",
+                "((Solo un pensiero interiore.))",
+            )
+            .expect("append thought");
+        let err = extract_simulated_lorebook_from_message(&db, "story_venezia_01", &thought_only.id)
+            .expect_err("must reject thought-only message");
+        assert!(err.contains("pensieri privati"));
     }
 }

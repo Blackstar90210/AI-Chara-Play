@@ -135,6 +135,7 @@ private fun CompanionAppRoot(
                     onSwitchVariant = viewModel::switchVariant,
                     onEditMessage = viewModel::editMessage,
                     onRewindToMessage = viewModel::rewindToMessage,
+                    onExtractLorebookFromMessage = viewModel::extractLorebookFromMessage,
                     onSelectTargetCharacter = viewModel::setTargetCharacter,
                     onPatchSettings = viewModel::patchStorySettings,
                     onToggleGlobalDirector = viewModel::toggleGlobalDirector,

@@ -110,6 +110,7 @@
     pendingRegenMessageId: null,
     directorStreamStatus: null,
     lastLoreEvent: null,
+    loreExtractingMsgId: null,
     updateState: {
       updatesInfo: null,
       isChecking: false,
@@ -1600,8 +1601,8 @@
     var dirActive = Boolean(state.directorEnabled && story.settings.director_enabled);
     var dirStatus = !dirActive
       ? "disabled"
-      : (state.directorStreamStatus === "event_planning"
-        ? "event_planning"
+      : (state.directorStreamStatus === "event_planning" || state.directorStreamStatus === "lore_extracting"
+        ? state.directorStreamStatus
         : (state.directorStreamStatus === "checking"
           ? "checking"
           : (state.directorStreamStatus === "updating" ? "updating" : (dualAi.director_status || "standby"))));
@@ -1611,6 +1612,8 @@
       dirText = "Regista (RAM): disattivato";
     } else if (dirStatus === "event_planning") {
       dirText = "Regista (RAM): sta ideando un evento dal Lorebook…";
+    } else if (dirStatus === "lore_extracting") {
+      dirText = "Regista (RAM): sta salvando il momento nel Lorebook…";
     } else if (dirStatus === "checking") {
       dirText = "Regista (RAM): verifica coerenza scena…";
     } else if (dirStatus === "updating") {
@@ -1867,6 +1870,15 @@
               state.editingMsgId = m.id;
               renderCenterStage();
             }
+          }));
+          var isExtractingThis = state.loreExtractingMsgId === m.id;
+          actionButtons.push(el("button", {
+            type: "button",
+            className: "btn btn-xs btn-ghost",
+            text: isExtractingThis ? "📜 Salvataggio nel Lorebook…" : "📜 Al Lorebook",
+            title: "L'AI Regista trasforma questo momento in una nuova voce del Lorebook (i pensieri privati ((...)) restano esclusi)",
+            disabled: state.isBusy || Boolean(state.loreExtractingMsgId),
+            onClick: function () { handleExtractLoreFromMessage(story.id, m.id); }
           }));
           actionButtons.push(el("button", {
             type: "button",
@@ -3087,6 +3099,42 @@
       }
       renderCenterStage();
       showToast(getErrorMessage(err));
+    }
+  }
+
+  // Salva un fumetto (utente o AI) come nuova voce del Lorebook tramite l'AI Regista in RAM.
+  async function handleExtractLoreFromMessage(storyId, messageId) {
+    if (state.isBusy || state.streaming || state.loreExtractingMsgId) {
+      return;
+    }
+    var useSim = Boolean(state.simulationMode);
+    var dualAi = getDualAiState();
+    if (!useSim && (!state.directorEnabled || dualAi.director_status !== "ready")) {
+      showToast("Per salvare questo momento nel Lorebook avvia prima l'AI Regista in RAM (Pannello Regia) oppure attiva «Prova simulata».");
+      return;
+    }
+
+    state.loreExtractingMsgId = messageId;
+    state.lastScrollAnchorMsgId = messageId;
+    renderCenterStage();
+
+    try {
+      var entry = await api().extractLorebookFromMessage(storyId, messageId, useSim);
+      var fresh = await api().getStory(storyId);
+      if (fresh) {
+        replaceStoryInList(fresh);
+      }
+      state.loreExtractingMsgId = null;
+      state.lastScrollAnchorMsgId = messageId;
+      renderCenterStage();
+      renderRightPanel();
+      showToast("📜 Aggiunta al Lorebook: «" + ((entry && entry.title) || "Nuova voce") + "» (modificabile in Memoria & Lore).");
+    } catch (err) {
+      state.loreExtractingMsgId = null;
+      state.lastScrollAnchorMsgId = messageId;
+      renderCenterStage();
+      var msg = getErrorMessage(err).replace(/^DIRECTOR_NOT_READY:\s*/, "");
+      showToast(msg);
     }
   }
 
@@ -7291,6 +7339,10 @@
         state.directorStreamStatus = payload.status || null;
         if (payload.status === "event_planning") {
           setText("directorLiveLabel", "Regista (RAM): sta ideando un evento dal Lorebook…");
+          return;
+        }
+        if (payload.status === "lore_extracting") {
+          setText("directorLiveLabel", "Regista (RAM): sta salvando il momento nel Lorebook…");
           return;
         }
         if (payload.status === "event_triggered") {

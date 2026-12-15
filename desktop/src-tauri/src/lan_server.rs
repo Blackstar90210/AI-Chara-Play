@@ -1,6 +1,6 @@
 use crate::chat_service::{
-    regenerate_chat_variant_shared, send_chat_message_shared, start_story_with_ai_shared,
-    trigger_lore_event_shared,
+    extract_lorebook_event_from_message_shared, regenerate_chat_variant_shared,
+    send_chat_message_shared, start_story_with_ai_shared, trigger_lore_event_shared,
 };
 use crate::commands::{build_dual_ai_info, DualAiInfo};
 use crate::db::{
@@ -514,6 +514,10 @@ fn build_lan_router(ctx: HttpContext) -> Router {
             post(handle_regenerate_message),
         )
         .route(
+            "/api/v2/lan/stories/:id/messages/:msg_id/lorebook",
+            post(handle_extract_lorebook_from_message),
+        )
+        .route(
             "/api/v2/lan/stories/:id/messages/:msg_id",
             patch(handle_edit_message),
         )
@@ -989,6 +993,32 @@ async fn handle_regenerate_message(
         req.use_simulation,
     ) {
         Ok(res) => Json(res).into_response(),
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_extract_lorebook_from_message(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path((id, msg_id)): Path<(String, String)>,
+    body: Option<Json<RegenerateLanBody>>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let req = body.map(|b| b.0).unwrap_or_default();
+    match extract_lorebook_event_from_message_shared(
+        Arc::clone(&ctx.db),
+        Arc::clone(&ctx.orchestrator),
+        Arc::clone(&ctx.events),
+        &id,
+        &msg_id,
+        req.use_simulation,
+    )
+    .await
+    {
+        Ok(entry) => Json(entry).into_response(),
         Err(e) => domain_error_response(e),
     }
 }

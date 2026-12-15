@@ -1,7 +1,8 @@
-use crate::db::{DatabaseManager, LorebookEntry};
+use crate::db::{DatabaseManager, LorebookEntry, LorebookInput};
 use crate::prompt_builder::{
-    build_director_prompt_with_scenario, parse_pre_turn_analysis_with_lore, BuiltPrompt,
-    ChatMessage, PreTurnAnalysis, DEFAULT_DIRECTOR_RECENT_TURNS,
+    build_director_prompt_with_scenario, parse_extracted_lore_entry,
+    parse_pre_turn_analysis_with_lore, BuiltPrompt, ChatMessage, PreTurnAnalysis,
+    DEFAULT_DIRECTOR_RECENT_TURNS,
 };
 use crate::runtime_manager::find_llama_server_binary;
 use futures_util::StreamExt;
@@ -429,6 +430,14 @@ impl Drop for GenerationGuard {
         if let Ok(mut map) = self.orch.cancel_flags.lock() {
             map.remove(&self.story_id);
         }
+    }
+}
+
+struct DirectorUpdatingGuard<'a>(&'a AtomicBool);
+
+impl Drop for DirectorUpdatingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -1059,13 +1068,7 @@ impl DualAIOrchestrator {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        struct UpdatingGuard<'a>(&'a AtomicBool);
-        impl Drop for UpdatingGuard<'_> {
-            fn drop(&mut self) {
-                self.0.store(false, Ordering::SeqCst);
-            }
-        }
-        let _guard = UpdatingGuard(&self.director_updating);
+        let _guard = DirectorUpdatingGuard(&self.director_updating);
 
         let started = Instant::now();
         let req_fut = request_pre_turn_director_with_options_from_url(
@@ -1122,13 +1125,7 @@ impl DualAIOrchestrator {
             // Un altro aggiornamento Regista è già in corso su porta 8772.
             return false;
         }
-        struct UpdatingGuard<'a>(&'a AtomicBool);
-        impl Drop for UpdatingGuard<'_> {
-            fn drop(&mut self) {
-                self.0.store(false, Ordering::SeqCst);
-            }
-        }
-        let _guard = UpdatingGuard(&self.director_updating);
+        let _guard = DirectorUpdatingGuard(&self.director_updating);
 
         let started = Instant::now();
         let scenario = story.scenario_id.as_deref().and_then(|sid| {
@@ -1170,6 +1167,72 @@ impl DualAIOrchestrator {
             }
             _ => false,
         }
+    }
+
+    /// Chiede all'AI Regista (CPU/RAM) di estrarre una nuova voce Lorebook strutturata
+    /// (titolo, parole chiave, descrizione) a partire da un fumetto della storia.
+    pub async fn run_director_extract_lore_from_message(
+        &self,
+        messages: &[ChatMessage],
+        speaker_name: &str,
+        fallback_visible_text: &str,
+    ) -> Result<LorebookInput, String> {
+        if !self.db.get_director_enabled().unwrap_or(false) {
+            return Err(
+                "DIRECTOR_NOT_READY: L'AI Regista in RAM è disattivata. Attivala dal Pannello Regia (oppure attiva la Prova simulata)."
+                    .to_string(),
+            );
+        }
+        let director_url = {
+            let Ok(mut pair) = self.instances.lock() else {
+                return Err("Errore interno lock AI Regista.".to_string());
+            };
+            if !pair.director.is_process_alive() || pair.director.status != "ready" {
+                return Err(
+                    "DIRECTOR_NOT_READY: L'AI Regista in RAM non è ancora avviata. Avviala dal Pannello Regia (oppure attiva la Prova simulata)."
+                        .to_string(),
+                );
+            }
+            format!("{}/v1/chat/completions", pair.director.base_url())
+        };
+
+        let acquire_deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            if self
+                .director_updating
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                break;
+            }
+            if Instant::now() >= acquire_deadline {
+                return Err(
+                    "L'AI Regista sta ancora completando un'operazione in memoria: riprova tra un attimo."
+                        .to_string(),
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let _guard = DirectorUpdatingGuard(&self.director_updating);
+
+        let started = Instant::now();
+        let raw = post_director_json_with_fallback(
+            &self.http_client,
+            &director_url,
+            messages,
+            340,
+            0.22,
+            Duration::from_secs(30),
+            "Regista Lorebook",
+        )
+        .await?;
+
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        if let Ok(mut pair) = self.instances.lock() {
+            pair.director.last_update_ms = elapsed_ms;
+        }
+
+        parse_extracted_lore_entry(&raw, speaker_name, fallback_visible_text)
     }
 
     /// Analizza 1..=4 immagini con il modello Vision in GPU VRAM (`--mmproj`),

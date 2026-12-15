@@ -2,6 +2,21 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.2.0-alpha.5] - 15.12.2026
+### Aggiunto (Salva nel Lorebook da un messaggio — AI Regista Archivista)
+- **Trasforma un fumetto in una voce del Lorebook (`prompt_builder.rs`, `llama_orchestrator.rs`, `chat_service.rs`):**
+  - L'AI Regista (CPU/RAM) legge il fumetto scelto (dell'utente o dell'AI) insieme ai due turni precedenti e allo Scenario, e ne ricava una nuova voce Lorebook abilitata con **titolo**, **parole chiave** e **descrizione** in italiano, evitando i titoli già presenti.
+  - I **pensieri privati `((...))`** dei turni utente non vengono mai salvati; un messaggio composto solo da pensieri privati o vuoto viene rifiutato con un avviso chiaro.
+  - Se l'AI Regista restituisce un JSON troncato o non valido, viene comunque salvata una voce di ripiego pulita ricavata dal testo visibile (mai dati grezzi o nascosti).
+  - Supporto completo in *Prova simulata* (voce di prova creata senza AI).
+- **Nuovo comando IPC `extract_lorebook_event_from_message` ed endpoint LAN `POST /api/v2/lan/stories/{id}/messages/{msg_id}/lorebook`** (protetto da Bearer token; `409` se la Regista non è pronta), con stato live `director_status: lore_extracting` nella barra Regia.
+- **Interfaccia allineata PC & Companion Android (`desktop/ui/`, `android/`):**
+  - PC: nuovo pulsante **`📜 Al Lorebook`** sotto ogni fumetto, con indicazione «Salvataggio nel Lorebook…» durante il lavoro e avviso finale con il titolo della nuova voce (modificabile in *Memoria & Lore*).
+  - Android: nuova voce **«Salva nel Lorebook»** nel menu `⋮` di ogni fumetto.
+### Risolto
+- Rimosso un blocco di codice duplicato tre volte in `prompt_builder.rs` che impediva la compilazione del programma.
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla pre-release **`v2.2.0-alpha.5`** (`versionCode = 15` su Android).
+
 ## [2.2.0-alpha.4] - 14.12.2026
 ### Aggiunto (Eventi Narrativi dal Lorebook — AI Regista & Classici Cliché)
 - **Regia Eventi dal Lorebook con Classici Cliché Narrativi (`prompt_builder.rs`, `llama_orchestrator.rs`, `chat_service.rs`, `db.rs`):**
