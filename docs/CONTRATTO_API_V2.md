@@ -1,6 +1,6 @@
 # AI Chara-Play v2.0 — Contratto API & Architettura Nativa
 
-**Versione contratto:** `2.2.0-alpha.7` (Nuovi modelli AI nel catalogo + Stile Erotico + Salva nel Lorebook da un messaggio + Eventi Narrativi dal Lorebook & Cliché + Abbinamento Persistente LAN + Vision Locale + Companion Android 15 `.apk`)  
+**Versione contratto:** `2.2.0` (Nuovi modelli AI nel catalogo + Stile Erotico + Salva nel Lorebook da un messaggio + Eventi Narrativi dal Lorebook & Cliché + Abbinamento Persistente LAN + Vision Locale + Companion Android 15 `.apk`)  
 **Responsabile Backend:** Dario (`dario-motore-ai_locale`)  
 **Destinatari:** Viola (`desktop/ui/`), Divisione Android (`android/`), Pietro (QA), Maria Grazia (Sicurezza)
 
@@ -143,15 +143,15 @@ Restituisce stato applicazione, percorsi portatili reali, esito del rilevamento 
   "dual_ai": {
     "actor_status": "stopped",
     "actor_device": "GPU CUDA (16 GB VRAM)",
-    "actor_model_id": "nemomix-unleashed-12b-q5km",
-    "actor_model_name": "NemoMix Unleashed 12B — Roleplay Uncensored (Q5_K_M)",
+    "actor_model_id": "cydonia-24b-v43-iq4xs",
+    "actor_model_name": "Cydonia 24B v4.3 — Prosa Letteraria Uncensored (IQ4_XS)",
     "actor_vram_estimated_mb": 9938,
     "actor_status_message": "Modello pronto per l'avvio.",
     "director_enabled": true,
     "director_status": "stopped",
     "director_device": "CPU + RAM (32 GB RAM)",
-    "director_model_id": "qwen25-3b-abliterated-regista-q4km",
-    "director_model_name": "Qwen 2.5 3B Abliterated — Regista Uncensored (Q4_K_M)",
+    "director_model_id": "qwen35-4b-abliterated-regista-q4km",
+    "director_model_name": "Qwen 3.5 4B Abliterated — Regista Leggero (Q4_K_M)",
     "director_ram_estimated_mb": 2537,
     "director_status_message": "Modello pronto per l'avvio.",
     "director_last_update_ms": 0

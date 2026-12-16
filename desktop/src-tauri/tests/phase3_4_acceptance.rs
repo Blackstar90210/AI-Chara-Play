@@ -64,18 +64,18 @@ fn acceptance_model_catalog_scan_import_activate_and_safe_delete() {
     let db = Arc::new(db_raw);
     let mgr = ModelManager::new(ws.paths.models_dir.clone(), Arc::clone(&db));
 
-    assert_eq!(RECOMMENDED_CATALOG.len(), 12);
+    assert_eq!(RECOMMENDED_CATALOG.len(), 5);
 
     // Put one catalog model inside models/
-    let nemo_path = ws
+    let actor_path = ws
         .paths
         .models_dir
-        .join("NemoMix-Unleashed-12B-Q5_K_M.gguf");
+        .join("TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf");
     {
-        let mut f = File::create(&nemo_path).unwrap();
+        let mut f = File::create(&actor_path).unwrap();
         f.write_all(b"GGUF_TEST_ACTOR").unwrap();
     }
-    assert!(is_valid_gguf_file(&nemo_path));
+    assert!(is_valid_gguf_file(&actor_path));
 
     // Put one external local director model outside models/
     let external_dir = ws.root.join("external_models");
@@ -91,7 +91,7 @@ fn acceptance_model_catalog_scan_import_activate_and_safe_delete() {
         .import_local_model(&ext_dir_gguf.to_string_lossy(), "director", Some("Mio Regista"))
         .expect("import external");
 
-    db.set_active_model("nemomix-unleashed-12b-q5km", "actor")
+    db.set_active_model("cydonia-24b-v43-iq4xs", "actor")
         .expect("activate actor")
         .expect("actor exists");
     db.set_active_model(&ext_rec.id, "director")
@@ -99,14 +99,14 @@ fn acceptance_model_catalog_scan_import_activate_and_safe_delete() {
         .expect("director exists");
 
     let view = mgr.get_catalog_view().expect("catalog view");
-    // 12 voci del catalogo + 1 modello esterno importato
-    assert_eq!(view.len(), 13);
-    let nemo_view = view
+    // 5 voci del catalogo + 1 modello esterno importato
+    assert_eq!(view.len(), 6);
+    let actor_view = view
         .iter()
-        .find(|v| v.id == "nemomix-unleashed-12b-q5km")
+        .find(|v| v.id == "cydonia-24b-v43-iq4xs")
         .unwrap();
-    assert_eq!(nemo_view.status, "active");
-    assert!(nemo_view.in_models_dir);
+    assert_eq!(actor_view.status, "active");
+    assert!(actor_view.in_models_dir);
 
     let ext_view = view.iter().find(|v| v.id == ext_rec.id).unwrap();
     assert_eq!(ext_view.status, "active");
@@ -118,11 +118,11 @@ fn acceptance_model_catalog_scan_import_activate_and_safe_delete() {
     assert!(ext_dir_gguf.is_file());
 
     // Deleting catalog model inside models/ MUST delete file from disk
-    let del_nemo = mgr
-        .delete_model("nemomix-unleashed-12b-q5km")
+    let del_actor = mgr
+        .delete_model("cydonia-24b-v43-iq4xs")
         .expect("delete internal");
-    assert!(del_nemo.file_deleted);
-    assert!(!nemo_path.exists());
+    assert!(del_actor.file_deleted);
+    assert!(!actor_path.exists());
 }
 
 #[tokio::test]

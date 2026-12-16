@@ -34,123 +34,19 @@ pub struct CatalogModelSpec {
     pub description: &'static str,
 }
 
-pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 12] = [
-    CatalogModelSpec {
-        id: "nemomix-unleashed-12b-q5km",
-        role: "actor",
-        name: "NemoMix Unleashed 12B — Roleplay Uncensored (Q5_K_M)",
-        badge: "Consigliato (Bilanciato)",
-        size_gb: 8.13,
-        mem_estimated_mb: 9938,
-        filename: "NemoMix-Unleashed-12B-Q5_K_M.gguf",
-        download_url: "https://huggingface.co/bartowski/NemoMix-Unleashed-12B-GGUF/resolve/main/NemoMix-Unleashed-12B-Q5_K_M.gguf",
-        mmproj_filename: None,
-        mmproj_download_url: None,
-        description: "Modello roleplay uncensored su base Mistral Nemo: italiano naturale, ottimo ritmo narrativo e zero rifiuti in Modalità Esplicita (ampio margine nei 16 GB VRAM).",
-    },
-    CatalogModelSpec {
-        id: "cydonia-24b-v41-q4ks",
-        role: "actor",
-        name: "Cydonia 24B v4.1 — Prosa Letteraria Uncensored (Q4_K_S)",
-        badge: "Qualità letteraria alta",
-        size_gb: 12.62,
-        mem_estimated_mb: 14904,
-        filename: "TheDrummer_Cydonia-24B-v4.1-Q4_K_S.gguf",
-        download_url: "https://huggingface.co/bartowski/TheDrummer_Cydonia-24B-v4.1-GGUF/resolve/main/TheDrummer_Cydonia-24B-v4.1-Q4_K_S.gguf",
-        mmproj_filename: None,
-        mmproj_download_url: None,
-        description: "Modello letterario uncensored su base Mistral Small 24B: prosa ricca, sfumature psicologiche profonde e zero censure, calibrato per i 16 GB VRAM.",
-    },
-    CatalogModelSpec {
-        id: "gemma3-12b-abliterated-q5km",
-        role: "actor",
-        name: "Gemma 3 12B Abliterated — Dialoghi Uncensored (Q5_K_M)",
-        badge: "Scorrevole",
-        size_gb: 7.87,
-        mem_estimated_mb: 9647,
-        filename: "mlabonne_gemma-3-12b-it-abliterated-Q5_K_M.gguf",
-        download_url: "https://huggingface.co/bartowski/mlabonne_gemma-3-12b-it-abliterated-GGUF/resolve/main/mlabonne_gemma-3-12b-it-abliterated-Q5_K_M.gguf",
-        mmproj_filename: None,
-        mmproj_download_url: None,
-        description: "Versione abliterated (senza censure) di Gemma 3 12B: molto espressivo nei dialoghi in italiano e nelle scene intimiste o passionali.",
-    },
-    CatalogModelSpec {
-        id: "qwen25-7b-abliterated-regista-q4km",
-        role: "director",
-        name: "Qwen 2.5 7B Abliterated — Regista Semantico (Q4_K_M)",
-        badge: "Consigliato Regista (32 GB RAM)",
-        size_gb: 4.36,
-        mem_estimated_mb: 5373,
-        filename: "Qwen2.5-7B-Instruct-abliterated.Q4_K_M.gguf",
-        download_url: "https://huggingface.co/mradermacher/Qwen2.5-7B-Instruct-abliterated-GGUF/resolve/main/Qwen2.5-7B-Instruct-abliterated.Q4_K_M.gguf",
-        mmproj_filename: None,
-        mmproj_download_url: None,
-        description: "Regista semantico uncensored ad alta comprensione di spazi, barriere visive e percezione in italiano (~5,4 GB RAM su CPU, zero impatto sui 16 GB VRAM).",
-    },
-    CatalogModelSpec {
-        id: "qwen25-3b-abliterated-regista-q4km",
-        role: "director",
-        name: "Qwen 2.5 3B Abliterated — Regista Uncensored (Q4_K_M)",
-        badge: "Leggero (Veloce)",
-        size_gb: 1.8,
-        mem_estimated_mb: 2537,
-        filename: "Qwen2.5-3B-Instruct-abliterated.Q4_K_M.gguf",
-        download_url: "https://huggingface.co/mradermacher/Qwen2.5-3B-Instruct-abliterated-GGUF/resolve/main/Qwen2.5-3B-Instruct-abliterated.Q4_K_M.gguf",
-        mmproj_filename: None,
-        mmproj_download_url: None,
-        description: "Regista uncensored leggero in RAM e veloce su CPU Ryzen 5800X: aggiorna memoria e Lorebook anche con scene esplicite senza toccare la GPU.",
-    },
-    CatalogModelSpec {
-        id: "dolphin3-llama32-3b-regista-q4km",
-        role: "director",
-        name: "Dolphin 3.0 Llama 3.2 3B — Regista Uncensored (Q4_K_M)",
-        badge: "Alternativa leggera",
-        size_gb: 1.88,
-        mem_estimated_mb: 2629,
-        filename: "Dolphin3.0-Llama3.2-3B-Q4_K_M.gguf",
-        download_url: "https://huggingface.co/bartowski/Dolphin3.0-Llama3.2-3B-GGUF/resolve/main/Dolphin3.0-Llama3.2-3B-Q4_K_M.gguf",
-        mmproj_filename: None,
-        mmproj_download_url: None,
-        description: "Modello Dolphin uncensored compatto in RAM: alternativa rapida per continuità narrativa e appunti di regia senza filtri.",
-    },
-    CatalogModelSpec {
-        id: "qwen3-vl-8b-abliterated-vision-q4km",
-        role: "vision",
-        name: "Qwen 3 VL 8B Abliterated — Analisi Immagini (Q4_K_M + mmproj)",
-        badge: "Consigliato Vision (VRAM)",
-        size_gb: 5.38,
-        mem_estimated_mb: 6800,
-        filename: "Qwen3-VL-8B-Instruct-abliterated-v2.0.Q4_K_M.gguf",
-        download_url: "https://huggingface.co/mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF/resolve/main/Qwen3-VL-8B-Instruct-abliterated-v2.0.Q4_K_M.gguf",
-        mmproj_filename: Some("Qwen3-VL-8B-Instruct-abliterated-v2.0.mmproj-Q8_0.gguf"),
-        mmproj_download_url: Some("https://huggingface.co/mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF/resolve/main/Qwen3-VL-8B-Instruct-abliterated-v2.0.mmproj-Q8_0.gguf"),
-        description: "Modello visivo uncensored su GPU VRAM (Qwen 3 VL 8B + modulo occhi Q8_0): estrapola volto, capelli, corporatura, abiti e dettagli da una o più immagini in italiano.",
-    },
-    CatalogModelSpec {
-        id: "qwen25-vl-7b-abliterated-vision-q4km",
-        role: "vision",
-        name: "Qwen 2.5 VL 7B Abliterated — Analisi Immagini (Q4_K_M + mmproj)",
-        badge: "Alternativa Vision (VRAM)",
-        size_gb: 5.15,
-        mem_estimated_mb: 6500,
-        filename: "Qwen2.5-VL-7B-Instruct-abliterated.Q4_K_M.gguf",
-        download_url: "https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-abliterated-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct-abliterated.Q4_K_M.gguf",
-        mmproj_filename: Some("Qwen2.5-VL-7B-Instruct-abliterated.mmproj-Q8_0.gguf"),
-        mmproj_download_url: Some("https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-abliterated-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct-abliterated.mmproj-Q8_0.gguf"),
-        description: "Modello visivo uncensored su GPU VRAM (Qwen 2.5 VL 7B + modulo occhi Q8_0): alternativa rapida e affidabile per compilare l'aspetto da foto o illustrazioni.",
-    },
+pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 5] = [
     CatalogModelSpec {
         id: "cydonia-24b-v43-iq4xs",
         role: "actor",
         name: "Cydonia 24B v4.3 — Prosa Letteraria Uncensored (IQ4_XS)",
-        badge: "Nuovo · Prosa migliorata",
+        badge: "Nuovo · Prosa letteraria",
         size_gb: 12.76,
         mem_estimated_mb: 15100,
         filename: "TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf",
         download_url: "https://huggingface.co/bartowski/TheDrummer_Cydonia-24B-v4.3-GGUF/resolve/main/TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf",
         mmproj_filename: None,
         mmproj_download_url: None,
-        description: "Ultima versione di Cydonia (base Mistral Small 24B): prosa letteraria ricca e zero censure, compressione IQ4_XS calibrata per i 16 GB VRAM. Da provare in italiano contro la v4.1.",
+        description: "Ultima versione di Cydonia (base Mistral Small 24B): prosa letteraria ricca e zero censure, compressione IQ4_XS calibrata per i 16 GB VRAM.",
     },
     CatalogModelSpec {
         id: "gemma4-12b-heretic-q5km",
@@ -163,7 +59,7 @@ pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 12] = [
         download_url: "https://huggingface.co/culturerevolt/gemma-4-12b-heretic-abliterated-GGUF/resolve/main/gemma-4-12b-heretic-Q5_K_M.gguf",
         mmproj_filename: None,
         mmproj_download_url: None,
-        description: "Gemma 4 12B senza rifiuti (metodo Heretic): erede di Gemma 3 per dialoghi e scene intimiste in italiano, ampio margine nei 16 GB VRAM. Richiede un motore llama.cpp recente (scaricato in automatico).",
+        description: "Gemma 4 12B senza rifiuti (metodo Heretic): pensato per dialoghi e scene intimiste in italiano, ampio margine nei 16 GB VRAM. Richiede un motore llama.cpp recente (scaricato in automatico).",
     },
     CatalogModelSpec {
         id: "qwen35-9b-abliterated-regista-q4km",
@@ -189,7 +85,20 @@ pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 12] = [
         download_url: "https://huggingface.co/mradermacher/Huihui-Qwen3.5-4B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf",
         mmproj_filename: None,
         mmproj_download_url: None,
-        description: "Regista compatto di nuova generazione (~3,5 GB RAM): rapido su CPU Ryzen 5800X, successore naturale di Qwen 2.5 3B per memoria e Lorebook anche con scene esplicite.",
+        description: "Regista compatto di nuova generazione (~3,5 GB RAM): rapido su CPU Ryzen 5800X, adatto a memoria e Lorebook anche con scene esplicite.",
+    },
+    CatalogModelSpec {
+        id: "qwen3-vl-8b-abliterated-vision-q4km",
+        role: "vision",
+        name: "Qwen 3 VL 8B Abliterated — Analisi Immagini (Q4_K_M + mmproj)",
+        badge: "Consigliato Vision (VRAM)",
+        size_gb: 5.38,
+        mem_estimated_mb: 6800,
+        filename: "Qwen3-VL-8B-Instruct-abliterated-v2.0.Q4_K_M.gguf",
+        download_url: "https://huggingface.co/mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF/resolve/main/Qwen3-VL-8B-Instruct-abliterated-v2.0.Q4_K_M.gguf",
+        mmproj_filename: Some("Qwen3-VL-8B-Instruct-abliterated-v2.0.mmproj-Q8_0.gguf"),
+        mmproj_download_url: Some("https://huggingface.co/mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF/resolve/main/Qwen3-VL-8B-Instruct-abliterated-v2.0.mmproj-Q8_0.gguf"),
+        description: "Modello visivo uncensored su GPU VRAM (Qwen 3 VL 8B + modulo occhi Q8_0): estrapola volto, capelli, corporatura, abiti e dettagli da una o più immagini in italiano.",
     },
 ];
 
@@ -1316,38 +1225,22 @@ mod tests {
     }
 
     #[test]
-    fn catalog_matches_expected_twelve_models_with_director_and_vision() {
-        assert_eq!(RECOMMENDED_CATALOG.len(), 12);
+    fn catalog_matches_expected_five_models_with_director_and_vision() {
+        assert_eq!(RECOMMENDED_CATALOG.len(), 5);
         let ids: Vec<&str> = RECOMMENDED_CATALOG.iter().map(|m| m.id).collect();
         assert_eq!(
             ids,
             vec![
-                "nemomix-unleashed-12b-q5km",
-                "cydonia-24b-v41-q4ks",
-                "gemma3-12b-abliterated-q5km",
-                "qwen25-7b-abliterated-regista-q4km",
-                "qwen25-3b-abliterated-regista-q4km",
-                "dolphin3-llama32-3b-regista-q4km",
-                "qwen3-vl-8b-abliterated-vision-q4km",
-                "qwen25-vl-7b-abliterated-vision-q4km",
                 "cydonia-24b-v43-iq4xs",
                 "gemma4-12b-heretic-q5km",
                 "qwen35-9b-abliterated-regista-q4km",
                 "qwen35-4b-abliterated-regista-q4km",
+                "qwen3-vl-8b-abliterated-vision-q4km",
             ]
         );
-        assert_eq!(RECOMMENDED_CATALOG[0].role, "actor");
-        assert_eq!(RECOMMENDED_CATALOG[3].role, "director");
-        assert_eq!(RECOMMENDED_CATALOG[4].role, "director");
-        assert_eq!(RECOMMENDED_CATALOG[5].role, "director");
-        assert_eq!(RECOMMENDED_CATALOG[6].role, "vision");
-        assert_eq!(RECOMMENDED_CATALOG[7].role, "vision");
-        assert!(RECOMMENDED_CATALOG[6].mmproj_filename.is_some());
-        assert!(RECOMMENDED_CATALOG[7].mmproj_filename.is_some());
-        assert_eq!(RECOMMENDED_CATALOG[8].role, "actor");
-        assert_eq!(RECOMMENDED_CATALOG[9].role, "actor");
-        assert_eq!(RECOMMENDED_CATALOG[10].role, "director");
-        assert_eq!(RECOMMENDED_CATALOG[11].role, "director");
+        let roles: Vec<&str> = RECOMMENDED_CATALOG.iter().map(|m| m.role).collect();
+        assert_eq!(roles, vec!["actor", "actor", "director", "director", "vision"]);
+        assert!(RECOMMENDED_CATALOG[4].mmproj_filename.is_some());
         let mut unique_ids: HashSet<&str> = HashSet::new();
         let mut unique_files: HashSet<&str> = HashSet::new();
         for spec in &RECOMMENDED_CATALOG {
@@ -1381,7 +1274,7 @@ mod tests {
     #[test]
     fn scans_models_dir_without_duplicates_and_builds_catalog_view() {
         let (root, db, mgr) = setup_models_test("scan");
-        let cat_file = mgr.models_dir().join("NemoMix-Unleashed-12B-Q5_K_M.gguf");
+        let cat_file = mgr.models_dir().join("TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf");
         let local_file = mgr.models_dir().join("mio_modello.gguf");
         let invalid_file = mgr.models_dir().join("corrotto.gguf");
 
@@ -1395,26 +1288,60 @@ mod tests {
         let installed = db.list_installed_models().unwrap();
         assert_eq!(installed.len(), 2);
 
-        db.set_active_model("nemomix-unleashed-12b-q5km", "actor")
+        db.set_active_model("cydonia-24b-v43-iq4xs", "actor")
             .unwrap();
         let view = mgr.get_catalog_view().unwrap();
-        // 12 catalog entries + 1 local custom entry
-        assert_eq!(view.len(), 13);
+        // 5 catalog entries + 1 local custom entry
+        assert_eq!(view.len(), 6);
 
-        let nemo = view
+        let actor = view
             .iter()
-            .find(|v| v.id == "nemomix-unleashed-12b-q5km")
+            .find(|v| v.id == "cydonia-24b-v43-iq4xs")
             .unwrap();
-        assert_eq!(nemo.status, "active");
-        assert!(nemo.in_models_dir);
+        assert_eq!(actor.status, "active");
+        assert!(actor.in_models_dir);
 
-        let cydonia = view.iter().find(|v| v.id == "cydonia-24b-v41-q4ks").unwrap();
-        assert_eq!(cydonia.status, "not_installed");
-        assert!(!cydonia.in_models_dir);
+        let gemma = view.iter().find(|v| v.id == "gemma4-12b-heretic-q5km").unwrap();
+        assert_eq!(gemma.status, "not_installed");
+        assert!(!gemma.in_models_dir);
 
         let custom = view.iter().find(|v| v.source == "local").unwrap();
         assert_eq!(custom.status, "installed");
         assert_eq!(custom.badge, "Importato dal PC");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn model_removed_from_catalog_stays_usable_for_who_already_has_it() {
+        let (root, db, mgr) = setup_models_test("retired");
+        let old_file = mgr.models_dir().join("NemoMix-Unleashed-12B-Q5_K_M.gguf");
+        write_dummy_gguf(&old_file, b"payload_old");
+        // Riga scritta da una versione precedente, quando il modello era in catalogo.
+        let old_path = path_to_display_string(&fs::canonicalize(&old_file).unwrap());
+        db.upsert_installed_model_with_mmproj(
+            "nemomix-unleashed-12b-q5km",
+            "actor",
+            "NemoMix Unleashed 12B",
+            &old_path,
+            "",
+            11,
+            9938,
+            "catalog",
+        )
+        .unwrap();
+        db.set_active_model("nemomix-unleashed-12b-q5km", "actor")
+            .unwrap();
+
+        let view = mgr.get_catalog_view().unwrap();
+        assert_eq!(view.len(), 6);
+        let old = view
+            .iter()
+            .find(|v| v.id == "nemomix-unleashed-12b-q5km")
+            .unwrap();
+        assert_eq!(old.status, "active");
+        assert!(mgr.delete_model(&old.id).unwrap().file_deleted);
+        assert!(!old_file.exists());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -1470,7 +1397,7 @@ mod tests {
                 "dl_test_1".to_string(),
                 DownloadJobState {
                     job_id: "dl_test_1".to_string(),
-                    model_id: "nemomix-unleashed-12b-q5km".to_string(),
+                    model_id: "cydonia-24b-v43-iq4xs".to_string(),
                     total_bytes: 1000,
                     downloaded_bytes: 100,
                     percent: 10,

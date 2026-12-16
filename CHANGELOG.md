@@ -2,6 +2,19 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.2.0] - 16.12.2026
+### Release ufficiale stabile (PC Windows + Companion Android 15+)
+Promuove a versione stabile il lavoro delle pre-release `2.2.0-alpha.1` → `2.2.0-alpha.7`, con un solo cambiamento rispetto alla `alpha.7`: la pulizia del catalogo dei modelli.
+- **Aspetto da immagini:** pulsante `✨ Compila da immagini` nelle schede Personaggi AI e Profili Utente, con AI Vision locale.
+- **Apertura scena fedele alla Premessa** dello Scenario, con AI Regista attiva anche al primo turno.
+- **Smartphone:** abbinamento che resta memorizzato e avvio opzionale del collegamento Wi-Fi insieme al PC.
+- **Lorebook:** eventi narrativi con i classici cliché (anche a comando con `⚡`) e «Salva nel Lorebook» da un messaggio.
+- **Nuovo stile letterario «Erotico»** (l'esplicitezza resta regolata solo da Esplicito ON/OFF).
+- **Gestore Modelli rinnovato:** il catalogo ha ora 5 modelli: **Cydonia 24B v4.3** e **Gemma 4 12B Heretic** (AI Attore), **Qwen 3.5 9B** e **4B** (AI Regista), **Qwen 3 VL 8B** (immagini).
+- **Rimossi dal catalogo i 7 modelli superati:** NemoMix Unleashed 12B, Cydonia 24B v4.1, Gemma 3 12B, Qwen 2.5 7B e 3B, Dolphin 3.0 3B, Qwen 2.5 VL 7B. Chi li ha già scaricati **non perde nulla**: restano installati, utilizzabili ed eliminabili, con l'etichetta «Importato dal PC».
+- **Nota:** Cydonia v4.3, Gemma 4 12B e i due Qwen 3.5 non sono ancora stati provati con un motore reale.
+- **Android:** `versionCode = 18`.
+
 ## [2.2.0-alpha.7] - 15.12.2026
 ### Aggiunto (Nuovi modelli AI nel catalogo del Gestore Modelli)
 - **Quattro nuovi modelli scaricabili (`model_manager.rs`, ponte `tauri-bridge.js`):** il catalogo passa da 8 a 12 modelli. I modelli precedenti restano disponibili e invariati; i nuovi non hanno l'etichetta «Consigliato» finché non vengono provati in italiano.

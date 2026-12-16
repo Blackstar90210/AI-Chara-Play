@@ -2807,6 +2807,7 @@ mod tests {
         assert!(!embedded.is_empty());
         assert!(embedded.iter().any(|r| r.version == "2.0.0"));
         assert!(embedded.iter().any(|r| r.version == "2.1.0"));
+        assert!(embedded.iter().any(|r| r.version == "2.2.0"));
         assert!(embedded.iter().any(|r| r.version == "2.2.0-alpha.3"));
 
         // Con CHANGELOG.md su disco -> legge quello su disco

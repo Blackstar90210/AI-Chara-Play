@@ -1,14 +1,14 @@
-# AI Chara-Play v2.1.0 — Edizione Nativa Portatile
+# AI Chara-Play v2.2.0 — Edizione Nativa Portatile
 
 Applicazione desktop **100% portatile e gratuita per Windows** (zero installazione, zero file `.bat`, zero Python) per roleplay narrativo in italiano con **Doppia AI locale** (**Attore in VRAM GPU** + **Regista in RAM/CPU** via `llama.cpp`), database locale privato, interfaccia letteraria curata (**Salotto Letterario**) e **App Companion Android 15+ (`.apk`)** sulla sola rete Wi-Fi di casa.
 
-> **Release Stabile Ufficiale (`v2.1.0`):**
-> - **Desktop Windows (`AI-Chara-Play.exe`):** versione stabile **`v2.1.0`** (allineata alla Companion Android) con server Wi-Fi LAN QR+PIN, **Regista Semantico 7B** in catalogo (`Qwen 2.5 7B Abliterated` in RAM), **Scheda Semantica Strutturata + Filtro Sensoriale Anti-Metagaming** dietro barriere visive, **Regia Pre-Turno «Coerenza Massima»**, **Pensieri Privati `((...))`**, normalizzazione automatica virgolette `«...»`, auto-scroll reattivo su invio/streaming, copia formattata dai fumetti e aggiornamenti integrati (`.zip` locale + GitHub Releases).
-> - **Companion Android (`android/`):** versione stabile **`v2.1.0`** (`.apk` nativo Kotlin + Jetpack Compose per Android 15+ / API 35+, stile unificato *Salotto Letterario*, scanner QR offline, pulsante rapido `((Pensiero))`, toggle **Coerenza Massima (Regia Pre-Turno)**, stato live verifica scena, campo PIN sempre visibile sopra la tastiera).
+> **Release Stabile Ufficiale (`v2.2.0`):**
+> - **Desktop Windows (`AI-Chara-Play.exe`):** versione stabile **`v2.2.0`** con compilazione dell'**Aspetto da immagini** (AI Vision locale), **eventi narrativi dal Lorebook**, **«Salva nel Lorebook»** da un messaggio, stile letterario **Erotico**, apertura scena fedele alla Premessa, **catalogo modelli rinnovato**, server Wi-Fi LAN QR+PIN, **Regia Pre-Turno «Coerenza Massima»** e **Pensieri Privati `((...))`**.
+> - **Companion Android (`android/`):** versione stabile **`v2.2.0`** (`.apk` nativo Kotlin + Jetpack Compose per Android 15+ / API 35+) con abbinamento che resta memorizzato, riconnessione automatica, eventi dal Lorebook, «Salva nel Lorebook» e stile Erotico.
 
 ---
 
-## Perché AI Chara-Play v2.1.0
+## Perché AI Chara-Play v2.2.0
 
 - **Vero eseguibile portatile:** estrai la cartella dello `.zip` dove preferisci e fai doppio clic su `AI-Chara-Play.exe`. Tutti i tuoi dati restano dentro la stessa cartella (`data/`, `models/`, `runtime/`).
 - **Privacy totale, zero cloud, zero telemetria:** storie, personaggi, memorie e impostazioni non lasciano mai il tuo PC.
@@ -18,7 +18,7 @@ Applicazione desktop **100% portatile e gratuita per Windows** (zero installazio
 
 ## Avvio rapido su Windows (3 passi)
 
-1. Scarica l'ultimo pacchetto portatile dalla pagina **Releases** (`AI-Chara-Play-v2.1.0-win64-portable.zip`) e verifica, se vuoi, l'impronta nel file `.sha256`.
+1. Scarica l'ultimo pacchetto portatile dalla pagina **Releases** (`AI-Chara-Play-v2.2.0-win64-portable.zip`) e verifica, se vuoi, l'impronta nel file `.sha256`.
 2. Estrai tutto in una cartella a tua scelta (es. `D:\AI-Chara-Play\`), assicurandoti di lasciare `WebView2Loader.dll` accanto a `AI-Chara-Play.exe`.
 3. Avvia **`AI-Chara-Play.exe`**, apri **Modelli AI** in alto a destra per scaricare il motore locale `llama-server` e scegliere o importare un modello `.gguf`, poi crea una storia o premi **Cedi la prima mossa all'AI**.
 
@@ -26,12 +26,12 @@ Applicazione desktop **100% portatile e gratuita per Windows** (zero installazio
 
 ---
 
-## Funzionalità principali della v2.1.0
+## Funzionalità principali della v2.2.0
 
 ### Motore Doppia AI & Gestore Modelli integrato
 - **Separazione VRAM / RAM:** `AI Attore` su GPU NVIDIA CUDA (`127.0.0.1:8771`) per risposte narrative fluide in streaming; `AI Regista` opzionale su CPU/RAM (`127.0.0.1:8772`) che aggiorna in background riassunto e appunti di regia.
 - **Installazione guidata del motore (`llama-server`):** scarica automaticamente la build CUDA/CPU ufficiale da `llama.cpp` dentro `runtime/` e consente la **disinstallazione completa con 1 clic** senza lasciare tracce.
-- **Gestore Modelli `.gguf`:** catalogo con 12 modelli (AI Attore, AI Regista e Vision, tra cui Cydonia 24B v4.3, Gemma 4 12B e i Registi Qwen 3.5), importazione diretta di file `.gguf` già presenti sul tuo PC, **stima dei download in ore e minuti** ed **eliminazione modelli con 1 clic**.
+- **Gestore Modelli `.gguf`:** catalogo con 5 modelli (Cydonia 24B v4.3 e Gemma 4 12B come AI Attore, Qwen 3.5 9B e 4B come AI Regista, Qwen 3 VL 8B per le immagini), importazione diretta di file `.gguf` già presenti sul tuo PC, **stima dei download in ore e minuti** ed **eliminazione modelli con 1 clic**.
 
 ### Salotto Letterario & Regia Narrativa
 - **Scelta esplicita della prima mossa:** ogni nuova storia nasce pulita senza messaggi automatici; puoi scrivere subito il tuo turno oppure premere **Cedi la prima mossa all'AI**.
