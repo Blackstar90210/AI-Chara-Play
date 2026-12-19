@@ -2,6 +2,25 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.3.0-alpha.1] - 20.12.2026
+### Aggiunto (Scudo Lingua Italiana, Anti-Prefisso Nome, Auto-Lorebook & Rigenera Memoria)
+- **Scudo Lingua Italiana multilivello (`prompt_builder.rs`, `llama_orchestrator.rs`, `chat_service.rs`):** contrasta la deriva verso l'inglese nelle storie molto lunghe (130+ turni con Cydonia 24B v4.3 + Qwen 3.5 9B):
+  - **Ancora invisibile di recenza** in coda all'ultimo turno utente (rispettando la stretta alternanza Mistral/Cydonia) e vincolo esplicito di lingua nel blocco finale di sistema;
+  - **Stretta alternanza `user`/`assistant`** quando la finestra scorrevole tronca i turni vecchi e stima prudente dei token italiani (`2,8` caratteri/token) per non sforare `--ctx-size 8192`;
+  - **Calibrazione penalità anti-ripetizione** (`repeat_last_n: 384`, `presence_penalty: 0.08–0.14`, `frequency_penalty: 0.04–0.07`, `repeat_penalty: 1.04–1.05`) per evitare di spingere i modelli locali fuori dall'italiano;
+  - **Rilevatore deterministico `O(N)` di deriva inglese (`detect_english_drift`)** applicato sia all'AI Regista (scarta aggiornamenti Memoria, briefing pre-turno e voci Lorebook in inglese impedendo il contagio) sia all'AI Attore (esegue automaticamente 1 retry trasparente con vincolo italiano rinforzato se la bozza scivola in inglese).
+- **Stop al nome personaggio all'inizio di ogni messaggio (`prompt_builder.rs`):**
+  - Omesso il prefisso `[Nome]: ` anche sui messaggi utente nelle storie a personaggio singolo per non indurre l'AI a imitare il formato da copione;
+  - Estesa la pulizia live streaming e salvataggio (`SpeakerPrefixStreamFilter` / `strip_leading_speaker_prefix`) a varianti come `*Nome:*`, `_Nome:_`, `(Nome):`, `«Nome»:`, `Nome —`, `Nome -` e nome isolato sulla prima riga (`Nome\n...`);
+  - Aggiunta regola narrativa di terza persona italiana naturale con soggetto sottinteso e variazione degli attacchi.
+- **Auto-salvataggio frequente nel Lorebook basato su archetipi e cliché di genere (`db.rs`, `prompt_builder.rs`, `llama_orchestrator.rs`, `chat_service.rs`):**
+  - Nuova impostazione per storia `auto_lore_archive` (attiva di default, con interruttore dedicato su PC e Android);
+  - Nello stesso passaggio post-turno della Regista (zero latenza extra), ogni 2 turni AI la Regista archivia automaticamente nel Lorebook gli elementi duraturi emersi (oggetti chiave / Pistola di Čechov, segreti, patti, luoghi, svolte) calibrati su tutti gli 8 stili letterari, con deduplicazione intelligente, esclusione `((...))`/barriere e controllo lingua italiana.
+- **Pulsante «↻ Rigenera Memoria» su PC e Android (`commands.rs`, `lan_server.rs`, `simulator.rs`, `app.js`, `ChatScreen.kt`, `CompanionViewModel.kt`):**
+  - Nuovo comando Tauri `regenerate_director_memory` + endpoint LAN protetto `POST /api/v2/lan/stories/:id/memory/regenerate` + supporto *Prova simulata*;
+  - Ricostruisce da zero Riassunto e Stato Fisico di Scena in italiano pulito a partire dagli ultimi 14 scambi visibili, dallo Scenario e dai punti fermi del Lorebook (scartando vecchi appunti eventualmente sporcati e preservando il lucchetto `Blocca memoria` previa conferma).
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla pre-release **`v2.3.0-alpha.1`** (`versionCode = 19` su Android).
+
 ## [2.2.0] - 16.12.2026
 ### Release ufficiale stabile (PC Windows + Companion Android 15+)
 Promuove a versione stabile il lavoro delle pre-release `2.2.0-alpha.1` → `2.2.0-alpha.7`, con un solo cambiamento rispetto alla `alpha.7`: la pulizia del catalogo dei modelli.

@@ -1,8 +1,10 @@
-use crate::db::{DatabaseManager, LorebookEntry, LorebookInput};
+use crate::db::{DatabaseManager, LorebookEntry, LorebookInput, StoryMemory};
 use crate::prompt_builder::{
-    build_director_prompt_with_scenario, parse_extracted_lore_entry,
-    parse_pre_turn_analysis_with_lore, BuiltPrompt, ChatMessage, PreTurnAnalysis,
-    DEFAULT_DIRECTOR_RECENT_TURNS,
+    build_director_prompt_full, build_regenerate_director_memory_prompt, count_assistant_messages,
+    detect_english_drift, parse_auto_lore_entry_from_value, parse_extracted_lore_entry,
+    parse_pre_turn_analysis_with_lore, should_consider_auto_lore_archive,
+    strip_hidden_director_notes, strip_private_thoughts, BuiltPrompt, ChatMessage, PreTurnAnalysis,
+    DEFAULT_DIRECTOR_RECENT_TURNS, DEFAULT_REGENERATE_DIRECTOR_TURNS,
 };
 use crate::runtime_manager::find_llama_server_binary;
 use futures_util::StreamExt;
@@ -388,7 +390,14 @@ struct InstancesPair {
 #[derive(Debug, Clone, Default)]
 struct StoryLoreEventState {
     last_event_assistant_count: Option<usize>,
+    last_auto_lore_assistant_count: Option<usize>,
     recent_lore_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DirectorMemoryUpdateOutcome {
+    pub memory_updated: bool,
+    pub auto_saved_lore: Option<LorebookEntry>,
 }
 
 pub struct DualAIOrchestrator {
@@ -1003,7 +1012,26 @@ impl DualAIOrchestrator {
                         entry.last_event_assistant_count = None;
                     }
                 }
+                if let Some(prev_arch) = entry.last_auto_lore_assistant_count {
+                    if current_assistant_count < prev_arch {
+                        entry.last_auto_lore_assistant_count = None;
+                    }
+                }
             }
+        }
+    }
+
+    fn last_auto_lore_count_for_story(&self, story_id: &str) -> Option<usize> {
+        self.lore_event_states
+            .lock()
+            .ok()
+            .and_then(|map| map.get(story_id).and_then(|s| s.last_auto_lore_assistant_count))
+    }
+
+    fn record_auto_lore_archive(&self, story_id: &str, assistant_count: usize) {
+        if let Ok(mut map) = self.lore_event_states.lock() {
+            let entry = map.entry(story_id.to_string()).or_default();
+            entry.last_auto_lore_assistant_count = Some(assistant_count);
         }
     }
 
@@ -1096,23 +1124,35 @@ impl DualAIOrchestrator {
         Some(analysis)
     }
 
-    pub async fn run_director_memory_update(&self, story_id: &str) -> bool {
+    pub async fn run_director_memory_update(&self, story_id: &str) -> DirectorMemoryUpdateOutcome {
+        let mut outcome = DirectorMemoryUpdateOutcome::default();
         if !self.db.get_director_enabled().unwrap_or(true) {
-            return false;
+            return outcome;
         }
         let Ok(story) = self.db.get_story(story_id) else {
-            return false;
+            return outcome;
         };
-        if !story.settings.director_enabled || story.memory.locked_by_user {
-            return false;
+        if !story.settings.director_enabled {
+            return outcome;
+        }
+
+        let prev_has_hidden_barrier = {
+            let trimmed = story.memory.director_notes.trim();
+            !trimmed.is_empty() && strip_hidden_director_notes(trimmed) != trimmed
+        };
+        let last_auto_lore_count = self.last_auto_lore_count_for_story(story_id);
+        let allow_auto_lore = !prev_has_hidden_barrier
+            && should_consider_auto_lore_archive(&story, last_auto_lore_count);
+        if story.memory.locked_by_user && !allow_auto_lore {
+            return outcome;
         }
 
         let director_url = {
             let Ok(mut pair) = self.instances.lock() else {
-                return false;
+                return outcome;
             };
             if !pair.director.is_process_alive() || pair.director.status != "ready" {
-                return false;
+                return outcome;
             }
             format!("{}/v1/chat/completions", pair.director.base_url())
         };
@@ -1123,7 +1163,7 @@ impl DualAIOrchestrator {
             .is_err()
         {
             // Un altro aggiornamento Regista è già in corso su porta 8772.
-            return false;
+            return outcome;
         }
         let _guard = DirectorUpdatingGuard(&self.director_updating);
 
@@ -1134,39 +1174,203 @@ impl DualAIOrchestrator {
                 .ok()
                 .and_then(|list| list.into_iter().find(|s| s.id == sid))
         });
-        let messages = build_director_prompt_with_scenario(
+        let messages = build_director_prompt_full(
             &story,
             scenario.as_ref(),
             DEFAULT_DIRECTOR_RECENT_TURNS,
+            allow_auto_lore,
         );
 
-        let Ok(raw_content) =
-            request_director_completion_from_url(&self.http_client, &director_url, &messages).await
+        let max_tokens = if allow_auto_lore { 720 } else { 520 };
+        let Ok(raw_content) = post_director_json_with_fallback(
+            &self.http_client,
+            &director_url,
+            &messages,
+            max_tokens,
+            0.16,
+            Duration::from_secs(55),
+            "Regista",
+        )
+        .await
         else {
-            return false;
+            return outcome;
         };
 
-        let Some((new_summary, new_notes)) = extract_director_memory_json(
-            &raw_content,
-            &story.memory.summary,
-            &story.memory.director_notes,
-        ) else {
-            return false;
+        let fallback_speaker = story
+            .messages
+            .iter()
+            .rev()
+            .find(|m| !m.speaker_name.trim().is_empty())
+            .map(|m| m.speaker_name.as_str())
+            .unwrap_or("Scena");
+
+        let Some((new_summary, new_notes, maybe_lore_input)) =
+            extract_director_memory_and_lore_json(
+                &raw_content,
+                &story.memory.summary,
+                &story.memory.director_notes,
+                &story.lorebook,
+                fallback_speaker,
+            )
+        else {
+            return outcome;
         };
 
-        match self
-            .db
-            .apply_director_memory_update(story_id, &new_summary, &new_notes)
-        {
-            Ok(Some(_)) => {
-                let elapsed_ms = started.elapsed().as_millis() as u64;
-                if let Ok(mut pair) = self.instances.lock() {
-                    pair.director.last_update_ms = elapsed_ms;
-                }
-                true
+        if !story.memory.locked_by_user {
+            if let Ok(Some(_)) = self
+                .db
+                .apply_director_memory_update(story_id, &new_summary, &new_notes)
+            {
+                outcome.memory_updated = true;
             }
-            _ => false,
         }
+
+        let new_has_hidden_barrier = {
+            let trimmed = new_notes.trim();
+            !trimmed.is_empty() && strip_hidden_director_notes(trimmed) != trimmed
+        };
+        if allow_auto_lore && !new_has_hidden_barrier {
+            let current_assistant_turns = count_assistant_messages(&story);
+            if let Some(lore_input) = maybe_lore_input {
+                if let Ok(created_entry) = self.db.create_lorebook_entry(story_id, lore_input) {
+                    self.record_auto_lore_archive(story_id, current_assistant_turns);
+                    outcome.auto_saved_lore = Some(created_entry);
+                }
+            }
+        }
+
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        if let Ok(mut pair) = self.instances.lock() {
+            pair.director.last_update_ms = elapsed_ms;
+        }
+        outcome
+    }
+
+    /// Rigenera da zero la Memoria e lo Stato Fisico di Scena della storia sull'AI Regista (CPU/RAM)
+    /// su richiesta esplicita dell'utente («Rigenera Memoria»), ignorando i vecchi appunti
+    /// potenzialmente sporcati e applicando lo scudo lingua italiana con eventuale retry automatico.
+    pub async fn regenerate_director_memory_fresh(&self, story_id: &str) -> Result<StoryMemory, String> {
+        if !self.db.get_director_enabled().unwrap_or(false) {
+            return Err(
+                "DIRECTOR_NOT_READY: L'AI Regista in RAM è disattivata. Attivala dal Pannello Regia (oppure attiva la Prova simulata)."
+                    .to_string(),
+            );
+        }
+        let director_url = {
+            let Ok(mut pair) = self.instances.lock() else {
+                return Err("Errore interno lock AI Regista.".to_string());
+            };
+            if !pair.director.is_process_alive() || pair.director.status != "ready" {
+                return Err(
+                    "DIRECTOR_NOT_READY: L'AI Regista in RAM non è ancora avviata. Avviala dal Pannello Regia (oppure attiva la Prova simulata)."
+                        .to_string(),
+                );
+            }
+            format!("{}/v1/chat/completions", pair.director.base_url())
+        };
+
+        let story = self.db.get_story(story_id)?;
+        let acquire_deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            if self
+                .director_updating
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                break;
+            }
+            if Instant::now() >= acquire_deadline {
+                return Err(
+                    "L'AI Regista sta ancora completando un'operazione in memoria: riprova tra un attimo."
+                        .to_string(),
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let _guard = DirectorUpdatingGuard(&self.director_updating);
+
+        let started = Instant::now();
+        let scenario = story.scenario_id.as_deref().and_then(|sid| {
+            self.db
+                .list_scenarios()
+                .ok()
+                .and_then(|list| list.into_iter().find(|s| s.id == sid))
+        });
+
+        let mut messages = build_regenerate_director_memory_prompt(
+            &story,
+            scenario.as_ref(),
+            DEFAULT_REGENERATE_DIRECTOR_TURNS,
+        );
+
+        let mut best_summary = String::new();
+        let mut best_notes = String::new();
+        for attempt in 0..2 {
+            let temp = if attempt == 0 { 0.14 } else { 0.08 };
+            let raw = post_director_json_with_fallback(
+                &self.http_client,
+                &director_url,
+                &messages,
+                560,
+                temp,
+                Duration::from_secs(55),
+                "Regista Rigenerazione Memoria",
+            )
+            .await?;
+
+            if let Some((sum, notes)) = extract_director_memory_json(&raw, "", "") {
+                if !sum.trim().is_empty() {
+                    best_summary = sum;
+                }
+                if !notes.trim().is_empty() {
+                    best_notes = notes;
+                }
+                // Esce subito al tentativo 0 solo se ENTRAMBI i campi sono stati rigenerati puliti in italiano
+                if !best_summary.trim().is_empty() && !best_notes.trim().is_empty() {
+                    break;
+                }
+            }
+            if attempt == 0 {
+                if let Some(last) = messages.last_mut() {
+                    last.content.push_str(
+                        "\n\nATTENZIONE: il tentativo precedente era incompleto o conteneva inglese. Restituisci ORA un JSON valido con ENTRAMBI i campi (summary e director_notes) RIGOROSAMENTE IN LINGUA ITALIANA.",
+                    );
+                }
+            }
+        }
+
+        if best_summary.trim().is_empty() && best_notes.trim().is_empty() {
+            return Err(
+                "L'AI Regista non ha restituito una memoria valida in italiano. Riprova tra un attimo."
+                    .to_string(),
+            );
+        }
+
+        // Mai ripiegare su vecchia memoria sporca in inglese: se un solo campo è rimasto vuoto,
+        // conserva il vecchio valore SOLO se è già pulito in italiano.
+        let final_summary = if !best_summary.trim().is_empty() {
+            best_summary
+        } else if !detect_english_drift(&story.memory.summary) {
+            story.memory.summary.clone()
+        } else {
+            String::new()
+        };
+        let final_notes = if !best_notes.trim().is_empty() {
+            best_notes
+        } else if !detect_english_drift(&story.memory.director_notes) {
+            story.memory.director_notes.clone()
+        } else {
+            String::new()
+        };
+
+        let updated = self
+            .db
+            .force_apply_director_memory_update(story_id, &final_summary, &final_notes)?;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        if let Ok(mut pair) = self.instances.lock() {
+            pair.director.last_update_ms = elapsed_ms;
+        }
+        Ok(updated)
     }
 
     /// Chiede all'AI Regista (CPU/RAM) di estrarre una nuova voce Lorebook strutturata
@@ -1905,6 +2109,26 @@ pub fn extract_director_memory_json(
     fallback_summary: &str,
     fallback_notes: &str,
 ) -> Option<(String, String)> {
+    let (sum, notes, _) = extract_director_memory_and_lore_json(
+        raw_content,
+        fallback_summary,
+        fallback_notes,
+        &[],
+        "Scena",
+    )?;
+    Some((sum, notes))
+}
+
+/// Estrae `summary`, `director_notes` e l'eventuale voce Lorebook automatica (`lore_entry`)
+/// dal JSON del Regista applicando lo **Scudo Lingua Italiana**: qualsiasi campo scivolato
+/// in inglese viene scartato preservando la memoria italiana precedente.
+pub fn extract_director_memory_and_lore_json(
+    raw_content: &str,
+    fallback_summary: &str,
+    fallback_notes: &str,
+    existing_lorebook: &[LorebookEntry],
+    fallback_speaker: &str,
+) -> Option<(String, String, Option<LorebookInput>)> {
     let start_idx = raw_content.find('{')?;
     let end_idx = raw_content.rfind('}')?;
     if end_idx <= start_idx {
@@ -1914,32 +2138,49 @@ pub fn extract_director_memory_json(
     let parsed: Value = serde_json::from_str(slice).ok()?;
     let obj = parsed.as_object()?;
 
-    let new_summary = obj
+    let raw_summary = obj
         .get("summary")
         .and_then(|v| v.as_str())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(fallback_summary)
-        .trim()
-        .to_string();
+        .filter(|s| !s.is_empty());
+    let new_summary = match raw_summary {
+        Some(s) if !detect_english_drift(s) => {
+            let no_thoughts = strip_private_thoughts(s);
+            let safe_summary = strip_hidden_director_notes(&no_thoughts);
+            if safe_summary.trim().is_empty() {
+                fallback_summary.trim().to_string()
+            } else {
+                safe_summary
+            }
+        }
+        _ => fallback_summary.trim().to_string(),
+    };
 
-    let new_notes = obj
+    let raw_notes = obj
         .get("director_notes")
         .and_then(|v| v.as_str())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(fallback_notes)
-        .trim()
-        .to_string();
+        .filter(|s| !s.is_empty());
+    let new_notes = match raw_notes {
+        Some(n) if !detect_english_drift(n) => n.to_string(),
+        _ => fallback_notes.trim().to_string(),
+    };
 
-    Some((new_summary, new_notes))
+    let auto_lore = obj
+        .get("lore_entry")
+        .filter(|v| !v.is_null())
+        .and_then(|v| parse_auto_lore_entry_from_value(v, existing_lorebook, fallback_speaker));
+
+    Some((new_summary, new_notes, auto_lore))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::{configure_connection, init_schema_conn, seed_if_empty_conn};
-    use crate::prompt_builder::{parse_pre_turn_analysis, sanitize_pre_turn_brief};
+    use crate::prompt_builder::{
+        build_director_prompt_with_scenario, parse_pre_turn_analysis, sanitize_pre_turn_brief,
+    };
     use rusqlite::Connection;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -2496,5 +2737,34 @@ mod tests {
             .expect("vision response ok");
         assert_eq!(out, "Donna sulla trentina, occhi verdi e cappotto scuro.");
         server.await.unwrap();
+    }
+
+    #[test]
+    fn director_memory_json_rejects_english_drift_and_extracts_valid_auto_lore() {
+        let english_raw = r#"{
+            "summary": "She stepped into the hallway while he waited near the closed door and looked at her softly.",
+            "director_notes": "Luoghi: Clara in corridoio | Barriere: porta chiusa",
+            "lore_entry": {
+                "title": "Medaglione d'argento di famiglia",
+                "keywords": ["medaglione", "argento", "famiglia"],
+                "content": "Elena rivela che il medaglione d'argento apparteneva alla nonna e nasconde una data incisa sul retro."
+            }
+        }"#;
+        let (sum, notes, lore) = extract_director_memory_and_lore_json(
+            english_raw,
+            "Riassunto italiano precedente sicuro.",
+            "Note precedenti.",
+            &[],
+            "Elena",
+        )
+        .expect("parsed");
+        // Il summary in inglese viene respinto preservando quello italiano precedente
+        assert_eq!(sum, "Riassunto italiano precedente sicuro.");
+        // Le note in italiano vengono accettate
+        assert!(notes.contains("Clara in corridoio"));
+        // La voce Lorebook in italiano viene estratta correttamente
+        let entry = lore.expect("auto lore extracted");
+        assert_eq!(entry.title, "Medaglione d'argento di famiglia");
+        assert!(!entry.always_active);
     }
 }

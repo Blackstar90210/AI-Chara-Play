@@ -85,6 +85,7 @@
     autoFollowBottom: false,
     lastAppliedBottomScrollTop: 0,
     isBusy: false,
+    regeneratingMemory: false,
     isMaximized: false,
     runtimeStatus: null,
     runtimeInstallProgress: null,
@@ -1100,7 +1101,7 @@
   function renderAppAndMigrationInfo() {
     var info = state.appInfo || {};
     var mig = state.migration || info.migration || {};
-    var version = info.version ? String(info.version) : "2.2.0";
+    var version = info.version ? String(info.version) : "2.3.0-alpha.1";
     var versionLabel = version.charAt(0) === "v" ? version : "v" + version;
     var isNative = Boolean(!info._is_fallback && api() && api().isTauriRuntime());
 
@@ -2298,10 +2299,27 @@
       });
 
       var loreEventsEnabled = story.settings.lore_events_enabled !== false;
+      var autoLoreArchiveEnabled = story.settings.auto_lore_archive !== false;
       var loreEventsFreq = story.settings.lore_events_frequency || "medium";
       var usableLoreCount = (story.lorebook || []).filter(function (e) {
         return e && e.enabled && (String(e.title || "").trim() || String(e.content || "").trim());
       }).length;
+      var autoLoreArchiveSwitch = el("input", {
+        type: "checkbox",
+        id: "switchAutoLoreArchive",
+        checked: Boolean(autoLoreArchiveEnabled),
+        disabled: !state.directorEnabled,
+        attrs: { "aria-label": "Attiva o disattiva archiviazione automatica nel Lorebook" },
+        onChange: function (ev) {
+          var on = Boolean(ev.currentTarget.checked);
+          handleUpdateStorySettings(
+            { auto_lore_archive: on },
+            on
+              ? "Archiviazione automatica nel Lorebook (archetipi di genere) attivata."
+              : "Archiviazione automatica nel Lorebook disattivata."
+          );
+        }
+      });
       var loreEventsSwitch = el("input", {
         type: "checkbox",
         id: "switchLoreEventsEnabled",
@@ -2412,6 +2430,21 @@
             ]),
             el("label", { className: "switch switch-compact" }, [
               preTurnSwitch,
+              el("span", { className: "switch-track" })
+            ])
+          ])
+        ]),
+        el("div", { className: "ai-slot" }, [
+          el("div", { className: "switch-row" }, [
+            el("div", { className: "stack-sm" }, [
+              el("span", { className: "ai-slot-name", text: "Auto-salvataggio nel Lorebook (Archetipi)" }),
+              el("span", {
+                className: "ai-slot-device",
+                text: "La Regista archivia automaticamente nel Lorebook oggetti chiave, segreti, patti e svolte secondo i cliché del genere."
+              })
+            ]),
+            el("label", { className: "switch switch-compact" }, [
+              autoLoreArchiveSwitch,
               el("span", { className: "switch-track" })
             ])
           ])
@@ -2571,14 +2604,28 @@
         lockCheck,
         doc.createTextNode("Blocca modifiche automatiche del Regista")
       ]),
-      el("button", {
-        type: "button",
-        className: "btn btn-sm btn-primary",
-        text: "Salva Memoria",
-        onClick: function () {
-          handleSaveMemory(summaryBox.value, notesBox.value, lockCheck.checked);
-        }
-      })
+      el("div", { className: "row-inline" }, [
+        el("button", {
+          type: "button",
+          className: "btn btn-sm btn-primary",
+          text: "Salva Memoria",
+          disabled: Boolean(state.regeneratingMemory),
+          onClick: function () {
+            handleSaveMemory(summaryBox.value, notesBox.value, lockCheck.checked);
+          }
+        }),
+        el("button", {
+          type: "button",
+          id: "btnRegenerateMemory",
+          className: "btn btn-sm btn-soft",
+          text: state.regeneratingMemory ? "Rigenerazione…" : "↻ Rigenera Memoria",
+          title: "Ricostruisce da zero Riassunto e Stato Fisico di Scena in italiano pulito a partire dagli ultimi scambi, dallo Scenario e dal Lorebook",
+          disabled: Boolean(state.regeneratingMemory || state.isBusy || state.streaming),
+          onClick: function () {
+            handleRegenerateMemory(Boolean((story.memory && story.memory.locked_by_user) || lockCheck.checked));
+          }
+        })
+      ])
     ]));
 
     container.appendChild(el("div", { className: "panel-heading" }, [
@@ -3462,6 +3509,55 @@
     } catch (err) {
       showToast(getErrorMessage(err));
     }
+  }
+
+  async function runRegenerateMemoryNow() {
+    if (!state.activeStoryId || state.regeneratingMemory) {
+      return;
+    }
+    var storyId = state.activeStoryId;
+    var useSim = Boolean(state.simulationMode);
+    state.regeneratingMemory = true;
+    renderRightPanel();
+    try {
+      var mem = await api().regenerateDirectorMemory(storyId, useSim);
+      var story = getActiveStory();
+      if (story && story.id === storyId) {
+        story.memory = mem;
+      }
+      if (api().isTauriRuntime()) {
+        try {
+          var fresh = await api().getStory(storyId);
+          if (fresh) {
+            replaceStoryInList(fresh);
+          }
+        } catch (_e) {}
+      }
+      showToast("↻ Memoria e stato di scena rigenerati in italiano.");
+    } catch (err) {
+      var msg = getErrorMessage(err).replace(/^DIRECTOR_NOT_READY:\s*/i, "");
+      showToast(msg || "Impossibile rigenerare la memoria della Regia.");
+    } finally {
+      state.regeneratingMemory = false;
+      renderRightPanel();
+      renderCenterStage();
+    }
+  }
+
+  function handleRegenerateMemory(isLocked) {
+    if (!state.activeStoryId || state.regeneratingMemory) {
+      return;
+    }
+    if (isLocked) {
+      openConfirmModal(
+        "Rigenera Memoria Regia",
+        "La memoria è attualmente bloccata contro le modifiche automatiche. Vuoi rigenerarla comunque da zero in italiano a partire dagli ultimi scambi e dal Lorebook? Il blocco resterà attivo.",
+        "Rigenera adesso",
+        runRegenerateMemoryNow
+      );
+      return;
+    }
+    runRegenerateMemoryNow();
   }
 
   async function handleToggleLoreEntry(entry, enabled) {
@@ -6120,7 +6216,7 @@
     clearNode(body);
 
     var uState = state.updateState;
-    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.2.0");
+    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.3.0-alpha.1");
     var upd = uState.updatesInfo || {
       app_name: "AI Chara-Play",
       current_version: currentVer,
@@ -7342,6 +7438,25 @@
 
       if (evType === "director_status") {
         state.directorStreamStatus = payload.status || null;
+        if (payload.status === "language_retry") {
+          setText("directorLiveLabel", "Scudo lingua: correzione automatica in italiano…");
+          return;
+        }
+        if (payload.status === "lore_auto_saved") {
+          var savedTitle = payload.lore_event_title || "Nuova voce";
+          state.directorStreamStatus = "ready";
+          if (api().isTauriRuntime() && storyId) {
+            api().getStory(storyId).then(function (freshStory) {
+              replaceStoryInList(freshStory);
+              renderRightPanel();
+              renderCenterStage();
+            }).catch(function () {});
+          } else {
+            renderRightPanel();
+          }
+          showToast("📜 Regista: salvato nel Lorebook «" + savedTitle + "»");
+          return;
+        }
         if (payload.status === "event_planning") {
           setText("directorLiveLabel", "Regista (RAM): sta ideando un evento dal Lorebook…");
           return;

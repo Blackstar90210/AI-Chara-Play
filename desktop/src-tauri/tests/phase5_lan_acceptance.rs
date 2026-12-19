@@ -257,6 +257,31 @@ async fn acceptance_lan_server_pairing_auth_chat_sse_and_disconnect() {
         .unwrap();
     assert_eq!(unauth_lore.status(), reqwest::StatusCode::UNAUTHORIZED);
 
+    // 7b-bis. Endpoint protetto POST /api/v2/lan/stories/{id}/memory/regenerate:
+    //         - 401 senza Bearer token (nessun bypass su loopback)
+    //         - 200 autenticato in modalità simulata con memoria italiana rigenerata
+    let unauth_regen_mem = client
+        .post(format!("{live_base}/api/v2/lan/stories/{story_id}/memory/regenerate"))
+        .json(&json!({ "use_simulation": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth_regen_mem.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    let auth_regen_mem = client
+        .post(format!("{live_base}/api/v2/lan/stories/{story_id}/memory/regenerate"))
+        .bearer_auth(&token)
+        .json(&json!({ "use_simulation": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(auth_regen_mem.status(), reqwest::StatusCode::OK);
+    let regen_mem_json: Value = auth_regen_mem.json().await.unwrap();
+    assert!(regen_mem_json["summary"]
+        .as_str()
+        .unwrap_or("")
+        .contains("Sintesi aggiornata"));
+
     let added_lore = client
         .post(format!("{live_base}/api/v2/lan/stories/{story_id}/lorebook"))
         .bearer_auth(&token)

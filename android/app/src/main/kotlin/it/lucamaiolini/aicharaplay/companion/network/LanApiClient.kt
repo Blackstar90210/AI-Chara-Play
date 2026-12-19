@@ -90,7 +90,8 @@ class LanApiClient {
         path: String,
         method: String = "GET",
         token: String? = null,
-        bodyJson: String? = null
+        bodyJson: String? = null,
+        readTimeoutSeconds: Long? = null
     ): T = withContext(Dispatchers.IO) {
         validateEndpoint(endpoint)
         val reqBuilder = Request.Builder()
@@ -111,8 +112,16 @@ class LanApiClient {
             else -> reqBuilder.method(method, reqBody)
         }
 
+        val client = if (readTimeoutSeconds != null) {
+            httpClient.newBuilder()
+                .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+                .build()
+        } else {
+            httpClient
+        }
+
         try {
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            client.newCall(reqBuilder.build()).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     val parsedErr = runCatching { json.decodeFromString<ApiErrorPayload>(raw) }.getOrNull()
@@ -268,7 +277,8 @@ class LanApiClient {
         "/api/v2/lan/stories/$storyId/messages/$messageId/lorebook",
         method = "POST",
         token = token,
-        bodyJson = json.encodeToString(RegenerateInput(useSimulation))
+        bodyJson = json.encodeToString(RegenerateInput(useSimulation)),
+        readTimeoutSeconds = 65L
     )
 
     suspend fun editMessage(
@@ -335,6 +345,20 @@ class LanApiClient {
         method = "PUT",
         token = token,
         bodyJson = json.encodeToString(input)
+    )
+
+    suspend fun regenerateMemory(
+        endpoint: LanEndpoint,
+        token: String,
+        storyId: String,
+        useSimulation: Boolean? = null
+    ): StoryMemory = executeJson(
+        endpoint,
+        "/api/v2/lan/stories/$storyId/memory/regenerate",
+        method = "POST",
+        token = token,
+        bodyJson = json.encodeToString(RegenerateInput(useSimulation = useSimulation)),
+        readTimeoutSeconds = 125L
     )
 
     suspend fun createLorebookEntry(

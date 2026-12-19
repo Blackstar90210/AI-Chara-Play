@@ -60,6 +60,8 @@ data class CompanionUiState(
     val directorChecking: Boolean = false,
     val directorEventPlanning: Boolean = false,
     val directorUpdating: Boolean = false,
+    val directorLanguageRetry: Boolean = false,
+    val regeneratingMemory: Boolean = false,
     val lastLoreEventBanner: String? = null,
     val loreExtractingMessageId: String? = null,
 
@@ -536,7 +538,6 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
             "token" -> {
                 val msgId = ev.messageId ?: _ui.value.streamingMessageId ?: return
-                val delta = ev.delta ?: return
                 val msgs = active.messages.toMutableList()
                 val idx = msgs.indexOfFirst { it.id == msgId }
                 if (idx >= 0) {
@@ -544,7 +545,12 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                     val vIdx = m.activeVariant.coerceIn(0, (m.variants.size - 1).coerceAtLeast(0))
                     val variants = m.variants.toMutableList()
                     if (variants.isEmpty()) variants.add("")
-                    variants[vIdx] = variants[vIdx] + delta
+                    if (ev.fullText != null) {
+                        variants[vIdx] = ev.fullText
+                    } else {
+                        val delta = ev.delta ?: return
+                        variants[vIdx] = variants[vIdx] + delta
+                    }
                     msgs[idx] = m.copy(variants = variants)
                     updateStoryInState(active.copy(messages = msgs))
                 }
@@ -570,14 +576,30 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                         streamingMessageId = null,
                         isSending = false,
                         directorChecking = false,
-                        directorEventPlanning = false
+                        directorEventPlanning = false,
+                        directorLanguageRetry = false
                     )
                 }
                 refreshActiveStorySilently()
             }
 
             "director_status" -> {
-                if (ev.status == "event_triggered") {
+                if (ev.status == "language_retry") {
+                    _ui.update {
+                        it.copy(
+                            directorLanguageRetry = true,
+                            toastMessage = "Scudo lingua: riscrittura automatica in italiano…"
+                        )
+                    }
+                } else if (ev.status == "lore_auto_saved") {
+                    val title = ev.loreEventTitle?.takeIf { it.isNotBlank() } ?: "Nuova voce"
+                    _ui.update {
+                        it.copy(
+                            toastMessage = "📜 Regista: salvato nel Lorebook «$title»"
+                        )
+                    }
+                    refreshActiveStorySilently()
+                } else if (ev.status == "event_triggered") {
                     val title = ev.loreEventTitle?.takeIf { it.isNotBlank() } ?: "Lorebook"
                     val cliche = ev.loreEventCliche?.takeIf { it.isNotBlank() }
                     val banner = if (cliche != null) {
@@ -598,7 +620,8 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                         it.copy(
                             directorChecking = ev.status == "checking",
                             directorEventPlanning = ev.status == "event_planning",
-                            directorUpdating = ev.status == "updating"
+                            directorUpdating = ev.status == "updating",
+                            directorLanguageRetry = false
                         )
                     }
                 }
@@ -615,6 +638,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                         directorChecking = false,
                         directorEventPlanning = false,
                         directorUpdating = false,
+                        directorLanguageRetry = false,
                         toastMessage = ev.message ?: "Errore durante la generazione."
                     )
                 }
@@ -1070,6 +1094,46 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                 _ui.update { it.copy(toastMessage = "Memoria lunga salvata.") }
             } catch (e: Exception) {
                 showErrorOrInvalidate(e)
+            }
+        }
+    }
+
+    /** Chiede all'AI Regista del PC di rigenerare da zero la Memoria e lo Stato Fisico in italiano. */
+    fun regenerateDirectorMemory() {
+        val sess = _ui.value.session ?: return
+        val story = _ui.value.activeStory ?: return
+        if (_ui.value.regeneratingMemory || _ui.value.isSending || _ui.value.streamingMessageId != null) return
+        val endpoint = LanEndpoint(sess.host, sess.port)
+        val directorReady = _ui.value.directorEnabled && _ui.value.dualAi.directorStatus == "ready"
+        val useSim = if (!directorReady && _ui.value.simulationFallback) true else null
+        viewModelScope.launch {
+            _ui.update { it.copy(regeneratingMemory = true) }
+            try {
+                val mem = api.regenerateMemory(endpoint, sess.sessionToken, story.id, useSim)
+                val current = _ui.value.activeStory
+                if (current != null && current.id == story.id) {
+                    updateStoryInState(current.copy(memory = mem))
+                }
+                _ui.update {
+                    it.copy(
+                        regeneratingMemory = false,
+                        toastMessage = "↻ Memoria e stato di scena rigenerati in italiano."
+                    )
+                }
+            } catch (e: CancellationException) {
+                _ui.update { it.copy(regeneratingMemory = false) }
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(regeneratingMemory = false) }
+                if (e is LanApiException && e.httpCode == 409) {
+                    _ui.update {
+                        it.copy(
+                            toastMessage = e.message.removePrefix("DIRECTOR_NOT_READY:").trim()
+                        )
+                    }
+                } else {
+                    showErrorOrInvalidate(e)
+                }
             }
         }
     }

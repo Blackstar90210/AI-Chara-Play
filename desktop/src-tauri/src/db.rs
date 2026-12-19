@@ -319,6 +319,8 @@ pub struct StorySettings {
     pub lore_events_enabled: bool,
     #[serde(default = "default_lore_events_frequency")]
     pub lore_events_frequency: String,
+    #[serde(default = "default_true")]
+    pub auto_lore_archive: bool,
 }
 
 impl Default for StorySettings {
@@ -334,6 +336,7 @@ impl Default for StorySettings {
             pre_turn_director: true,
             lore_events_enabled: true,
             lore_events_frequency: default_lore_events_frequency(),
+            auto_lore_archive: true,
         }
     }
 }
@@ -353,6 +356,7 @@ pub struct StorySettingsPatch {
     pub pre_turn_director: Option<bool>,
     pub lore_events_enabled: Option<bool>,
     pub lore_events_frequency: Option<String>,
+    pub auto_lore_archive: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1399,6 +1403,7 @@ impl DatabaseManager {
                 pre_turn_director: true,
                 lore_events_enabled: true,
                 lore_events_frequency: default_lore_events_frequency(),
+                auto_lore_archive: true,
             };
 
             let memory = StoryMemory {
@@ -1532,6 +1537,7 @@ impl DatabaseManager {
                     &input.settings.lore_events_frequency,
                 )
                 .unwrap_or_else(|_| default_lore_events_frequency()),
+                auto_lore_archive: input.settings.auto_lore_archive,
             };
 
             let memory = StoryMemory {
@@ -1782,6 +1788,9 @@ impl DatabaseManager {
             }
             if let Some(freq) = patch.lore_events_frequency {
                 story.settings.lore_events_frequency = validate_lore_events_frequency(&freq)?;
+            }
+            if let Some(auto_lore) = patch.auto_lore_archive {
+                story.settings.auto_lore_archive = auto_lore;
             }
 
             let now = utc_now_iso();
@@ -2368,6 +2377,44 @@ impl DatabaseManager {
             tx.commit()
                 .map_err(|e| format!("Errore commit memoria Regista: {e}"))?;
             Ok(Some(next_mem))
+        })
+    }
+
+    /// Aggiorna forzatamente la memoria della storia su richiesta esplicita dell'utente («Rigenera Memoria»),
+    /// preservando lo stato del blocco `locked_by_user`.
+    pub fn force_apply_director_memory_update(
+        &self,
+        story_id: &str,
+        summary: &str,
+        director_notes: &str,
+    ) -> Result<StoryMemory, String> {
+        self.with_conn(|conn| {
+            let tx = conn
+                .transaction()
+                .map_err(|e| format!("Errore transazione rigenerazione memoria Regista: {e}"))?;
+
+            let story = get_story_by_id_conn(&tx, story_id)?
+                .ok_or_else(|| "Storia non trovata.".to_string())?;
+
+            let now = utc_now_iso();
+            let next_mem = StoryMemory {
+                summary: summary.trim().to_string(),
+                director_notes: director_notes.trim().to_string(),
+                locked_by_user: story.memory.locked_by_user,
+                updated_at: now.clone(),
+            };
+            let mem_json = serde_json::to_string(&next_mem)
+                .map_err(|e| format!("Errore serializzazione memoria Regista: {e}"))?;
+
+            tx.execute(
+                "UPDATE stories SET memory_json = ?1, updated_at = ?2 WHERE id = ?3",
+                params![mem_json, now, story_id],
+            )
+            .map_err(|e| format!("Impossibile rigenerare la memoria Regista: {e}"))?;
+
+            tx.commit()
+                .map_err(|e| format!("Errore commit rigenerazione memoria Regista: {e}"))?;
+            Ok(next_mem)
         })
     }
 
@@ -2995,6 +3042,7 @@ pub fn seed_if_empty_conn(conn: &mut Connection) -> Result<(), String> {
         pre_turn_director: true,
         lore_events_enabled: true,
         lore_events_frequency: default_lore_events_frequency(),
+        auto_lore_archive: true,
     })
     .map_err(|e| format!("Errore serializzazione settings story1: {e}"))?;
     let story1_memory = serde_json::to_string(&StoryMemory {
@@ -3031,6 +3079,7 @@ pub fn seed_if_empty_conn(conn: &mut Connection) -> Result<(), String> {
         pre_turn_director: true,
         lore_events_enabled: true,
         lore_events_frequency: default_lore_events_frequency(),
+        auto_lore_archive: true,
     })
     .map_err(|e| format!("Errore serializzazione settings story2: {e}"))?;
     let story2_memory = serde_json::to_string(&StoryMemory {
@@ -3349,6 +3398,9 @@ pub fn parse_story_settings_lossy(raw: &str) -> StorySettings {
             if let Ok(valid) = validate_lore_events_frequency(v) {
                 settings.lore_events_frequency = valid;
             }
+        }
+        if let Some(v) = map.get("auto_lore_archive").and_then(|v| v.as_bool()) {
+            settings.auto_lore_archive = v;
         }
     }
     settings
@@ -4314,6 +4366,7 @@ mod tests {
                 pre_turn_director: false,
                 lore_events_enabled: true,
                 lore_events_frequency: "medium".to_string(),
+                auto_lore_archive: true,
             },
             memory: StoryMemory {
                 summary: "Riassunto importato".to_string(),

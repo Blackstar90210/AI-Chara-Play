@@ -1,6 +1,7 @@
 use crate::commands::{ChatStartResult, ChatStreamEvent};
 use crate::db::{
     Character, DatabaseManager, LorebookEntry, Message, Persona, Scenario, SendMessageInput, Story,
+    StoryMemory,
 };
 use crate::events_hub::SharedEventHub;
 use crate::llama_orchestrator::{DualAIOrchestrator, GenerationGuard, ACTOR_CONTEXT_TOKENS};
@@ -410,7 +411,7 @@ async fn stream_actor_response_and_emit(
         events.emit_chat(ev);
     }
 
-    let full_text = match stream_res {
+    let mut full_text = match stream_res {
         Ok(txt) => prompt_builder::clean_actor_output(&txt, speaker_name),
         Err(err) => {
             let mut err_ev = make_chat_event(story_id, "error");
@@ -421,6 +422,50 @@ async fn stream_actor_response_and_emit(
             String::new()
         }
     };
+
+    // Rete di sicurezza Scudo Lingua Italiana: se la risposta dell'AI Attore ha subito una deriva
+    // verso l'inglese (non interrotta dall'utente), esegue 1 solo retry trasparente con vincolo rinforzato.
+    if !cancel_flag.load(Ordering::SeqCst)
+        && !full_text.trim().is_empty()
+        && prompt_builder::detect_english_drift(&full_text)
+    {
+        let mut retry_status = make_chat_event(story_id, "director_status");
+        retry_status.status = Some("language_retry".to_string());
+        events.emit_chat(retry_status);
+
+        // Reset pulito del fumetto live su PC e Android prima dello streaming sostitutivo
+        let mut reset_ev = make_chat_event(story_id, "token");
+        reset_ev.message_id = Some(msg_id.to_string());
+        reset_ev.full_text = Some(String::new());
+        events.emit_chat(reset_ev);
+
+        let retry_built = prompt_builder::build_italian_retry_prompt(built, speaker_name);
+        let mut retry_prefix_filter = prompt_builder::SpeakerPrefixStreamFilter::new(speaker_name);
+        let retry_res = orch
+            .stream_actor_completion_with_flag(&retry_built, cancel_flag, |delta| {
+                if let Some(clean_delta) = retry_prefix_filter.push(delta) {
+                    let mut ev = make_chat_event(story_id, "token");
+                    ev.message_id = Some(msg_id.to_string());
+                    ev.delta = Some(clean_delta);
+                    events.emit_chat(ev);
+                }
+            })
+            .await;
+
+        if let Some(trailing) = retry_prefix_filter.finish() {
+            let mut ev = make_chat_event(story_id, "token");
+            ev.message_id = Some(msg_id.to_string());
+            ev.delta = Some(trailing);
+            events.emit_chat(ev);
+        }
+
+        if let Ok(retry_txt) = retry_res {
+            let retry_clean = prompt_builder::clean_actor_output(&retry_txt, speaker_name);
+            if !retry_clean.trim().is_empty() {
+                full_text = retry_clean;
+            }
+        }
+    }
 
     let _ = db.update_message_variant_text(story_id, msg_id, variant_idx, &full_text);
 
@@ -535,14 +580,23 @@ fn spawn_actor_stream_and_director(
             dir_start.status = Some("updating".to_string());
             events.emit_chat(dir_start);
 
-            let memory_updated = orch.run_director_memory_update(&story_id).await;
+            let outcome = orch.run_director_memory_update(&story_id).await;
             let mut dir_done = make_chat_event(&story_id, "director_status");
             dir_done.status = Some("ready".to_string());
-            dir_done.memory_updated = Some(memory_updated);
+            dir_done.memory_updated = Some(outcome.memory_updated);
             dir_done.activated_lore_ids = Some(activated_lore_ids);
             events.emit_chat(dir_done);
-            if memory_updated {
+            if outcome.memory_updated {
                 events.emit_story_updated(&story_id, "director_memory_updated");
+            }
+            if let Some(saved_lore) = outcome.auto_saved_lore {
+                let mut lore_ev = make_chat_event(&story_id, "director_status");
+                lore_ev.status = Some("lore_auto_saved".to_string());
+                lore_ev.lore_event_title = Some(sanitize_ui_single_line(&saved_lore.title, 100));
+                lore_ev.lore_event_summary = Some(sanitize_ui_single_line(&saved_lore.content, 160));
+                lore_ev.activated_lore_ids = Some(vec![saved_lore.id]);
+                events.emit_chat(lore_ev);
+                events.emit_story_updated(&story_id, "lorebook_updated");
             }
         }
     });
@@ -1144,4 +1198,39 @@ pub async fn extract_lorebook_event_from_message_shared(
     let entry = db.create_lorebook_entry(story_id, lore_input)?;
     events.emit_story_updated(story_id, "lorebook_updated");
     Ok(entry)
+}
+
+/// Rigenera da zero la Memoria e lo Stato Fisico di Scena su richiesta manuale dell'utente
+/// (funziona sia con l'AI Regista reale in RAM sia in modalità Prova simulata).
+pub async fn regenerate_director_memory_shared(
+    db: Arc<DatabaseManager>,
+    orchestrator: Arc<DualAIOrchestrator>,
+    events: Arc<SharedEventHub>,
+    story_id: &str,
+    use_simulation: Option<bool>,
+) -> Result<StoryMemory, String> {
+    if use_simulation == Some(true) {
+        let mem = simulator::regenerate_simulated_director_memory(&db, story_id)?;
+        let mut done_ev = make_chat_event(story_id, "director_status");
+        done_ev.status = Some("ready".to_string());
+        done_ev.memory_updated = Some(true);
+        events.emit_chat(done_ev);
+        events.emit_story_updated(story_id, "director_memory_updated");
+        return Ok(mem);
+    }
+
+    let mut start_ev = make_chat_event(story_id, "director_status");
+    start_ev.status = Some("updating".to_string());
+    events.emit_chat(start_ev);
+
+    let res = orchestrator.regenerate_director_memory_fresh(story_id).await;
+
+    let mut ready_ev = make_chat_event(story_id, "director_status");
+    ready_ev.status = Some("ready".to_string());
+    ready_ev.memory_updated = Some(res.is_ok());
+    events.emit_chat(ready_ev);
+
+    let mem = res?;
+    events.emit_story_updated(story_id, "director_memory_updated");
+    Ok(mem)
 }

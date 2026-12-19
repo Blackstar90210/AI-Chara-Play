@@ -180,6 +180,7 @@ pub fn run() {
             commands::start_story_with_ai,
             commands::trigger_lore_event,
             commands::extract_lorebook_event_from_message,
+            commands::regenerate_director_memory,
             commands::send_chat_message,
             commands::regenerate_chat_variant,
             commands::stop_generation,

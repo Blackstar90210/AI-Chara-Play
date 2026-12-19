@@ -140,6 +140,7 @@ private fun CompanionAppRoot(
                     onPatchSettings = viewModel::patchStorySettings,
                     onToggleGlobalDirector = viewModel::toggleGlobalDirector,
                     onUpdateMemory = viewModel::updateMemory,
+                    onRegenerateMemory = viewModel::regenerateDirectorMemory,
                     onAddLorebookEntry = viewModel::addLorebookEntry,
                     onToggleLorebookEntry = viewModel::toggleLorebookEntry,
                     onDeleteLorebookEntry = viewModel::deleteLorebookEntry,

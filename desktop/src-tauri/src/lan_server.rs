@@ -1,6 +1,7 @@
 use crate::chat_service::{
     extract_lorebook_event_from_message_shared, regenerate_chat_variant_shared,
-    send_chat_message_shared, start_story_with_ai_shared, trigger_lore_event_shared,
+    regenerate_director_memory_shared, send_chat_message_shared, start_story_with_ai_shared,
+    trigger_lore_event_shared,
 };
 use crate::commands::{build_dual_ai_info, DualAiInfo};
 use crate::db::{
@@ -528,6 +529,10 @@ fn build_lan_router(ctx: HttpContext) -> Router {
         .route("/api/v2/lan/stories/:id/rewind", post(handle_rewind_story))
         .route("/api/v2/lan/stories/:id/stop", post(handle_stop_story))
         .route("/api/v2/lan/stories/:id/memory", put(handle_update_memory))
+        .route(
+            "/api/v2/lan/stories/:id/memory/regenerate",
+            post(handle_regenerate_memory),
+        )
         .route(
             "/api/v2/lan/stories/:id/lorebook",
             get(handle_list_lorebook).post(handle_create_lorebook),
@@ -1128,6 +1133,31 @@ async fn handle_update_memory(
             ctx.events.emit_story_updated(&id, "memory_updated");
             Json(mem).into_response()
         }
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_regenerate_memory(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<RegenerateLanBody>>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let req = body.map(|b| b.0).unwrap_or_default();
+    match regenerate_director_memory_shared(
+        Arc::clone(&ctx.db),
+        Arc::clone(&ctx.orchestrator),
+        Arc::clone(&ctx.events),
+        &id,
+        req.use_simulation,
+    )
+    .await
+    {
+        Ok(mem) => Json(mem).into_response(),
         Err(e) => domain_error_response(e),
     }
 }

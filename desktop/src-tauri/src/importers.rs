@@ -537,6 +537,9 @@ fn parse_settings_from_json(val: Option<&Value>) -> StorySettings {
             settings.lore_events_frequency = valid;
         }
     }
+    if let Some(auto_lore) = json_opt_bool(obj, &["auto_lore_archive"]) {
+        settings.auto_lore_archive = auto_lore;
+    }
 
     settings
 }
@@ -675,6 +678,7 @@ fn parse_json_chat(content: &str, fallback_title: &str) -> Result<ParsedChatData
                 &export.story.settings.lore_events_frequency,
             )
             .unwrap_or_else(|_| "medium".to_string()),
+            auto_lore_archive: export.story.settings.auto_lore_archive,
         };
 
         let memory = if export.story.memory.summary.trim().is_empty()

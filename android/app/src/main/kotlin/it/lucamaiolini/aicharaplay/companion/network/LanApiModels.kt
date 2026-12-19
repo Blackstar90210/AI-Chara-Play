@@ -104,7 +104,8 @@ data class StorySettings(
     @SerialName("director_enabled") val directorEnabled: Boolean = true,
     @SerialName("pre_turn_director") val preTurnDirector: Boolean = true,
     @SerialName("lore_events_enabled") val loreEventsEnabled: Boolean = true,
-    @SerialName("lore_events_frequency") val loreEventsFrequency: String = "medium"
+    @SerialName("lore_events_frequency") val loreEventsFrequency: String = "medium",
+    @SerialName("auto_lore_archive") val autoLoreArchive: Boolean = true
 )
 
 @Serializable
@@ -121,7 +122,8 @@ data class StorySettingsPatch(
     @SerialName("director_enabled") val directorEnabled: Boolean? = null,
     @SerialName("pre_turn_director") val preTurnDirector: Boolean? = null,
     @SerialName("lore_events_enabled") val loreEventsEnabled: Boolean? = null,
-    @SerialName("lore_events_frequency") val loreEventsFrequency: String? = null
+    @SerialName("lore_events_frequency") val loreEventsFrequency: String? = null,
+    @SerialName("auto_lore_archive") val autoLoreArchive: Boolean? = null
 )
 
 @Serializable

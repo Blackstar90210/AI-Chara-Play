@@ -4,8 +4,240 @@ use std::collections::BTreeSet;
 
 pub const DEFAULT_CONTEXT_BUDGET_TOKENS: usize = 8192;
 pub const DEFAULT_DIRECTOR_RECENT_TURNS: usize = 8;
+pub const DEFAULT_REGENERATE_DIRECTOR_TURNS: usize = 14;
 pub const DEFAULT_PRE_TURN_RECENT_TURNS: usize = 4;
 pub const DEFAULT_DIRECTOR_LORE_EVENT_ENTRIES: usize = 10;
+pub const MAX_AUTO_LOREBOOK_ENTRIES: usize = 40;
+pub const AUTO_LORE_ARCHIVE_COOLDOWN_TURNS: usize = 2;
+
+/// Restituisce gli archetipi e i cliché di genere su cui l'AI Regista deve concentrarsi
+/// per archiviare automaticamente nel Lorebook gli elementi duraturi che emergono in scena.
+pub fn lore_archive_archetypes_for_style(style: &str, custom_style_prompt: &str) -> String {
+    let base = "Archetipi e cliché da riconoscere e salvare nel Lorebook (solo fatti, oggetti, luoghi, patti, segreti o svolte duraturi — MAI micro-azioni passeggere o pensieri privati):";
+    let tailored = match style {
+        "gotico" => {
+            "Gotico: reliquie o cimeli inquietanti, stanze/passaggi segreti, presagi e maledizioni, segreti di famiglia, patti nell'ombra, simboli ricorrenti e personaggi misteriosi legati al luogo."
+        }
+        "noir" => {
+            "Noir: indizi e prove compromettenti, alibi o menzogne smascherate, debiti/favori/ricatti, contatti ambigui, tradimenti, luoghi d'ombra e segreti del passato."
+        }
+        "fantasy_epico" => {
+            "Fantasy Epico: artefatti e armi leggendarie, giuramenti e patti solenni, profezie o presagi, luoghi arcani, fazioni/casate, creature e anomalie magiche."
+        }
+        "intimista" => {
+            "Intimista: confessioni profonde, ricordi condivisi del passato, oggetti affettivi carichi di significato, promesse silenziose, vulnerabilità rivelate e svolte del legame."
+        }
+        "classico" => {
+            "Classico: lettere e documenti privati, cimeli di famiglia, vincoli d'onore, segreti mondani o pettegolezzi pericolosi, visite decisive e dimore ricorrenti."
+        }
+        "contemporaneo" => {
+            "Contemporaneo: messaggi o chiamate chiave, luoghi ricorrenti della vita quotidiana, segreti personali, oggetti pratici decisivi (chiavi, documenti, dispositivi), alleanze o frizioni."
+        }
+        "erotico" => {
+            "Erotico: oggetti, profumi o dettagli simbolici che accendono il desiderio, confessioni o fantasie espresse ad alta voce, promesse e confini condivisi, luoghi d'incontro intimi, gelosie o rivalità e punti di svolta della complicità."
+        }
+        "personalizzato" => {
+            let clean = sanitize_scenario_field(custom_style_prompt, 220);
+            if clean.is_empty() {
+                "Personalizzato: oggetti chiave (Pistola di Čechov), segreti rivelati, patti/promesse, nuovi luoghi o personaggi e svolte coerenti con il tono della storia."
+            } else {
+                return format!(
+                    "{base}\nPersonalizzato ({clean}): salva oggetti chiave (Pistola di Čechov), segreti rivelati, patti, luoghi, personaggi ricorrenti e svolte coerenti con questo registro."
+                );
+            }
+        }
+        _ => {
+            "Gotico: reliquie, stanze/passaggi segreti, presagi, segreti di famiglia, patti e simboli ricorrenti."
+        }
+    };
+    format!("{base}\n{tailored}")
+}
+
+/// Determina se, al termine di questo turno, l'AI Regista può valutare di archiviare
+/// automaticamente una nuova voce nel Lorebook (frequenza ravvicinata ogni 2 turni AI).
+pub fn should_consider_auto_lore_archive(
+    story: &Story,
+    last_archive_assistant_count: Option<usize>,
+) -> bool {
+    if !story.settings.auto_lore_archive
+        || story.lorebook.len() >= MAX_AUTO_LOREBOOK_ENTRIES
+    {
+        return false;
+    }
+    let assistant_turns = count_assistant_messages(story);
+    if assistant_turns == 0 {
+        return false;
+    }
+    match last_archive_assistant_count {
+        None => true,
+        Some(prev) => {
+            if assistant_turns < prev {
+                true
+            } else {
+                assistant_turns.saturating_sub(prev) >= AUTO_LORE_ARCHIVE_COOLDOWN_TURNS
+            }
+        }
+    }
+}
+
+fn normalize_lore_compare_key(raw: &str) -> String {
+    raw.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Verifica se una voce candidata al Lorebook è sostanzialmente un duplicato di una voce già presente.
+pub fn is_duplicate_lore_entry(
+    existing: &[LorebookEntry],
+    candidate_title: &str,
+    candidate_content: &str,
+) -> bool {
+    let cand_title_norm = normalize_lore_compare_key(candidate_title);
+    if cand_title_norm.is_empty() {
+        return true;
+    }
+    let cand_words: BTreeSet<String> = cand_title_norm
+        .split_whitespace()
+        .filter(|w| w.chars().count() >= 4)
+        .map(str::to_string)
+        .collect();
+    let cand_content_norm = normalize_lore_compare_key(candidate_content);
+
+    for entry in existing {
+        let ex_title_norm = normalize_lore_compare_key(&entry.title);
+        if ex_title_norm.is_empty() {
+            continue;
+        }
+        if ex_title_norm == cand_title_norm {
+            return true;
+        }
+        let ex_word_count = ex_title_norm.split_whitespace().count();
+        let cand_word_count = cand_title_norm.split_whitespace().count();
+        if ex_word_count >= 2
+            && cand_word_count >= 2
+            && cand_title_norm.chars().count() >= 10
+            && ex_title_norm.chars().count() >= 10
+            && (ex_title_norm.contains(&cand_title_norm)
+                || cand_title_norm.contains(&ex_title_norm))
+        {
+            return true;
+        }
+        if cand_words.len() >= 2 {
+            let ex_words: BTreeSet<String> = ex_title_norm
+                .split_whitespace()
+                .filter(|w| w.chars().count() >= 4)
+                .map(str::to_string)
+                .collect();
+            if ex_words.len() >= 2 {
+                let shared = cand_words.intersection(&ex_words).count();
+                let min_len = cand_words.len().min(ex_words.len());
+                if min_len > 0 && shared * 100 / min_len >= 70 {
+                    return true;
+                }
+            }
+        }
+        if !cand_content_norm.is_empty() && cand_content_norm.chars().count() >= 24 {
+            let ex_content_norm = normalize_lore_compare_key(&entry.content);
+            if !ex_content_norm.is_empty() && ex_content_norm == cand_content_norm {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Rilevatore locale O(N) di deriva verso la lingua inglese (zero dipendenze esterne).
+/// Controlla sia l'intero testo sia ogni singolo paragrafo, così intercetta anche i testi
+/// che partono in italiano e scivolano in inglese a metà risposta, evitando falsi positivi
+/// su singoli prestiti o nomi propri stranieri.
+pub fn detect_english_drift(text: &str) -> bool {
+    const EN_MARKERS: &[&str] = &[
+        "the", "and", "that", "with", "from", "this", "they", "their", "them", "would",
+        "could", "should", "were", "was", "have", "has", "had", "been", "into", "onto",
+        "through", "before", "after", "while", "where", "when", "what", "which", "your",
+        "you", "she", "her", "hers", "his", "him", "its", "not", "but", "for", "are",
+        "there", "here", "then", "than", "just", "about", "back", "eyes", "voice", "hand",
+        "hands", "face", "head", "room", "door", "breath", "silence", "slowly", "softly",
+        "quietly", "gently", "suddenly", "whispered", "whispering", "looked", "looking",
+        "smiled", "smiling", "nodded", "breathed", "turned", "stepped", "reached", "leaned",
+        "pulled", "felt", "said", "asked", "replied", "murmured", "sighed", "hesitated",
+        "don't", "didn't", "doesn't", "can't", "couldn't", "wouldn't", "she's", "he's",
+        "it's", "you're", "i'm", "we're", "they're", "wearing", "standing", "sitting",
+        "between", "behind", "closed", "still", "again", "against", "across", "around",
+        "because", "without", "something", "nothing", "everything", "someone", "anyone",
+        "is", "of", "he", "we",
+    ];
+    const IT_MARKERS: &[&str] = &[
+        "che", "non", "con", "per", "una", "uno", "gli", "del", "della", "dello", "dei",
+        "degli", "delle", "nel", "nella", "nello", "nei", "negli", "nelle", "sul", "sulla",
+        "sullo", "sui", "sugli", "sulle", "alla", "allo", "agli", "alle", "dalla", "dallo",
+        "dagli", "dalle", "come", "dove", "quando", "mentre", "dopo", "prima", "anche",
+        "ancora", "sempre", "questo", "questa", "questi", "queste", "quello", "quella",
+        "sono", "era", "erano", "aveva", "essere", "avere", "suo", "sua", "suoi", "sue",
+        "loro", "verso", "senza", "sopra", "sotto", "tutto", "tutta", "occhi", "voce",
+        "mano", "mani", "sguardo", "respiro", "silenzio", "stanza", "porta", "disse",
+        "chiese", "rispose", "sorrise", "guardò", "voltò", "sussurrò", "mormorò",
+        "sospirò", "piano", "lentamente", "improvvisamente", "perché", "però", "così",
+        "già", "più", "può", "sta", "stai", "mio", "mia", "tuo", "tua", "lui", "lei",
+        "noi", "voi", "tra", "fra", "qui", "lì", "ora", "poi", "ma", "se", "di", "da",
+        "il", "lo", "la", "le", "un", "si", "ti", "mi", "ci", "vi", "ne", "al", "dal",
+        "col", "nell", "sull", "dall", "all",
+    ];
+
+    fn segment_is_english(segment: &str) -> bool {
+        let mut total_words = 0usize;
+        let mut en_hits = 0usize;
+        let mut it_hits = 0usize;
+
+        for raw in segment.split(|c: char| !c.is_alphabetic() && c != '\'' && c != '’') {
+            let trimmed = raw
+                .trim_matches(|c: char| !c.is_alphabetic())
+                .replace('’', "'")
+                .to_lowercase();
+            if trimmed.is_empty() {
+                continue;
+            }
+            total_words += 1;
+            if EN_MARKERS.contains(&trimmed.as_str()) {
+                en_hits += 1;
+            } else if IT_MARKERS.contains(&trimmed.as_str()) {
+                it_hits += 1;
+            } else if let Some((prefix, _)) = trimmed.split_once('\'') {
+                if matches!(
+                    prefix,
+                    "l" | "un" | "d" | "c" | "s" | "m" | "t" | "n" | "v" | "gl" | "dell" | "nell" | "sull" | "dall" | "all" | "quest" | "quell"
+                ) {
+                    it_hits += 1;
+                }
+            }
+        }
+
+        if total_words < 6 {
+            return false;
+        }
+        if total_words >= 8 && ((en_hits >= 4 && en_hits >= it_hits.saturating_mul(2)) || (en_hits >= 6 && en_hits > it_hits)) {
+            return true;
+        }
+        // Righe brevi (es. note Regia / riassunto) chiaramente in inglese senza italiano
+        en_hits >= 3 && it_hits == 0
+    }
+
+    if segment_is_english(text) {
+        return true;
+    }
+
+    for para in text.split('\n') {
+        let trimmed = para.trim();
+        if trimmed.len() >= 32 && segment_is_english(trimmed) {
+            return true;
+        }
+    }
+    false
+}
 
 /// Restituisce il repertorio di classici cliché narrativi adattato allo Stile Letterario della storia,
 /// pensato per guidare l'AI Regista nel creare eventi credibili a partire dalle voci del Lorebook.
@@ -263,21 +495,22 @@ pub fn length_preset(response_length: &str) -> (&'static str, u32) {
 }
 
 /// Restituisce `(temperature, top_p, min_p, repeat_penalty)` calibrati per prosa italiana e coerenza logica locale.
+/// Penalità moderate per evitare di spingere i modelli locali (es. Cydonia 24B) fuori dall'italiano sulle storie lunghe.
 pub fn creativity_preset(creativity: &str) -> (f32, f32, f32, f32) {
     match creativity {
-        "precise" => (0.58, 0.88, 0.08, 1.06),
-        "vivid" => (0.88, 0.95, 0.05, 1.05),
-        _ => (0.74, 0.92, 0.06, 1.06),
+        "precise" => (0.58, 0.88, 0.08, 1.05),
+        "vivid" => (0.86, 0.94, 0.05, 1.04),
+        _ => (0.74, 0.92, 0.06, 1.05),
     }
 }
 
-/// Restituisce `(repeat_last_n, presence_penalty, frequency_penalty)` per evitare ripetizioni di cliché
-/// tra un turno e il successivo senza irrigidire la prosa letteraria italiana.
+/// Restituisce `(repeat_last_n, presence_penalty, frequency_penalty)` bilanciati per variare il lessico
+/// senza penalizzare le parole funzionali italiane né indurre deriva verso l'inglese nelle storie lunghe.
 pub fn repetition_preset(creativity: &str) -> (u32, f32, f32) {
     match creativity {
-        "precise" => (512, 0.20, 0.10),
-        "vivid" => (512, 0.28, 0.16),
-        _ => (512, 0.22, 0.12),
+        "precise" => (384, 0.08, 0.04),
+        "vivid" => (384, 0.14, 0.07),
+        _ => (384, 0.10, 0.05),
     }
 }
 
@@ -397,13 +630,14 @@ pub fn strip_private_thoughts(text: &str) -> String {
     normalized_lines.join("\n")
 }
 
-/// Stima conservativa dei token per testo italiano (~3.6 caratteri/token).
+/// Stima prudente dei token per testo italiano (~2.8 caratteri/token sui tokenizer Mistral/Gemma,
+/// evitando di sforare il limite di contesto e comprimere le istruzioni di sistema).
 pub fn estimate_tokens(text: &str) -> usize {
     if text.is_empty() {
         return 0;
     }
     let chars = text.chars().count();
-    ((chars as f64 / 3.6) as usize + 1).max(1)
+    ((chars as f64 / 2.8) as usize + 1).max(1)
 }
 
 /// Seleziona le voci Lorebook abilitate (sempre attive o attivate da parole chiave negli ultimi N messaggi).
@@ -961,11 +1195,12 @@ pub fn build_actor_prompt_for_turn(
     } else {
         format!(
             "Usa la terza persona narrativa in stile romanzo centrata ESCLUSIVAMENTE sul punto di vista di {speaker_name}, \
-             mai sul personaggio dell'utente ({persona_name})."
+             mai sul personaggio dell'utente ({persona_name}). Scrivi in prosa italiana naturale usando il soggetto sottinteso \
+             e i pronomi: EVITA di iniziare ogni nuovo messaggio o ogni frase scrivendo il nome proprio di {speaker_name}."
         )
     };
     sections.push(format!(
-        "{pov_hint} {length_hint} Varia sempre il lessico e le immagini rispetto agli ultimi turni: \
+        "{pov_hint} {length_hint} Varia sempre il lessico, gli attacchi delle frasi e le immagini rispetto agli ultimi turni: \
          evita di ripetere le stesse descrizioni di occhi, sguardi, atmosfera o frasi già usate di recente."
     ));
 
@@ -1140,9 +1375,10 @@ pub fn build_actor_prompt_for_turn(
         String::new()
     };
     sections.push(format!(
-        "VINCOLO FINALE ANTI-IMPERSONAZIONE E COERENZA: Non usare prefissi come \"[Nome]:\", \"[{speaker_name}]:\", \
-         \"[{persona_name}]:\" o \"[Utente]:\". Scrivi esclusivamente la parte di {speaker_name} e FERMATI \
-         prima di qualunque azione, movimento, sguardo o battuta di {persona_name} ({names_joined}). \
+        "VINCOLO FINALE LINGUA, ANTI-PREFISSO, ANTI-IMPERSONAZIONE E COERENZA:\n\
+         - LINGUA OBBLIGATORIA: RISPONDI SEMPRE E INTERAMENTE IN LINGUA ITALIANA (vietato passare all'inglese o mescolare frasi inglesi, anche dopo molti turni).\n\
+         - VIETATO APRIRE CON IL NOME: Non usare mai prefissi o intestazioni come \"[Nome]:\", \"[{speaker_name}]:\", \"{speaker_name}:\", \"*{speaker_name}:*\", \"{speaker_name} —\" o il nome da solo sulla prima riga. In terza persona varia gli attacchi (un gesto, un suono, una battuta o il soggetto sottinteso) invece di iniziare ogni messaggio col nome proprio di {speaker_name}.\n\
+         - ANTI-IMPERSONAZIONE: Scrivi esclusivamente la parte di {speaker_name} e FERMATI prima di qualunque azione, movimento, sguardo o battuta di {persona_name} ({names_joined}). \
          Non attribuire a {persona_name} gesti non scritti dall'utente, rispetta coerentemente il genere grammaticale in italiano, \
          reagisci SOLO a ciò che {speaker_name} vede o sente fisicamente ora (zero lettura del pensiero) \
          e rispetta posizione, accessi, abbigliamento e ordine logico delle azioni.{opening_anchor}"
@@ -1152,10 +1388,26 @@ pub fn build_actor_prompt_for_turn(
     let system_tokens = estimate_tokens(&system_prompt);
 
     // 10. Gestione budget token per la cronologia chat
-    let reserved_for_reply = max_tokens as usize + 256;
+    let recency_language_reminder = format!(
+        "[Promemoria di regia — NON è testo del personaggio: scrivi la prossima risposta interamente e rigorosamente in lingua italiana; NON iniziare il messaggio con il nome di {speaker_name} come intestazione o prefisso e varia l'attacco della frase.]"
+    );
+    let reminder_tokens = estimate_tokens(&recency_language_reminder) + 8;
+    let reserved_for_reply = max_tokens as usize + 256 + reminder_tokens;
     let available_for_history = context_budget_tokens
         .saturating_sub(system_tokens + reserved_for_reply)
         .max(600);
+
+    // Nelle storie a singolo personaggio con un solo interlocutore umano, omette il prefisso `[Nome]: `
+    // anche sui messaggi utente per evitare che Cydonia/Mistral imitino il formato da copione.
+    let distinct_user_speakers: BTreeSet<String> = story
+        .messages
+        .iter()
+        .filter(|m| m.role == "user")
+        .map(|m| m.speaker_name.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let include_user_speaker_prefix =
+        active_characters.len() > 1 || distinct_user_speakers.len() > 1;
 
     let last_user_idx = story.messages.iter().rposition(|m| m.role == "user");
     let filtered_last_user = pre_turn_analysis
@@ -1166,6 +1418,7 @@ pub fn build_actor_prompt_for_turn(
 
     let mut history_msgs: Vec<ChatMessage> = Vec::new();
     let mut used_tokens = 0usize;
+    let mut history_truncated = false;
 
     for (idx, msg) in story.messages.iter().enumerate().rev() {
         let raw_text = msg
@@ -1206,15 +1459,20 @@ pub fn build_actor_prompt_for_turn(
                     visible_text
                 }
             };
-            let speaker_prefix = if msg.speaker_name.trim().is_empty() {
-                "[Utente]: ".to_string()
+            if include_user_speaker_prefix {
+                let speaker_prefix = if msg.speaker_name.trim().is_empty() {
+                    "[Utente]: ".to_string()
+                } else {
+                    format!("[{}]: ", msg.speaker_name.trim())
+                };
+                format!("{speaker_prefix}{effective_text}")
             } else {
-                format!("[{}]: ", msg.speaker_name.trim())
-            };
-            format!("{speaker_prefix}{effective_text}")
+                effective_text
+            }
         };
         let tok = estimate_tokens(&formatted) + 6;
         if used_tokens + tok > available_for_history && !history_msgs.is_empty() {
+            history_truncated = true;
             break;
         }
         used_tokens += tok;
@@ -1230,6 +1488,13 @@ pub fn build_actor_prompt_for_turn(
     }
 
     history_msgs.reverse();
+    // Quando la finestra scorrevole tronca i turni vecchi, assicura che la cronologia dopo `system`
+    // riparta da un messaggio `user` (stretta alternanza Jinja per Cydonia / Mistral Small, anche dopo più eventi AI consecutivi).
+    while history_truncated && history_msgs.len() >= 2 && history_msgs[0].role == "assistant" {
+        let removed_tok = estimate_tokens(&history_msgs[0].content) + 6;
+        used_tokens = used_tokens.saturating_sub(removed_tok);
+        history_msgs.remove(0);
+    }
 
     let mut final_messages = Vec::with_capacity(1 + history_msgs.len().max(1));
     final_messages.push(ChatMessage {
@@ -1251,8 +1516,8 @@ pub fn build_actor_prompt_for_turn(
         };
         let synthetic_user = format!(
             "[Direttiva di avvio scena — NON è un'azione del personaggio]: L'utente ti cede la prima mossa. \
-             Apri tu la scena interpretando SOLO {speaker_name} nell'ambientazione impostata, rispettando stile letterario, \
-             modalità esplicita e paletti.{premise_clause} È VIETATO muovere, far comparire in azione, far reagire o far parlare \
+             Apri tu la scena in lingua italiana interpretando SOLO {speaker_name} nell'ambientazione impostata, rispettando stile letterario, \
+             modalità esplicita e paletti (NON aprire col nome come prefisso o intestazione).{premise_clause} È VIETATO muovere, far comparire in azione, far reagire o far parlare \
              {persona_name} ({names_joined}). Concludi il turno di {speaker_name} lasciando a {persona_name} la prima vera mossa."
         );
         used_tokens += estimate_tokens(&synthetic_user) + 6;
@@ -1277,9 +1542,9 @@ pub fn build_actor_prompt_for_turn(
                 .unwrap_or_default();
             let synthetic_event_user = format!(
                 "[Direttiva di scena — Imprevisto ambientale (NON è un'azione di {persona_name})]: \
-                 Fai evolvere la scena ora con un imprevisto narrativo credibile.{event_hint} \
+                 Fai evolvere la scena ora in lingua italiana con un imprevisto narrativo credibile.{event_hint} \
                  Descrivi l'evento percepibile nell'ambiente e la reazione di {speaker_name} rispettando stile, \
-                 posizioni e barriere attuali. È VIETATO muovere, far reagire o far parlare {persona_name} ({names_joined}); \
+                 posizioni e barriere attuali (senza prefisso col nome). È VIETATO muovere, far reagire o far parlare {persona_name} ({names_joined}); \
                  concludi lasciando a {persona_name} la prossima mossa."
             );
             used_tokens += estimate_tokens(&synthetic_event_user) + 6;
@@ -1294,6 +1559,12 @@ pub fn build_actor_prompt_for_turn(
                     content: synthetic_event_user,
                 });
             }
+        } else if let Some(last) = final_messages.last_mut().filter(|m| m.role == "user") {
+            // Ancora invisibile di recenza in coda all'ultimo turno `user` (compatibile con template Mistral/Cydonia):
+            // contrasta la deriva linguistica inglese e i prefissi col nome anche oltre il 130° turno.
+            last.content.push_str("\n\n");
+            last.content.push_str(&recency_language_reminder);
+            used_tokens += reminder_tokens;
         }
     }
 
@@ -1313,6 +1584,37 @@ pub fn build_actor_prompt_for_turn(
         estimated_input_tokens: system_tokens + used_tokens,
         stop_sequences,
     }
+}
+
+/// Costruisce una variante rinforzata del prompt per il tentativo automatico di correzione lingua
+/// quando la risposta dell'AI Attore ha subito una deriva verso l'inglese: riduce la temperatura,
+/// azzera le penalità presence/frequency e aggiunge un vincolo esplicito sull'italiano in coda.
+pub fn build_italian_retry_prompt(base: &BuiltPrompt, speaker_name: &str) -> BuiltPrompt {
+    let mut retry = base.clone();
+    retry.temperature = (base.temperature - 0.14).clamp(0.45, 0.72);
+    retry.presence_penalty = 0.0;
+    retry.frequency_penalty = 0.0;
+    retry.repeat_penalty = 1.03;
+
+    let clean_name = if speaker_name.trim().is_empty() {
+        "il personaggio"
+    } else {
+        speaker_name.trim()
+    };
+    let correction_note = format!(
+        "[CORREZIONE LINGUA OBBLIGATORIA — NON è testo del personaggio: la bozza precedente conteneva inglese. \
+         Riscrivi la risposta di {clean_name} ESCLUSIVAMENTE e INTERAMENTE in lingua italiana curata e naturale, \
+         senza una sola frase in inglese e senza aprire il messaggio con il nome come prefisso o intestazione.]"
+    );
+
+    if let Some(last_user) = retry.messages.iter_mut().rev().find(|m| m.role == "user") {
+        last_user.content.push_str("\n\n");
+        last_user.content.push_str(&correction_note);
+    } else if let Some(sys) = retry.messages.first_mut() {
+        sys.content.push_str("\n\n");
+        sys.content.push_str(&correction_note);
+    }
+    retry
 }
 
 /// Ripulisce e limita in lunghezza il briefing lampo pre-turno prodotto dall'AI Regista,
@@ -1565,7 +1867,7 @@ pub fn parse_pre_turn_analysis_with_lore(
 
                     let lore_event = if evento_attivo && !lorebook.is_empty() {
                         let clean_directive = sanitize_lore_event_directive(&evento_direttiva_raw);
-                        if !clean_directive.is_empty() {
+                        if !clean_directive.is_empty() && !detect_english_drift(&clean_directive) {
                             resolve_enabled_lore_entry(
                                 lorebook,
                                 &evento_lore_id_raw,
@@ -1573,7 +1875,9 @@ pub fn parse_pre_turn_analysis_with_lore(
                             )
                             .map(|entry| {
                                 let clean_cliche = sanitize_lore_event_text(&evento_cliche_raw, 80);
-                                let cliche = if clean_cliche.is_empty() {
+                                let cliche = if clean_cliche.is_empty()
+                                    || detect_english_drift(&clean_cliche)
+                                {
                                     "Colpo di scena".to_string()
                                 } else {
                                     clean_cliche
@@ -1647,7 +1951,7 @@ pub fn parse_pre_turn_analysis_with_lore(
 
                     let filtered_last_user_turn = if barrier_active && last_user_visible_text.is_some() {
                         let cleaned_percep = strip_private_thoughts(&percepibile_raw);
-                        if !cleaned_percep.is_empty() {
+                        if !cleaned_percep.is_empty() && !detect_english_drift(&cleaned_percep) {
                             Some(truncate_chars(&cleaned_percep, 600))
                         } else {
                             Some(build_barrier_fallback_text(last_user_visible_text))
@@ -1662,7 +1966,13 @@ pub fn parse_pre_turn_analysis_with_lore(
                         None
                     };
 
-                    let brief_text = brief_lines.join("\n");
+                    // Scudo lingua italiana sul briefing pre-turno: scarta eventuali righe in inglese
+                    // prima che possano contagiare l'AI Attore.
+                    let brief_lines_it: Vec<String> = brief_lines
+                        .into_iter()
+                        .filter(|line| !detect_english_drift(line))
+                        .collect();
+                    let brief_text = brief_lines_it.join("\n");
                     if !brief_text.is_empty()
                         || filtered_last_user_turn.is_some()
                         || lore_event.is_some()
@@ -1704,14 +2014,16 @@ pub fn parse_pre_turn_analysis_with_lore(
     }
 
     // Fallback trasparente per eventuali modelli legacy che rispondono in testo libero a 4 righe.
-    sanitize_pre_turn_brief(trimmed).map(|brief_text| PreTurnAnalysis {
-        brief_text,
-        barrier_active: false,
-        barrier_description: String::new(),
-        filtered_last_user_turn: None,
-        hidden_behind_barrier: None,
-        lore_event: None,
-    })
+    sanitize_pre_turn_brief(trimmed)
+        .filter(|b| !detect_english_drift(b))
+        .map(|brief_text| PreTurnAnalysis {
+            brief_text,
+            barrier_active: false,
+            barrier_description: String::new(),
+            filtered_last_user_turn: None,
+            hidden_behind_barrier: None,
+            lore_event: None,
+        })
 }
 
 /// Restituisce l'ultimo messaggio utente visibile (già depurato dai pensieri privati `((...))`).
@@ -2409,16 +2721,27 @@ pub fn build_lore_event_only_director_prompt(
 /// Compone il prompt leggero in italiano per l'AI Regista (CPU/RAM) in background.
 /// Wrapper di compatibilità senza contesto Scenario esplicito.
 pub fn build_director_prompt(story: &Story, max_recent_turns: usize) -> Vec<ChatMessage> {
-    build_director_prompt_with_scenario(story, None, max_recent_turns)
+    build_director_prompt_full(story, None, max_recent_turns, false)
 }
 
 /// Compone il prompt leggero in italiano per l'AI Regista (CPU/RAM) in background con contesto Scenario opzionale.
-/// Filtra i pensieri privati `((...))` dell'utente e istruisce il Regista a mantenere
-/// separati fatti percepiti dall'AI, stato fisico di scena e dettagli nascosti dietro barriere chiuse.
+/// Wrapper retrocompatibile senza auto-archiviazione Lorebook.
 pub fn build_director_prompt_with_scenario(
     story: &Story,
     scenario: Option<&Scenario>,
     max_recent_turns: usize,
+) -> Vec<ChatMessage> {
+    build_director_prompt_full(story, scenario, max_recent_turns, false)
+}
+
+/// Compone il prompt post-turno in italiano per l'AI Regista (CPU/RAM) in background,
+/// con supporto opzionale all'archiviazione automatica di elementi nel Lorebook guidata
+/// dagli archetipi e cliché dello stile letterario corrente.
+pub fn build_director_prompt_full(
+    story: &Story,
+    scenario: Option<&Scenario>,
+    max_recent_turns: usize,
+    allow_auto_lore_archive: bool,
 ) -> Vec<ChatMessage> {
     let start = story.messages.len().saturating_sub(max_recent_turns);
     let transcript = story.messages[start..]
@@ -2442,35 +2765,80 @@ pub fn build_director_prompt_with_scenario(
                     truncate_chars(&visible, 900)
                 }
             } else {
-                truncate_chars(raw, 900)
+                truncate_chars(&clean_actor_output(raw, speaker), 900)
             };
             format!("- {speaker}: {text}")
         })
         .collect::<Vec<_>>()
         .join("\n");
 
-    let system_msg = "Sei l'AI Regista di una storia di roleplay in italiano. \
-        Il tuo compito è mantenere coerenza spaziale, fisica ed epistemica impeccabile aggiornando due campi:\n\
-        1) \"summary\": riassunto fedele (max 5 frasi) dei SOLI fatti oggettivi già percepiti dai personaggi in scena e dei dialoghi pronunciati ad alta voce. \
-           DIVIETO ASSOLUTO di includere pensieri interiori, segreti non rivelati o azioni compiute dietro una barriera chiusa (tenda/porta) che il personaggio AI non ha ancora visto.\n\
-        2) \"director_notes\": scheda sintetica dello Stato Fisico di Scena attuale nel formato rigido separato da `|`: \
-           \"Luoghi: ... | Barriere: ... | Abbigliamento: ... | Azioni in corso: ... | Nascosto (non visto dall'AI): ...\". \
-           Indica con precisione la stanza e posizione esatta di ciascuno, se esiste una barriera visiva chiusa o aperta (es. tenda doccia chiusa, porta aperta), cosa indossa ciascuno e le azioni già concluse. \
-           Metti nell'ultimo segmento \"Nascosto (non visto dall'AI): ...\" SOLO eventuali azioni reali avvenute dietro una barriera chiusa non ancora viste dal personaggio AI (oppure ometti il segmento se non c'è nulla di nascosto). \
-        Non inventare fatti non accaduti. Rispondi SOLO in JSON valido con due campi stringa: \
-        {\"summary\": \"...\", \"director_notes\": \"...\"}".to_string();
+    let lore_archive_schema_addon = if allow_auto_lore_archive {
+        "\n3) \"lore_entry\": oggetto opzionale (o null se non è emerso nulla di nuovo) per archiviare automaticamente nel Lorebook \
+         un nuovo elemento duraturo emerso negli ultimi scambi (seguendo gli archetipi e i cliché del genere indicati).\n\
+         Se è emerso un elemento significativo NON ancora presente tra i titoli già salvati nel Lorebook (es. oggetto chiave / Pistola di Čechov, \
+         segreto rivelato, patto/promessa, nuovo luogo o personaggio ricorrente, svolta emotiva o dettaglio simbolico del genere), valorizza:\n\
+         {\"title\": \"titolo breve in italiano (3-8 parole)\", \"keywords\": [\"parola1\", \"parola2\", \"parola3\"], \"content\": \"1-2 frasi in italiano in terza persona sui fatti oggettivi osservati (ZERO pensieri privati e ZERO azioni nascoste dietro barriere)\"}.\n\
+         Se tutti gli elementi rilevanti sono già presenti nel Lorebook o la scena non ha introdotto nulla di duraturo, metti \"lore_entry\": null."
+    } else {
+        ""
+    };
+
+    let json_contract = if allow_auto_lore_archive {
+        "{\"summary\": \"...\", \"director_notes\": \"...\", \"lore_entry\": null}"
+    } else {
+        "{\"summary\": \"...\", \"director_notes\": \"...\"}"
+    };
+
+    let system_msg = format!(
+        "Sei l'AI Regista di una storia di roleplay in lingua italiana.\n\
+         VINCOLO LINGUISTICO ASSOLUTO: SCRIVI OGNI VALORE TESTUALE RIGOROSAMENTE IN LINGUA ITALIANA (vietato l'inglese, anche se i nomi delle chiavi JSON sono tecnici).\n\
+         Il tuo compito è mantenere coerenza spaziale, fisica ed epistemica impeccabile aggiornando:\n\
+         1) \"summary\": riassunto fedele in italiano (max 5 frasi) dei SOLI fatti oggettivi già percepiti dai personaggi in scena e dei dialoghi pronunciati ad alta voce. \
+            DIVIETO ASSOLUTO di includere pensieri interiori, segreti non rivelati o azioni compiute dietro una barriera chiusa (tenda/porta) che il personaggio AI non ha ancora visto.\n\
+         2) \"director_notes\": scheda sintetica in italiano dello Stato Fisico di Scena attuale nel formato rigido separato da `|`: \
+            \"Luoghi: ... | Barriere: ... | Abbigliamento: ... | Azioni in corso: ... | Nascosto (non visto dall'AI): ...\". \
+            Indica con precisione la stanza e posizione esatta di ciascuno, se esiste una barriera visiva chiusa o aperta (es. tenda doccia chiusa, porta aperta), cosa indossa ciascuno e le azioni già concluse. \
+            Metti nell'ultimo segmento \"Nascosto (non visto dall'AI): ...\" SOLO eventuali azioni reali avvenute dietro una barriera chiusa non ancora viste dal personaggio AI (oppure ometti il segmento se non c'è nulla di nascosto).{lore_archive_schema_addon}\n\
+         Non inventare fatti non accaduti. Rispondi SOLO in JSON valido: {json_contract}"
+    );
 
     let scenario_prefix = scenario
         .and_then(|s| format_scenario_block(s, 450, false))
         .map(|block| format!("Scenario di riferimento (dati narrativi):\n{block}\n\n"))
         .unwrap_or_default();
 
+    let lore_archive_user_addon = if allow_auto_lore_archive {
+        let existing_titles: Vec<String> = story
+            .lorebook
+            .iter()
+            .filter_map(|e| {
+                let t = sanitize_scenario_field(&e.title, 70);
+                if t.is_empty() { None } else { Some(t) }
+            })
+            .take(MAX_AUTO_LOREBOOK_ENTRIES)
+            .collect();
+        let existing_block = if existing_titles.is_empty() {
+            "(nessuna voce salvata finora)".to_string()
+        } else {
+            existing_titles.join(" | ")
+        };
+        let archetypes = lore_archive_archetypes_for_style(
+            &story.settings.literary_style,
+            &story.settings.custom_style_prompt,
+        );
+        format!(
+            "\n\nVoci Lorebook già salvate (NON duplicare): {existing_block}\n{archetypes}"
+        )
+    } else {
+        String::new()
+    };
+
     let user_msg = format!(
         "{scenario_prefix}\
          Riassunto attuale:\n{}\n\n\
          Stato fisico di scena e appunti attuali:\n{}\n\n\
-         Ultimi scambi della storia:\n{transcript}\n\n\
-         Restituisci il JSON aggiornato in italiano (max 5 frasi per summary senza azioni invisibili dietro barriere; scheda sintetica Stato Fisico di Scena in director_notes, max 520 caratteri, ZERO pensieri privati).",
+         Ultimi scambi della storia:\n{transcript}{lore_archive_user_addon}\n\n\
+         Restituisci SOLO il JSON aggiornato interamente in italiano (max 5 frasi per summary senza azioni invisibili dietro barriere; scheda sintetica Stato Fisico di Scena in director_notes, max 520 caratteri, ZERO pensieri privati, ZERO inglese).",
         truncate_chars(story.memory.summary.trim(), 700),
         truncate_chars(story.memory.director_notes.trim(), 600)
     );
@@ -2485,6 +2853,171 @@ pub fn build_director_prompt_with_scenario(
             content: user_msg,
         },
     ]
+}
+
+/// Compone il prompt dedicato alla rigenerazione DA ZERO della Memoria Regia su richiesta manuale
+/// dell'utente («Rigenera Memoria»): ignora del tutto i vecchi summary/director_notes (potenzialmente
+/// sporcati da inglese o vecchie contraddizioni) e ricostruisce tutto in italiano pulito a partire
+/// dallo Scenario, dai punti fermi del Lorebook e dagli ultimi scambi visibili della chat.
+pub fn build_regenerate_director_memory_prompt(
+    story: &Story,
+    scenario: Option<&Scenario>,
+    max_recent_turns: usize,
+) -> Vec<ChatMessage> {
+    let start = story.messages.len().saturating_sub(max_recent_turns.max(1));
+    let transcript = if story.messages.is_empty() {
+        "(la storia non ha ancora messaggi: basa il riassunto solo sullo Scenario)".to_string()
+    } else {
+        story.messages[start..]
+            .iter()
+            .map(|m| {
+                let speaker = if m.speaker_name.trim().is_empty() {
+                    "Personaggio"
+                } else {
+                    m.speaker_name.as_str()
+                };
+                let raw = m
+                    .variants
+                    .get(m.active_variant)
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let text = if m.role == "user" {
+                    let visible = strip_private_thoughts(raw);
+                    if visible.is_empty() {
+                        "*resta in silenzio, senza azioni visibili.*".to_string()
+                    } else {
+                        truncate_chars(&visible, 620)
+                    }
+                } else {
+                    truncate_chars(&clean_actor_output(raw, speaker), 620)
+                };
+                format!("- {speaker}: {text}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let scenario_prefix = scenario
+        .and_then(|s| format_scenario_block(s, 500, false))
+        .map(|block| format!("Scenario di riferimento (dati narrativi):\n{block}\n\n"))
+        .unwrap_or_default();
+
+    let lore_lines: Vec<String> = story
+        .lorebook
+        .iter()
+        .filter(|e| e.enabled && (!e.title.trim().is_empty() || !e.content.trim().is_empty()))
+        .take(10)
+        .map(|e| {
+            let title = sanitize_scenario_field(&e.title, 80);
+            let content = sanitize_scenario_field(&e.content, 180);
+            format!("- {title}: {content}")
+        })
+        .collect();
+    let lore_section = if lore_lines.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Punti fermi del Lorebook attivi (fatti consolidati della storia):\n{}\n\n",
+            lore_lines.join("\n")
+        )
+    };
+
+    let system_msg = "Sei l'AI Regista di una storia di roleplay in lingua italiana.\n\
+        L'utente ha richiesto di RIGENERARE DA ZERO la memoria e lo stato di scena (scartando eventuali appunti vecchi o imprecisi).\n\
+        VINCOLO LINGUISTICO ASSOLUTO: SCRIVI OGNI VALORE RIGOROSAMENTE IN LINGUA ITALIANA (vietato l'inglese).\n\
+        Ricostruisci in modo pulito e fedele due campi:\n\
+        1) \"summary\": riassunto fedele in italiano (max 5 frasi) dei SOLI fatti oggettivi percepiti dai personaggi in scena e dei dialoghi pronunciati ad alta voce (ZERO pensieri privati, ZERO azioni nascoste dietro barriere chiuse).\n\
+        2) \"director_notes\": scheda sintetica in italiano dello Stato Fisico di Scena attuale nel formato separato da `|`: \
+           \"Luoghi: ... | Barriere: ... | Abbigliamento: ... | Azioni in corso: ... | Nascosto (non visto dall'AI): ...\".\n\
+        Rispondi SOLO in JSON valido con due campi stringa: {\"summary\": \"...\", \"director_notes\": \"...\"}".to_string();
+
+    let user_msg = format!(
+        "Titolo storia: {}\n\n\
+         {scenario_prefix}\
+         {lore_section}\
+         Ultimi scambi della storia:\n{transcript}\n\n\
+         Ricostruisci da zero il JSON della memoria RIGOROSAMENTE in italiano (max 5 frasi per summary; scheda sintetica Stato Fisico di Scena in director_notes, max 520 caratteri, ZERO pensieri privati, ZERO inglese).",
+        sanitize_scenario_field(&story.title, 100)
+    );
+
+    vec![
+        ChatMessage {
+            role: "system".to_string(),
+            content: system_msg,
+        },
+        ChatMessage {
+            role: "user".to_string(),
+            content: user_msg,
+        },
+    ]
+}
+
+/// Valida e sanitizza una voce Lorebook automatica (`lore_entry`) restituita nel JSON post-turno
+/// dell'AI Regista: rifiuta output vuoti, in lingua inglese, con marker di barriera/nascosto o duplicati.
+pub fn parse_auto_lore_entry_from_value(
+    val: &serde_json::Value,
+    existing_lorebook: &[LorebookEntry],
+    fallback_speaker: &str,
+) -> Option<crate::db::LorebookInput> {
+    let obj = val.as_object()?;
+    let find_val = |key: &str| -> Option<&serde_json::Value> {
+        obj.get(key).or_else(|| {
+            obj.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                .map(|(_, v)| v)
+        })
+    };
+
+    let raw_title = find_val("title")
+        .or_else(|| find_val("titolo"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let raw_content = find_val("content")
+        .or_else(|| find_val("descrizione"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let title = sanitize_lore_event_text(raw_title, 100);
+    let content = sanitize_lore_event_text(raw_content, 420);
+    if title.chars().count() < 3 || content.chars().count() < 16 {
+        return None;
+    }
+    if detect_english_drift(&title) || detect_english_drift(&content) {
+        return None;
+    }
+    if is_duplicate_lore_entry(existing_lorebook, &title, &content) {
+        return None;
+    }
+
+    let mut keywords: Vec<String> = Vec::new();
+    let mut seen_kw = BTreeSet::new();
+    if let Some(kw_val) = find_val("keywords").or_else(|| find_val("parole_chiave")) {
+        let raw_items: Vec<&str> = match kw_val {
+            serde_json::Value::Array(arr) => arr.iter().filter_map(|i| i.as_str()).collect(),
+            serde_json::Value::String(s) => s.split(',').collect(),
+            _ => Vec::new(),
+        };
+        for item in raw_items {
+            let clean_kw = sanitize_lore_event_text(item, 40);
+            if !clean_kw.is_empty() && seen_kw.insert(clean_kw.to_lowercase()) {
+                keywords.push(clean_kw);
+                if keywords.len() >= 6 {
+                    break;
+                }
+            }
+        }
+    }
+    if keywords.is_empty() {
+        keywords = derive_keywords_from_text(&title, &content, fallback_speaker);
+    }
+
+    Some(crate::db::LorebookInput {
+        title,
+        keywords,
+        content,
+        enabled: true,
+        always_active: false,
+    })
 }
 
 #[cfg(test)]
@@ -2640,10 +3173,10 @@ mod tests {
         );
 
         assert_eq!(built.max_tokens, 780);
-        assert!((built.temperature - 0.88).abs() < 0.001);
-        assert!((built.top_p - 0.95).abs() < 0.001);
+        assert!((built.temperature - 0.86).abs() < 0.001);
+        assert!((built.top_p - 0.94).abs() < 0.001);
         assert!((built.min_p - 0.05).abs() < 0.001);
-        assert!((built.repeat_penalty - 1.05).abs() < 0.001);
+        assert!((built.repeat_penalty - 1.04).abs() < 0.001);
         assert_eq!(built.activated_lore_ids, vec!["l_always", "l_kw"]);
 
         let sys = &built.messages[0].content;
@@ -2656,7 +3189,7 @@ mod tests {
         assert!(sys.contains("INTERLOCUTORE UMANO (GESTITO SOLO DAL GIOCATORE UMANO — VIETATO MUOVERLO O FARLO PARLARE)"));
         assert!(sys.contains("Restauratore"));
         assert!(sys.contains("Cappotto scuro"));
-        assert!(sys.contains("VINCOLO FINALE ANTI-IMPERSONAZIONE E COERENZA"));
+        assert!(sys.contains("VINCOLO FINALE LINGUA, ANTI-PREFISSO, ANTI-IMPERSONAZIONE E COERENZA"));
         assert!(!sys.contains("APERTURA SCENA (PRIMA MOSSA AI)"));
         assert!(sys.contains("MODALITÀ ESPLICITA: ATTIVA"));
         assert!(sys.contains("STILE LETTERARIO PERSONALIZZATO: Prosa barocca"));
@@ -2689,7 +3222,7 @@ mod tests {
             assert_eq!(b.max_tokens, 220);
             assert!((b.temperature - 0.58).abs() < 0.001);
             assert!((b.min_p - 0.08).abs() < 0.001);
-            assert!((b.repeat_penalty - 1.06).abs() < 0.001);
+            assert!((b.repeat_penalty - 1.05).abs() < 0.001);
             assert!(b.messages[0].content.contains("MODALITÀ ESPLICITA: DISATTIVA"));
         }
     }
@@ -3102,9 +3635,9 @@ mod tests {
         assert!(sys.contains("impersonazione indiretta"));
         assert!(sys.contains("Coerenza grammaticale"));
         assert!(sys.contains("Varia sempre il lessico"));
-        assert_eq!(built.repeat_last_n, 512);
-        assert!((built.presence_penalty - 0.22).abs() < 0.001);
-        assert!((built.frequency_penalty - 0.12).abs() < 0.001);
+        assert_eq!(built.repeat_last_n, 384);
+        assert!((built.presence_penalty - 0.10).abs() < 0.001);
+        assert!((built.frequency_penalty - 0.05).abs() < 0.001);
     }
 
     #[test]
@@ -3799,6 +4332,176 @@ mod tests {
         assert!(!broken.content.contains("{\"title\""));
         assert!(broken.content.contains("chiave d'ottone"));
     }
+
+    #[test]
+    fn italian_language_shield_detects_english_drift_without_false_positives() {
+        assert!(!detect_english_drift(
+            "*Sospira piano guardando la pioggia battere sui vetri.* «Non pensavo che saresti tornato così tardi, Matteo.»"
+        ));
+        // Prestito inglese isolato dentro frase italiana: NON deve scattare
+        assert!(!detect_english_drift(
+            "*Si sistema il trench scuro e posa lo smartphone sul tavolo di marmo.* «Ascoltavo The Sound of Silence prima del temporale.»"
+        ));
+        // Risposta passata in inglese: DEVE scattare
+        assert!(detect_english_drift(
+            "*She stepped closer, her eyes darkening in the dim light.* \"You shouldn't have come back here tonight.\""
+        ));
+        // Risposta mista (primo paragrafo italiano, secondo paragrafo scivola in inglese): DEVE scattare
+        assert!(detect_english_drift(
+            "*Annuisce lentamente posando il bicchiere sul tavolo.*\n\n*She leaned against the doorframe and whispered softly, watching his reaction with quiet curiosity.* \"We both know what happens next.\""
+        ));
+        // Nota breve della Regista in inglese: DEVE scattare
+        assert!(detect_english_drift(
+            "Clara is standing behind the closed door while he waits."
+        ));
+    }
+
+    #[test]
+    fn extended_speaker_prefixes_are_stripped_and_single_char_omits_user_prefix() {
+        assert_eq!(
+            strip_leading_speaker_prefix("*Clara:* *si volta piano*", "Clara Moretti"),
+            "*si volta piano*"
+        );
+        assert_eq!(
+            strip_leading_speaker_prefix("Clara — «Non dire altro.»", "Clara Moretti"),
+            "«Non dire altro.»"
+        );
+        assert_eq!(
+            strip_leading_speaker_prefix("Clara Moretti\n*osserva la pioggia*", "Clara Moretti"),
+            "*osserva la pioggia*"
+        );
+        assert_eq!(
+            strip_leading_speaker_prefix("**Clara**\n«Entra pure.»", "Clara Moretti"),
+            "«Entra pure.»"
+        );
+
+        let mut filter = SpeakerPrefixStreamFilter::new("Clara Moretti");
+        let mut emitted = String::new();
+        for tok in ["Clara", "\n", "*sorride", " piano.*"] {
+            if let Some(chunk) = filter.push(tok) {
+                emitted.push_str(&chunk);
+            }
+        }
+        if let Some(tail) = filter.finish() {
+            emitted.push_str(&tail);
+        }
+        assert_eq!(emitted, "*sorride piano.*");
+
+        // Storie a singolo personaggio: nessun prefisso `[Jeanne]: ` sul messaggio utente e promemoria lingua in coda
+        let mut story = sample_story();
+        story.active_character_ids = vec!["c1".to_string()];
+        story.messages = vec![
+            sample_msg("m1", "user", "Jeanne", "Buonasera Clara."),
+            sample_msg("m2", "assistant", "Clara Moretti", "*Accenna un sorriso.* «Buonasera.»"),
+            sample_msg("m3", "user", "Jeanne", "Fa freddo fuori."),
+        ];
+        let p1 = sample_persona("p1", "Jeanne");
+        let c1 = sample_character("c1", "Clara Moretti");
+        let built = build_actor_prompt(&story, &c1, &[c1.clone()], &p1, &[p1.clone()], None, 8192);
+        let first_user = &built.messages[1].content;
+        assert_eq!(first_user, "Buonasera Clara.");
+        let last_user = &built.messages.last().unwrap().content;
+        assert!(!last_user.starts_with("[Jeanne]:"));
+        assert!(last_user.contains("[Promemoria di regia"));
+        assert!(last_user.contains("lingua italiana"));
+
+        let retry = build_italian_retry_prompt(&built, "Clara Moretti");
+        assert!(retry.temperature < built.temperature);
+        assert_eq!(retry.presence_penalty, 0.0);
+        assert_eq!(retry.frequency_penalty, 0.0);
+        assert!(retry.messages.last().unwrap().content.contains("CORREZIONE LINGUA OBBLIGATORIA"));
+    }
+
+    #[test]
+    fn long_truncated_history_starts_cleanly_on_user_turn_for_mistral_cydonia() {
+        let mut story = sample_story();
+        story.active_character_ids = vec!["c1".to_string()];
+        story.messages.clear();
+        let body = "Parola italiana narrativa ".repeat(70);
+        for i in 0..30 {
+            let (role, spk) = if i % 2 == 0 {
+                ("user", "Jeanne")
+            } else {
+                ("assistant", "Clara")
+            };
+            story.messages.push(sample_msg(
+                &format!("m{i}"),
+                role,
+                spk,
+                &format!("TURNO_{i} {body}"),
+            ));
+        }
+        story.messages.push(sample_msg("m30", "user", "Jeanne", "Ultimo messaggio utente."));
+        let p1 = sample_persona("p1", "Jeanne");
+        let c1 = sample_character("c1", "Clara");
+        let built = build_actor_prompt(&story, &c1, &[c1.clone()], &p1, &[p1.clone()], None, 4800);
+        assert!(built.messages.len() >= 3);
+        assert_eq!(built.messages[0].role, "system");
+        assert_eq!(built.messages[1].role, "user");
+        assert_eq!(built.messages.last().unwrap().role, "user");
+    }
+
+    #[test]
+    fn auto_lore_archive_archetypes_cadence_dedup_and_regenerate_memory_prompt_work() {
+        let mut story = sample_story();
+        story.settings.literary_style = "erotico".to_string();
+        story.settings.auto_lore_archive = true;
+        assert!(should_consider_auto_lore_archive(&story, None));
+        assert!(!should_consider_auto_lore_archive(&story, Some(1)));
+        story.messages.push(sample_msg("m3", "assistant", "Elena", "Risposta 2."));
+        story.messages.push(sample_msg("m4", "assistant", "Elena", "Risposta 3."));
+        assert!(should_consider_auto_lore_archive(&story, Some(1)));
+
+        let dir_msgs = build_director_prompt_full(&story, None, DEFAULT_DIRECTOR_RECENT_TURNS, true);
+        assert!(dir_msgs[0].content.contains("\"lore_entry\""));
+        assert!(dir_msgs[1].content.contains("Voci Lorebook già salvate"));
+        assert!(dir_msgs[1].content.contains("Erotico:"));
+
+        // Voce valida in italiano -> accettata
+        let ok_val = serde_json::json!({
+            "title": "Chiave d'argento della serra",
+            "keywords": ["chiave", "argento", "serra"],
+            "content": "Elena consegna una chiave d'argento nascosta nel cassetto per aprire la serra sul retro."
+        });
+        let parsed = parse_auto_lore_entry_from_value(&ok_val, &story.lorebook, "Elena")
+            .expect("valid Italian auto lore");
+        assert_eq!(parsed.title, "Chiave d'argento della serra");
+        assert!(!parsed.always_active);
+
+        // Duplicato di "Diario" -> rifiutato
+        let dup_val = serde_json::json!({
+            "title": "Diario",
+            "keywords": ["diario"],
+            "content": "Un altro testo sul diario del 1784 già noto."
+        });
+        assert!(parse_auto_lore_entry_from_value(&dup_val, &story.lorebook, "Elena").is_none());
+
+        // Titolo distinto che cita solo la parola singola di una voce esistente ("Sigillo"): NON deve essere falso duplicato
+        let non_dup_val = serde_json::json!({
+            "title": "Patto del Sigillo di Venezia",
+            "keywords": ["patto", "venezia"],
+            "content": "Un giuramento antico stretto nella sala del consiglio veneziano per proteggere l'archivio."
+        });
+        assert!(parse_auto_lore_entry_from_value(&non_dup_val, &story.lorebook, "Elena").is_some());
+
+        // Voce in inglese -> rifiutata dallo scudo lingua
+        let en_val = serde_json::json!({
+            "title": "The silver key of the garden",
+            "keywords": ["key", "garden"],
+            "content": "She quietly handed him the old silver key behind the locked door while waiting."
+        });
+        assert!(parse_auto_lore_entry_from_value(&en_val, &story.lorebook, "Elena").is_none());
+
+        // Rigenerazione memoria da zero: ignora la vecchia memoria sporca e include il Lorebook
+        story.memory.summary = "Old English corrupted summary that should not appear.".to_string();
+        story.memory.director_notes = "Old broken notes.".to_string();
+        let regen_msgs =
+            build_regenerate_director_memory_prompt(&story, None, DEFAULT_REGENERATE_DIRECTOR_TURNS);
+        assert!(regen_msgs[0].content.contains("RIGENERARE DA ZERO"));
+        assert!(!regen_msgs[1].content.contains("Old English corrupted summary"));
+        assert!(regen_msgs[1].content.contains("Punti fermi del Lorebook attivi"));
+        assert!(regen_msgs[1].content.contains("Sigillo"));
+    }
 }
 
 fn collect_speaker_prefix_names(speaker_name: &str) -> Vec<String> {
@@ -3824,13 +4527,45 @@ fn collect_speaker_prefix_candidates_lower(speaker_name: &str) -> Vec<String> {
     let mut forms = Vec::new();
     for name in collect_speaker_prefix_names(speaker_name) {
         let lower = name.to_lowercase();
+        // Forme con due punti (incluse varianti Markdown/parentesi/virgolette)
         forms.push(format!("**[{lower}]:**"));
         forms.push(format!("*[{lower}]:*"));
         forms.push(format!("**{lower}:**"));
         forms.push(format!("**{lower}**:"));
+        forms.push(format!("*{lower}:*"));
+        forms.push(format!("*{lower}*:"));
+        forms.push(format!("_{lower}:_"));
+        forms.push(format!("_{lower}_:"));
+        forms.push(format!("({lower}):"));
+        forms.push(format!("«{lower}»:"));
         forms.push(format!("[{lower}] :"));
         forms.push(format!("[{lower}]:"));
+        forms.push(format!("{lower} :"));
         forms.push(format!("{lower}:"));
+        // Forme con trattino / lineetta (es. `Clara — `, `Clara - `, `**Clara** — `)
+        forms.push(format!("**[{lower}]** —"));
+        forms.push(format!("**{lower}** —"));
+        forms.push(format!("**{lower}** -"));
+        forms.push(format!("*{lower}* —"));
+        forms.push(format!("*{lower}* -"));
+        forms.push(format!("[{lower}] —"));
+        forms.push(format!("[{lower}] -"));
+        forms.push(format!("{lower} —"));
+        forms.push(format!("{lower} –"));
+        forms.push(format!("{lower} -"));
+        // Intestazione su riga dedicata seguita da a capo (es. `Clara\n*sorride*`, `**Clara**\n«Ciao»`)
+        forms.push(format!("**[{lower}]**\r\n"));
+        forms.push(format!("**[{lower}]**\n"));
+        forms.push(format!("*[{lower}]*\r\n"));
+        forms.push(format!("*[{lower}]*\n"));
+        forms.push(format!("**{lower}**\r\n"));
+        forms.push(format!("**{lower}**\n"));
+        forms.push(format!("*{lower}*\r\n"));
+        forms.push(format!("*{lower}*\n"));
+        forms.push(format!("[{lower}]\r\n"));
+        forms.push(format!("[{lower}]\n"));
+        forms.push(format!("{lower}\r\n"));
+        forms.push(format!("{lower}\n"));
     }
     forms.sort_by(|a, b| b.len().cmp(&a.len()));
     forms.dedup();

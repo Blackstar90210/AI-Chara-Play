@@ -55,6 +55,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -129,6 +130,7 @@ fun ChatScreen(
     onPatchSettings: (StorySettingsPatch, String?) -> Unit,
     onToggleGlobalDirector: (Boolean) -> Unit,
     onUpdateMemory: (String, String, Boolean) -> Unit,
+    onRegenerateMemory: () -> Unit = {},
     onAddLorebookEntry: (String, String, String, Boolean) -> Unit,
     onToggleLorebookEntry: (String) -> Unit,
     onDeleteLorebookEntry: (String) -> Unit,
@@ -224,6 +226,7 @@ fun ChatScreen(
                 onTriggerLoreEvent()
             },
             onUpdateMemory = onUpdateMemory,
+            onRegenerateMemory = onRegenerateMemory,
             onAddLorebookEntry = onAddLorebookEntry,
             onToggleLorebookEntry = onToggleLorebookEntry,
             onDeleteLorebookEntry = onDeleteLorebookEntry,
@@ -256,6 +259,7 @@ fun ChatScreen(
                             )
                             val subtitle = when {
                                 !state.sseConnected -> "Riconnessione automatica al PC in corso…"
+                                state.directorLanguageRetry -> "Scudo lingua: correzione in italiano…"
                                 state.directorEventPlanning -> "Regista (RAM): sta ideando un evento dal Lorebook…"
                                 state.directorChecking -> "Regista (RAM): verifica coerenza scena…"
                                 state.directorUpdating -> "Regista (RAM): aggiorna memoria…"
@@ -975,6 +979,7 @@ private fun DirectorBottomSheet(
     onToggleGlobalDirector: (Boolean) -> Unit,
     onTriggerLoreEvent: () -> Unit,
     onUpdateMemory: (String, String, Boolean) -> Unit,
+    onRegenerateMemory: () -> Unit,
     onAddLorebookEntry: (String, String, String, Boolean) -> Unit,
     onToggleLorebookEntry: (String) -> Unit,
     onDeleteLorebookEntry: (String) -> Unit,
@@ -1105,6 +1110,33 @@ private fun DirectorBottomSheet(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
+                                Text("Auto-salvataggio nel Lorebook (Archetipi)", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "La Regista archivia automaticamente nel Lorebook oggetti chiave, segreti, patti e svolte secondo i cliché del genere.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = story.settings.autoLoreArchive,
+                                enabled = state.directorEnabled,
+                                onCheckedChange = { enabled ->
+                                    onPatchSettings(
+                                        StorySettingsPatch(autoLoreArchive = enabled),
+                                        if (enabled) "Auto-salvataggio Lorebook attivato" else "Auto-salvataggio Lorebook disattivato"
+                                    )
+                                }
+                            )
+                        }
+
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text("Eventi dal Lorebook (Cliché Narrativi)", style = MaterialTheme.typography.bodyMedium)
                                 Text(
                                     text = "La Regista sfrutta le voci attive del Lorebook e i classici cliché della narrazione per creare imprevisti credibili.",
@@ -1193,6 +1225,33 @@ private fun DirectorBottomSheet(
                         var lockedDraft by remember(story.id, story.memory.lockedByUser) {
                             mutableStateOf(story.memory.lockedByUser)
                         }
+                        var showConfirmRegenLocked by remember { mutableStateOf(false) }
+
+                        if (showConfirmRegenLocked) {
+                            AlertDialog(
+                                onDismissRequest = { showConfirmRegenLocked = false },
+                                title = { Text("Rigenerare la Memoria?") },
+                                text = {
+                                    Text("La memoria è bloccata contro le modifiche automatiche. Vuoi rigenerarla comunque da zero in italiano a partire dagli ultimi scambi e dal Lorebook? Il blocco resterà attivo.")
+                                },
+                                confirmButton = {
+                                    Button(
+                                        shape = MaterialTheme.shapes.small,
+                                        onClick = {
+                                            showConfirmRegenLocked = false
+                                            onRegenerateMemory()
+                                        }
+                                    ) {
+                                        Text("Rigenera adesso")
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showConfirmRegenLocked = false }) {
+                                        Text("Annulla")
+                                    }
+                                }
+                            )
+                        }
 
                         Text("Memoria Lunga della Storia", style = MaterialTheme.typography.titleMedium)
                         Text(
@@ -1228,12 +1287,34 @@ private fun DirectorBottomSheet(
                             )
                             Text("Blocca memoria (impedisci modifiche automatiche del Regista)")
                         }
+                        val sheetGenerating = state.streamingMessageId != null || state.isSending
                         Button(
                             onClick = { onUpdateMemory(summaryDraft, notesDraft, lockedDraft) },
+                            enabled = !state.regeneratingMemory,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Salva Memoria Lunga")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (story.memory.lockedByUser || lockedDraft) {
+                                    showConfirmRegenLocked = true
+                                } else {
+                                    onRegenerateMemory()
+                                }
+                            },
+                            enabled = !state.regeneratingMemory && !sheetGenerating,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (state.regeneratingMemory) {
+                                    "Rigenerazione memoria in corso…"
+                                } else {
+                                    "↻ Rigenera Memoria Regia da zero"
+                                }
+                            )
                         }
                     }
 

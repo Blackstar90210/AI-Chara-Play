@@ -695,6 +695,71 @@ pub fn extract_simulated_lorebook_from_message(
     )
 }
 
+/// Rigenera da zero la memoria e le note di regia in modalità Prova simulata,
+/// basandosi sugli ultimi turni visibili (senza pensieri privati `((...))`) e sul Lorebook attivo.
+pub fn regenerate_simulated_director_memory(
+    db: &DatabaseManager,
+    story_id: &str,
+) -> Result<crate::db::StoryMemory, String> {
+    let story = db.get_story(story_id)?;
+    let recent_snippets: Vec<String> = story
+        .messages
+        .iter()
+        .rev()
+        .filter_map(|m| {
+            let raw = m.variants.get(m.active_variant).map(String::as_str).unwrap_or("");
+            let vis = if m.role == "user" {
+                crate::prompt_builder::strip_private_thoughts(raw)
+            } else {
+                crate::prompt_builder::clean_actor_output(raw, &m.speaker_name)
+            };
+            let trimmed = vis.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                let (sn, trunc) = truncate_chars(trimmed, 110);
+                let who = if m.speaker_name.trim().is_empty() {
+                    "Personaggio"
+                } else {
+                    m.speaker_name.trim()
+                };
+                Some(format!("{who}: {sn}{}", if trunc { "…" } else { "" }))
+            }
+        })
+        .take(3)
+        .collect();
+
+    let summary = if recent_snippets.is_empty() {
+        format!("Storia «{}» pronta all'inizio in lingua italiana.", story.title)
+    } else {
+        let mut chronological = recent_snippets;
+        chronological.reverse();
+        format!(
+            "Sintesi aggiornata degli ultimi sviluppi visibili — {}",
+            chronological.join(" · ")
+        )
+    };
+
+    let lore_titles: Vec<String> = story
+        .lorebook
+        .iter()
+        .filter(|e| e.enabled && !e.title.trim().is_empty())
+        .take(4)
+        .map(|e| e.title.trim().to_string())
+        .collect();
+    let lore_note = if lore_titles.is_empty() {
+        "nessuna voce Lorebook attiva".to_string()
+    } else {
+        lore_titles.join(", ")
+    };
+    let notes = format!(
+        "Luoghi: scena in corso ({}) | Barriere: verificare percezione reale | Punti fermi Lorebook: {lore_note} | Regia simulata rigenerata in italiano.",
+        story.title
+    );
+
+    db.force_apply_director_memory_update(story_id, &summary, &notes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1006,5 +1071,29 @@ mod tests {
         let err = extract_simulated_lorebook_from_message(&db, "story_venezia_01", &thought_only.id)
             .expect_err("must reject thought-only message");
         assert!(err.contains("pensieri privati"));
+    }
+
+    #[test]
+    fn regenerate_simulated_director_memory_rebuilds_clean_italian_and_preserves_lock() {
+        use crate::db::MemoryUpdateInput;
+
+        let db = seeded_db();
+        // Simula memoria sporcata e bloccata manualmente
+        db.update_memory(
+            "story_venezia_01",
+            MemoryUpdateInput {
+                summary: "Old corrupted English summary.".to_string(),
+                director_notes: "Broken notes.".to_string(),
+                locked_by_user: Some(true),
+            },
+        )
+        .expect("lock dirty memory");
+
+        let regen = regenerate_simulated_director_memory(&db, "story_venezia_01")
+            .expect("regenerate simulated memory");
+        assert!(!regen.summary.contains("Old corrupted English"));
+        assert!(regen.summary.contains("Sintesi aggiornata"));
+        assert!(regen.director_notes.contains("Punti fermi Lorebook"));
+        assert!(regen.locked_by_user, "locked_by_user must be preserved on manual regenerate");
     }
 }

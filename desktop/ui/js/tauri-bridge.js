@@ -103,17 +103,27 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.2.0",
+        current_version: "2.3.0-alpha.1",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.2.0",
+        latest_version: "2.3.0-alpha.1",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         local_history: [
+          {
+            version: "2.3.0-alpha.1",
+            name: "v2.3.0-alpha.1 — Scudo Lingua Italiana, Anti-Prefisso Nome, Auto-Lorebook & Rigenera Memoria",
+            published_at: "20.12.2026",
+            highlights: [
+              "Scudo Lingua Italiana multilivello contro la deriva in inglese oltre il 130° turno (ancora di recenza, filtro anti-inglese sulla Memoria Regia, calibrazione penalità e token, retry automatico sull'Attore).",
+              "Stop ai prefissi con il nome personaggio all'inizio di ogni messaggio (rimozione [Nome]: in singolo personaggio, pulizia estesa anche per *Nome:*, Nome — e Nome su riga a parte, regola prosa naturale con soggetto sottinteso).",
+              "Auto-salvataggio frequente nel Lorebook guidato da cliché e archetipi dei generi letterari (con deduplicazione e controllo lingua) e nuovo pulsante «↻ Rigenera Memoria» su PC e Android."
+            ]
+          },
           {
             version: "2.2.0",
             name: "v2.2.0 — Release Stabile (PC Windows + Companion Android 15+)",
@@ -924,7 +934,7 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.2.0",
+      version: "2.3.0-alpha.1",
       phase: "Fase 6 — Vision Locale in VRAM + LAN QR+PIN & Companion Android 15",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",
@@ -1538,6 +1548,9 @@
     if (p.lore_events_frequency === "low" || p.lore_events_frequency === "medium" || p.lore_events_frequency === "high") {
       story.settings.lore_events_frequency = p.lore_events_frequency;
     }
+    if (typeof p.auto_lore_archive === "boolean") {
+      story.settings.auto_lore_archive = p.auto_lore_archive;
+    }
     story.updated_at = nowIso();
     return clone(story);
   }
@@ -1743,6 +1756,29 @@
     if (typeof inp.locked_by_user === "boolean") {
       story.memory.locked_by_user = inp.locked_by_user;
     }
+    story.memory.updated_at = nowIso();
+    story.updated_at = nowIso();
+    return clone(story.memory);
+  }
+
+  async function regenerateDirectorMemory(storyId, useSimulation) {
+    if (isTauriRuntime()) {
+      return invokeRequired("regenerate_director_memory", {
+        storyId: storyId,
+        useSimulation: Boolean(useSimulation)
+      });
+    }
+    var story = mockStore.stories.find(function (s) { return s.id === storyId; });
+    if (!story) {
+      throw new Error("Storia non trovata.");
+    }
+    if (!Boolean(useSimulation) && mockStore.dual_ai.director_status !== "ready") {
+      var notReady = new Error("L'AI Regista in RAM non è ancora avviata. Avviala dal Pannello Regia (oppure attiva la Prova simulata).");
+      notReady.code = "DIRECTOR_NOT_READY";
+      throw notReady;
+    }
+    story.memory.summary = "Sintesi rigenerata da zero in italiano per «" + (story.title || "Storia") + "».";
+    story.memory.director_notes = "Luoghi: scena attiva | Barriere: verificate | Regia rigenerata in italiano.";
     story.memory.updated_at = nowIso();
     story.updated_at = nowIso();
     return clone(story.memory);
@@ -3804,6 +3840,7 @@
     rewindStory: rewindStory,
 
     updateMemory: updateMemory,
+    regenerateDirectorMemory: regenerateDirectorMemory,
     listLorebook: listLorebook,
     createLorebookEntry: createLorebookEntry,
     extractLorebookFromMessage: extractLorebookFromMessage,
