@@ -1,6 +1,6 @@
 # AI Chara-Play v2.0 — Contratto API & Architettura Nativa
 
-**Versione contratto:** `2.2.0` (Nuovi modelli AI nel catalogo + Stile Erotico + Salva nel Lorebook da un messaggio + Eventi Narrativi dal Lorebook & Cliché + Abbinamento Persistente LAN + Vision Locale + Companion Android 15 `.apk`)  
+**Versione contratto:** `2.3.0` (Release stabile: Scudo Lingua Italiana, Auto-Lorebook, Rigenera Memoria, blocco invio con AI spente + avvio remoto Wi-Fi LAN `/api/v2/lan/ai/start`, ottimizzazione RAM `llama-server`, Gemma 4 26B-A4B & fix `--jinja`/`--reasoning off`, updater diretto GitHub su Android, filtro pre-release, logo ufficiale Windows su Android)  
 **Responsabile Backend:** Dario (`dario-motore-ai_locale`)  
 **Destinatari:** Viola (`desktop/ui/`), Divisione Android (`android/`), Pietro (QA), Maria Grazia (Sicurezza)
 

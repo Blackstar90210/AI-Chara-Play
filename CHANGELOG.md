@@ -2,6 +2,17 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.3.0] - 20.12.2026
+### Release Ufficiale Stabile (`Latest`, PC Windows + Companion Android 15+ `versionCode = 24`)
+Promozione definitiva del ciclo `v2.3.0-alpha.1` → `v2.3.0-alpha.9`, approvata dal CEO:
+- **Scudo Lingua Italiana multilivello & anti-inglesismi isolati:** blocco automatico dei passaggi in inglese e delle singole parole intruse (con retry mirato), stop ai prefissi nome in apertura messaggio.
+- **Auto-Lorebook frequente & «↻ Rigenera Memoria»:** generazione automatica guidata dagli archetipi di tutti gli 8 stili letterari e rigenerazione manuale della Memoria Lunga su PC e Android.
+- **Ottimizzazione RAM `llama-server`:** supporto automatico a `--load-mode none` (con fallback legacy `--no-mmap`), `--parallel 1`, `--cache-ram 512/0`, `--ctx-checkpoints 4/2`, indicatore visivo della modalità RAM in UI e timeout sicuri.
+- **Gemma 4 26B-A4B Heretic & fix risposte vuote:** nuovo modello MoE in catalogo (6 modelli totali), `--jinja` e `--reasoning off` automatici per AI Attore e AI Regista, fallback HTTP 400/422, pulizia tag `<think>`/`<|channel>thought` e recupero trasparente `empty_retry`.
+- **Blocco invio con AI spente & avvio remoto Wi-Fi LAN:** guardia unificata `ensure_dual_ai_ready` (HTTP `409`), finestra e banner di blocco su Desktop e Android con avvio rapido 1-clic (endpoint `POST /api/v2/lan/ai/start` ed eventi live `ai_status_changed` / SSE `ai_status`), rimossi tutti i fallback silenziosi alla simulazione e risolto il bug `actorReady is not defined`.
+- **Aggiornamenti diretti GitHub su Android & interruttore build pre-release:** client HTTPS isolato con allowlist, redirect manuali, verifica obbligatoria `SHA-256`, `FileProvider` e filtro persistente **«Consenti build pre-release (alpha / rc)»** su Desktop e Android; risolto il crash `UnknownFormatConversionException` sulla barra di download (`UpdatesDialog.kt`).
+- **Logo ufficiale Windows su Companion Android:** icona adattiva e monocromatica (*Themed Icons*), `mipmap-*` PNG legacy (quadrate e rotonde con bordo oro) e logo `ic_brand_logo.png` nella barra superiore di `PairingScreen`.
+
 ## [2.3.0-alpha.9] - 20.12.2026
 ### Corretto (Fix crash updater Android & fix errore `actorReady is not defined` su Windows)
 - **Android — Fix crash al clic su «Scarica e aggiorna» (`UpdatesDialog.kt`):** corretto il crash immediato `UnknownFormatConversionException: Conversion = '·'` sulla barra di avanzamento del download (il simbolo `%` letterale dentro la stringa passata a `.format(...)` veniva interpretato da `java.util.Formatter` come segnaposto invalido). Ora i valori numerici sono formattati separatamente prima dell'interpolazione Kotlin, eliminando qualsiasi rischio di eccezione.

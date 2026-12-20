@@ -103,18 +103,42 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.3.0-alpha.7",
+        current_version: "2.3.0",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.3.0-alpha.7",
+        latest_version: "2.3.0",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
-        include_prereleases: true,
+        include_prereleases: false,
         local_history: [
+          {
+            version: "2.3.0",
+            name: "v2.3.0 — Release Stabile (PC Windows + Companion Android 15+)",
+            published_at: "20.12.2026",
+            highlights: [
+              "Scudo Lingua Italiana anti-inglesismi, stop ai prefissi nome, Auto-Lorebook frequente, Rigenera Memoria, ottimizzazione RAM llama-server (--load-mode none), Gemma 4 26B-A4B Heretic & fix risposte vuote (--jinja, --reasoning off), blocco invio con AI spente (+ avvio remoto da Android), interruttore build pre-release, logo ufficiale Windows su Android, aggiornamento diretto GitHub su Android (crash % format risolto) e fix errore actorReady su Windows."
+            ]
+          },
+          {
+            version: "2.3.0-alpha.9",
+            name: "v2.3.0-alpha.9 — Fix crash updater Android & errore actorReady Windows",
+            published_at: "20.12.2026",
+            highlights: [
+              "Corretto il crash UnknownFormatConversionException al clic su «Scarica e aggiorna» su Android e il ReferenceError actorReady is not defined su Windows."
+            ]
+          },
+          {
+            version: "2.3.0-alpha.8",
+            name: "v2.3.0-alpha.8 — Logo ufficiale Windows su Companion Android",
+            published_at: "20.12.2026",
+            highlights: [
+              "Applicato il logo ufficiale Windows (pennino dorato su #121114) come icona adattiva/monocromatica Android, mipmap legacy PNG e logo in-app su PairingScreen."
+            ]
+          },
           {
             version: "2.3.0-alpha.7",
             name: "v2.3.0-alpha.7 — Blocco invio con AI spente (PC & Android) & filtro pre-release",
@@ -999,8 +1023,8 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.3.0-alpha.6",
-      phase: "Fase 6 — Vision Locale in VRAM + LAN QR+PIN & Companion Android 15",
+      version: "2.3.0",
+      phase: "Fase 7 — Release Stabile v2.3.0 (PC Windows + Companion Android 15+)",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",
       paths: {
