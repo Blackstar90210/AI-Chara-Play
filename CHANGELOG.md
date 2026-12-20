@@ -2,6 +2,13 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.3.0-alpha.8] - 20.12.2026
+### Aggiunto & Migliorato (Logo ufficiale Windows su app Companion Android)
+- **Icona launcher adattiva e monocromatica Android (`ic_launcher_background.xml`, `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`, `mipmap-anydpi-v26/`):** sostituito il robottino verde predefinito di Android Studio con la riproduzione vettoriale fedele del logo Windows (`desktop/src-tauri/icons/icon.png`: pennino stilografico dorato `#D4A359`, foro/spacco `#121114`, fascetta e tratto ondulato crema `#ECE7DF` su sfondo `#121114`), proporzionata dentro la safe zone `66×66dp` per icone rotonde/squircle e con variante monocromatica per le *Themed Icons* di Android 13–16.
+- **Icone `mipmap-*` PNG legacy:** rimossi i vecchi `.webp` predefiniti e generati i PNG `ic_launcher.png` (da `desktop/src-tauri/icons/icon.png`) e `ic_launcher_round.png` (circolari con bordo oro `#D4A359` e anello sottile `#57452C`) per tutte le densità (`mdpi`–`xxxhdpi`).
+- **Logo dentro l'interfaccia Android (`res/drawable-nodpi/ic_brand_logo.png`, `PairingScreen.kt`):** sostituita l'icona generica del libretto nella barra superiore della schermata di collegamento con la copia esatta del logo Windows.
+- **Scope:** pre-release **solo Companion Android** (`versionCode = 22`, stesso certificato di firma della `alpha.7`); Desktop Windows invariato a `v2.3.0-alpha.7`.
+
 ## [2.3.0-alpha.7] - 20.12.2026
 ### Aggiunto (Blocco invio con AI spente + avvio remoto su APK & interruttore build pre-release)
 - **Blocco invio messaggi quando AI Attore o AI Regista sono spente (PC Windows & Companion Android):**

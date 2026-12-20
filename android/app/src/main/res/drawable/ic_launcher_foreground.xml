@@ -1,30 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path android:pathData="M31,63.928c0,0 6.4,-11 12.1,-13.1c7.2,-2.6 26,-1.4 26,-1.4l38.1,38.1L107,108.928l-32,-1L31,63.928z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:endX="85.84757"
-                android:endY="92.4963"
-                android:startX="42.9492"
-                android:startY="49.59793"
-                android:type="linear">
-                <item
-                    android:color="#44000000"
-                    android:offset="0.0" />
-                <item
-                    android:color="#00000000"
-                    android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path
-        android:fillColor="#FFFFFF"
-        android:fillType="nonZero"
-        android:pathData="M65.3,45.828l3.8,-6.6c0.2,-0.4 0.1,-0.9 -0.3,-1.1c-0.4,-0.2 -0.9,-0.1 -1.1,0.3l-3.9,6.7c-6.3,-2.8 -13.4,-2.8 -19.7,0l-3.9,-6.7c-0.2,-0.4 -0.7,-0.5 -1.1,-0.3C38.8,38.328 38.7,38.828 38.9,39.228l3.8,6.6C36.2,49.428 31.7,56.028 31,63.928h46C76.3,56.028 71.8,49.428 65.3,45.828zM43.4,57.328c-0.8,0 -1.5,-0.5 -1.8,-1.2c-0.3,-0.7 -0.1,-1.5 0.4,-2.1c0.5,-0.5 1.4,-0.7 2.1,-0.4c0.7,0.3 1.2,1 1.2,1.8C45.3,56.528 44.5,57.328 43.4,57.328L43.4,57.328zM64.6,57.328c-0.8,0 -1.5,-0.5 -1.8,-1.2s-0.1,-1.5 0.4,-2.1c0.5,-0.5 1.4,-0.7 2.1,-0.4c0.7,0.3 1.2,1 1.2,1.8C66.5,56.528 65.6,57.328 64.6,57.328L64.6,57.328z"
-        android:strokeWidth="1"
-        android:strokeColor="#00000000" />
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <!--
+        Riproduzione vettoriale fedele del logo Windows (desktop/src-tauri/icons/icon.png),
+        scalata al 68% attorno al centro (128,128) così il pennino e l'onda restano comodi
+        dentro la safe zone centrale (66x66dp su 108x108dp) su qualsiasi forma di launcher Android.
+    -->
+    <group
+        android:pivotX="128"
+        android:pivotY="128"
+        android:scaleX="0.68"
+        android:scaleY="0.68"
+        android:translateX="-2">
+        <!-- Corpo del pennino stilografico (oro #D4A359) -->
+        <path
+            android:fillColor="#D4A359"
+            android:pathData="M67,188 L92,113 L183,57 L199,72 L143,163 Z" />
+
+        <!-- Foro centrale del pennino (#121114 come lo sfondo) -->
+        <path
+            android:fillColor="#121114"
+            android:pathData="M128,112.5 A13.5,13.5 0 1,0 128,139.5 A13.5,13.5 0 1,0 128,112.5 Z" />
+
+        <!-- Spacco centrale dal foro verso la punta (#121114) -->
+        <path
+            android:pathData="M128,126 L73,182"
+            android:strokeColor="#121114"
+            android:strokeLineCap="round"
+            android:strokeWidth="8.5" />
+
+        <!-- Fascetta crema sul collo del pennino (#ECE7DF) -->
+        <path
+            android:pathData="M159,67 L188,96"
+            android:strokeColor="#ECE7DF"
+            android:strokeLineCap="round"
+            android:strokeWidth="12" />
+
+        <!-- Tratto d'inchiostro ondulato crema (#ECE7DF) -->
+        <path
+            android:pathData="M62,199 C96,210 156,193 194,200"
+            android:strokeColor="#ECE7DF"
+            android:strokeLineCap="round"
+            android:strokeWidth="12" />
+    </group>
 </vector>
