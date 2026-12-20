@@ -150,10 +150,114 @@ pub fn is_duplicate_lore_entry(
     false
 }
 
+const EN_INTRUSIVE_WORDS: &[&str] = &[
+    "despite", "although", "though", "however", "meanwhile", "moreover",
+    "furthermore", "nevertheless", "nonetheless", "therefore", "otherwise",
+    "instead", "perhaps", "towards", "toward", "without", "because",
+    "whereas", "unless", "whether",
+    "suddenly", "slowly", "softly", "quietly", "gently", "barely",
+    "almost", "already", "eventually", "finally", "actually",
+    "whispered", "whispering", "murmured", "sighed", "nodded",
+    "smiled", "smiling", "hesitated", "stepped", "leaned",
+    "breathed", "replied", "answered", "looked", "looking",
+    "turned", "reached", "pulled",
+];
+
+const EN_INTRUSIVE_TITLECASE_CONNECTORS: &[&str] = &[
+    "despite", "although", "though", "however", "meanwhile", "moreover",
+    "furthermore", "nevertheless", "nonetheless", "therefore", "otherwise",
+    "instead", "perhaps", "whereas", "unless", "suddenly",
+];
+
+/// Individua eventuali parole-ponte, connettivi, avverbi o verbi narrativi inglesi
+/// infiltrati in una prosa italiana (es. `despite` al posto di `nonostante`),
+/// ignorando titoli in Title Case multi-parola e prestiti legittimi (`cottage`, `blog`, `internet`).
+pub fn find_intrusive_english_words(text: &str) -> Vec<String> {
+    struct WordToken {
+        cleaned: String,
+        lower: String,
+        starts_upper: bool,
+        start: usize,
+        end: usize,
+    }
+
+    let push_word = |start: usize, end: usize, out: &mut Vec<WordToken>| {
+        let slice = &text[start..end];
+        let cleaned = slice
+            .trim_matches(|c: char| !c.is_alphabetic())
+            .replace('’', "'");
+        if !cleaned.is_empty() {
+            let lower = cleaned.to_lowercase();
+            let starts_upper = cleaned
+                .chars()
+                .next()
+                .map(|c| c.is_uppercase())
+                .unwrap_or(false);
+            out.push(WordToken {
+                cleaned,
+                lower,
+                starts_upper,
+                start,
+                end,
+            });
+        }
+    };
+
+    let mut tokens: Vec<WordToken> = Vec::new();
+    let mut in_word = false;
+    let mut word_start = 0usize;
+    for (idx, ch) in text.char_indices() {
+        let is_word_ch = ch.is_alphabetic() || ch == '\'' || ch == '’';
+        if is_word_ch && !in_word {
+            word_start = idx;
+            in_word = true;
+        } else if !is_word_ch && in_word {
+            push_word(word_start, idx, &mut tokens);
+            in_word = false;
+        }
+    }
+    if in_word {
+        push_word(word_start, text.len(), &mut tokens);
+    }
+
+    if tokens.len() < 4 {
+        return Vec::new();
+    }
+
+    let mut found: Vec<String> = Vec::new();
+    for (idx, tok) in tokens.iter().enumerate() {
+        if tok.cleaned.contains('\'') || !EN_INTRUSIVE_WORDS.contains(&tok.lower.as_str()) {
+            continue;
+        }
+        let is_intrusive = if !tok.starts_upper {
+            true
+        } else if EN_INTRUSIVE_TITLECASE_CONNECTORS.contains(&tok.lower.as_str()) {
+            let prev_title_neighbor = idx > 0
+                && tokens[idx - 1].starts_upper
+                && !text[tokens[idx - 1].end..tok.start]
+                    .chars()
+                    .any(|c| matches!(c, ',' | ';' | ':' | '.' | '!' | '?' | '\n'));
+            let next_title_neighbor = idx + 1 < tokens.len()
+                && tokens[idx + 1].starts_upper
+                && !text[tok.end..tokens[idx + 1].start]
+                    .chars()
+                    .any(|c| matches!(c, ',' | ';' | ':' | '.' | '!' | '?' | '\n'));
+            !prev_title_neighbor && !next_title_neighbor
+        } else {
+            false
+        };
+
+        if is_intrusive && !found.iter().any(|w| w == &tok.lower) {
+            found.push(tok.lower.clone());
+        }
+    }
+    found
+}
+
 /// Rilevatore locale O(N) di deriva verso la lingua inglese (zero dipendenze esterne).
 /// Controlla sia l'intero testo sia ogni singolo paragrafo, così intercetta anche i testi
-/// che partono in italiano e scivolano in inglese a metà risposta, evitando falsi positivi
-/// su singoli prestiti o nomi propri stranieri.
+/// che partono in italiano e scivolano in inglese a metà risposta o inseriscono connettivi inglesi
+/// come `despite`, evitando falsi positivi su singoli prestiti o nomi propri stranieri.
 pub fn detect_english_drift(text: &str) -> bool {
     const EN_MARKERS: &[&str] = &[
         "the", "and", "that", "with", "from", "this", "they", "their", "them", "would",
@@ -164,12 +268,15 @@ pub fn detect_english_drift(text: &str) -> bool {
         "hands", "face", "head", "room", "door", "breath", "silence", "slowly", "softly",
         "quietly", "gently", "suddenly", "whispered", "whispering", "looked", "looking",
         "smiled", "smiling", "nodded", "breathed", "turned", "stepped", "reached", "leaned",
-        "pulled", "felt", "said", "asked", "replied", "murmured", "sighed", "hesitated",
-        "don't", "didn't", "doesn't", "can't", "couldn't", "wouldn't", "she's", "he's",
-        "it's", "you're", "i'm", "we're", "they're", "wearing", "standing", "sitting",
-        "between", "behind", "closed", "still", "again", "against", "across", "around",
-        "because", "without", "something", "nothing", "everything", "someone", "anyone",
-        "is", "of", "he", "we",
+        "pulled", "felt", "said", "asked", "replied", "answered", "murmured", "sighed",
+        "hesitated", "despite", "although", "though", "however", "meanwhile", "moreover",
+        "furthermore", "nevertheless", "nonetheless", "therefore", "otherwise", "instead",
+        "perhaps", "towards", "toward", "whereas", "unless", "whether", "barely", "almost",
+        "already", "don't", "didn't", "doesn't", "can't", "couldn't", "wouldn't", "she's",
+        "he's", "it's", "you're", "i'm", "we're", "they're", "wearing", "standing",
+        "sitting", "between", "behind", "closed", "still", "again", "against", "across",
+        "around", "because", "without", "something", "nothing", "everything", "someone",
+        "anyone", "is", "of", "he", "we",
     ];
     const IT_MARKERS: &[&str] = &[
         "che", "non", "con", "per", "una", "uno", "gli", "del", "della", "dello", "dei",
@@ -224,6 +331,10 @@ pub fn detect_english_drift(text: &str) -> bool {
         }
         // Righe brevi (es. note Regia / riassunto) chiaramente in inglese senza italiano
         en_hits >= 3 && it_hits == 0
+    }
+
+    if !find_intrusive_english_words(text).is_empty() {
+        return true;
     }
 
     if segment_is_english(text) {
@@ -1376,7 +1487,7 @@ pub fn build_actor_prompt_for_turn(
     };
     sections.push(format!(
         "VINCOLO FINALE LINGUA, ANTI-PREFISSO, ANTI-IMPERSONAZIONE E COERENZA:\n\
-         - LINGUA OBBLIGATORIA: RISPONDI SEMPRE E INTERAMENTE IN LINGUA ITALIANA (vietato passare all'inglese o mescolare frasi inglesi, anche dopo molti turni).\n\
+         - LINGUA OBBLIGATORIA: RISPONDI SEMPRE E INTERAMENTE IN LINGUA ITALIANA (vietato passare all'inglese, mescolare frasi inglesi o inserire singole parole/connettivi inglesi come «despite», «however», «although», «suddenly» dentro frasi italiane, anche dopo molti turni).\n\
          - VIETATO APRIRE CON IL NOME: Non usare mai prefissi o intestazioni come \"[Nome]:\", \"[{speaker_name}]:\", \"{speaker_name}:\", \"*{speaker_name}:*\", \"{speaker_name} —\" o il nome da solo sulla prima riga. In terza persona varia gli attacchi (un gesto, un suono, una battuta o il soggetto sottinteso) invece di iniziare ogni messaggio col nome proprio di {speaker_name}.\n\
          - ANTI-IMPERSONAZIONE: Scrivi esclusivamente la parte di {speaker_name} e FERMATI prima di qualunque azione, movimento, sguardo o battuta di {persona_name} ({names_joined}). \
          Non attribuire a {persona_name} gesti non scritti dall'utente, rispetta coerentemente il genere grammaticale in italiano, \
@@ -1389,7 +1500,7 @@ pub fn build_actor_prompt_for_turn(
 
     // 10. Gestione budget token per la cronologia chat
     let recency_language_reminder = format!(
-        "[Promemoria di regia — NON è testo del personaggio: scrivi la prossima risposta interamente e rigorosamente in lingua italiana; NON iniziare il messaggio con il nome di {speaker_name} come intestazione o prefisso e varia l'attacco della frase.]"
+        "[Promemoria di regia — NON è testo del personaggio: scrivi la prossima risposta interamente e rigorosamente in lingua italiana senza inserire connettivi o parole inglesi (usa «nonostante», «tuttavia», «improvvisamente», ecc.); NON iniziare il messaggio con il nome di {speaker_name} come intestazione o prefisso e varia l'attacco della frase.]"
     );
     let reminder_tokens = estimate_tokens(&recency_language_reminder) + 8;
     let reserved_for_reply = max_tokens as usize + 256 + reminder_tokens;
@@ -1590,21 +1701,72 @@ pub fn build_actor_prompt_for_turn(
 /// quando la risposta dell'AI Attore ha subito una deriva verso l'inglese: riduce la temperatura,
 /// azzera le penalità presence/frequency e aggiunge un vincolo esplicito sull'italiano in coda.
 pub fn build_italian_retry_prompt(base: &BuiltPrompt, speaker_name: &str) -> BuiltPrompt {
+    build_italian_retry_prompt_with_words(base, speaker_name, &[])
+}
+
+/// Costruisce un prompt di recupero quando la prima risposta dell'AI Attore è risultata vuota
+/// (es. budget token esaurito su un blocco di pensiero o arresto precoce del template).
+pub fn build_empty_response_retry_prompt(base: &BuiltPrompt, speaker_name: &str) -> BuiltPrompt {
+    let mut retry = base.clone();
+    retry.max_tokens = base.max_tokens.max(600);
+    retry.temperature = base.temperature.clamp(0.65, 0.85);
+    retry.presence_penalty = 0.0;
+    retry.frequency_penalty = 0.0;
+    let clean_name = if speaker_name.trim().is_empty() {
+        "il personaggio"
+    } else {
+        speaker_name.trim()
+    };
+    let nudge = format!(
+        "[Promemoria tecnico — NON è testo del personaggio: la risposta precedente è risultata vuota. \
+         Rispondi direttamente ora con la scena narrativa e il dialogo di {clean_name} in lingua italiana, \
+         senza blocchi di ragionamento interni e senza aprire con il nome.]"
+    );
+    if let Some(last_user) = retry.messages.iter_mut().rev().find(|m| m.role == "user") {
+        last_user.content.push_str("\n\n");
+        last_user.content.push_str(&nudge);
+    } else if let Some(sys) = retry.messages.first_mut() {
+        sys.content.push_str("\n\n");
+        sys.content.push_str(&nudge);
+    }
+    retry
+}
+
+/// Variante di `build_italian_retry_prompt` che segnala esplicitamente eventuali parole inglesi
+/// intruse rilevate nella prima bozza (es. `despite`, `however`) affinché il modello le sostituisca.
+pub fn build_italian_retry_prompt_with_words(
+    base: &BuiltPrompt,
+    speaker_name: &str,
+    intrusive_words: &[String],
+) -> BuiltPrompt {
     let mut retry = base.clone();
     retry.temperature = (base.temperature - 0.14).clamp(0.45, 0.72);
     retry.presence_penalty = 0.0;
     retry.frequency_penalty = 0.0;
-    retry.repeat_penalty = 1.03;
+    retry.repeat_penalty = 1.05;
 
     let clean_name = if speaker_name.trim().is_empty() {
         "il personaggio"
     } else {
         speaker_name.trim()
     };
+    let words_clause = if intrusive_words.is_empty() {
+        String::new()
+    } else {
+        let joined = intrusive_words
+            .iter()
+            .take(5)
+            .map(|w| format!("«{w}»"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            " In particolare sostituisci parole inglesi come {joined} con l'equivalente italiano naturale (es. «nonostante», «tuttavia», «improvvisamente»)."
+        )
+    };
     let correction_note = format!(
         "[CORREZIONE LINGUA OBBLIGATORIA — NON è testo del personaggio: la bozza precedente conteneva inglese. \
          Riscrivi la risposta di {clean_name} ESCLUSIVAMENTE e INTERAMENTE in lingua italiana curata e naturale, \
-         senza una sola frase in inglese e senza aprire il messaggio con il nome come prefisso o intestazione.]"
+         senza una sola parola o frase in inglese e senza aprire il messaggio con il nome come prefisso o intestazione.{words_clause}]"
     );
 
     if let Some(last_user) = retry.messages.iter_mut().rev().find(|m| m.role == "user") {
@@ -4354,6 +4516,38 @@ mod tests {
         assert!(detect_english_drift(
             "Clara is standing behind the closed door while he waits."
         ));
+        // Singolo connettivo/avverbio inglese intruso dentro prosa italiana (caso reale `despite`): DEVE scattare
+        assert!(detect_english_drift(
+            "*La sua voce era supplichevole ma manteneva una certa dignità despite le circostanze disperate.*"
+        ));
+        assert!(detect_english_drift(
+            "However, la porta rimase chiusa nonostante i colpi."
+        ));
+        assert_eq!(
+            find_intrusive_english_words(
+                "*Rhea annuì despite la situazione e sussurrò despite il freddo.*"
+            ),
+            vec!["despite".to_string()]
+        );
+        // Prestiti d'uso comune (`cottage`, `blog`, `internet`, `smartphone`, `trench`): NON devono dare falso positivo
+        assert!(!detect_english_drift(
+            "*Uscì dal cottage controllando il blog sullo smartphone connesso a internet.*"
+        ));
+        assert!(detect_english_drift(
+            "However, Elena non rispose."
+        ));
+        // Titolo opera in Title Case tra parole italiane: NON deve dare falso positivo
+        assert!(find_intrusive_english_words(
+            "*Canticchiava Without You guardando la pioggia cadere sui vetri.*"
+        ).is_empty());
+        // Rimozione eventuali blocchi thinking Gemma 4 e Qwen anche sull'Attore
+        assert_eq!(
+            clean_actor_output(
+                "<|channel>thought\nragionamento\n<channel|>*Rhea sorrise.* «Entra pure.»",
+                "Rhea"
+            ),
+            "*Rhea sorrise.* «Entra pure.»"
+        );
     }
 
     #[test]
@@ -4758,9 +4952,39 @@ pub fn normalize_italian_dialogue_quotes(text: &str) -> String {
     out_lines.join("\n")
 }
 
-/// Pulizia completa della risposta finale dell'AI Attore (prefisso `[Nome]:`, asterischi spaiati e virgolette caporali).
+fn strip_delimited_block(raw: &str, open_tag: &str, close_tag: &str) -> String {
+    if !raw.contains(open_tag) {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find(open_tag) {
+        out.push_str(&rest[..start]);
+        let after_start = &rest[start + open_tag.len()..];
+        if let Some(end) = after_start.find(close_tag) {
+            rest = &after_start[end + close_tag.len()..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Rimuove eventuali blocchi di ragionamento interno (`<think>...</think>` di Qwen
+/// o `<|channel>thought...<channel|>` di Gemma 4) prima di salvare o mostrare l'output.
+pub fn strip_think_tags(raw: &str) -> String {
+    let without_think = strip_delimited_block(raw, "<think>", "</think>");
+    let without_gemma_thought =
+        strip_delimited_block(&without_think, "<|channel>thought", "<channel|>");
+    without_gemma_thought.trim().to_string()
+}
+
+/// Pulizia completa della risposta finale dell'AI Attore (blocchi thinking, prefisso `[Nome]:`, asterischi spaiati e virgolette caporali).
 pub fn clean_actor_output(raw: &str, speaker_name: &str) -> String {
-    let without_prefix = strip_leading_speaker_prefix(raw, speaker_name);
+    let without_think = strip_think_tags(raw);
+    let without_prefix = strip_leading_speaker_prefix(&without_think, speaker_name);
     let without_orphans = clean_orphan_asterisks(&without_prefix);
     normalize_italian_dialogue_quotes(&without_orphans)
 }

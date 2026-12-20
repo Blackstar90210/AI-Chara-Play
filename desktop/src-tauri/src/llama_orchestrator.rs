@@ -265,6 +265,8 @@ pub struct LlamaServerCapabilities {
     pub supports_parallel: bool,
     pub supports_cache_ram: bool,
     pub supports_ctx_checkpoints: bool,
+    pub supports_jinja: bool,
+    pub supports_reasoning: bool,
 }
 
 impl LlamaServerCapabilities {
@@ -275,6 +277,8 @@ impl LlamaServerCapabilities {
             supports_parallel: true,
             supports_cache_ram: true,
             supports_ctx_checkpoints: true,
+            supports_jinja: true,
+            supports_reasoning: true,
         }
     }
 
@@ -285,6 +289,8 @@ impl LlamaServerCapabilities {
             supports_parallel: false,
             supports_cache_ram: false,
             supports_ctx_checkpoints: false,
+            supports_jinja: false,
+            supports_reasoning: false,
         }
     }
 
@@ -336,6 +342,8 @@ pub fn parse_llama_server_capabilities(help_text: &str) -> LlamaServerCapabiliti
         supports_parallel: help_contains_flag(help_text, "--parallel"),
         supports_cache_ram: help_contains_flag(help_text, "--cache-ram"),
         supports_ctx_checkpoints: help_contains_flag(help_text, "--ctx-checkpoints"),
+        supports_jinja: help_contains_flag(help_text, "--jinja"),
+        supports_reasoning: help_contains_flag(help_text, "--reasoning"),
     }
 }
 
@@ -434,6 +442,12 @@ pub fn build_llama_args_with_capabilities(
         args.extend(["--load-mode".to_string(), "none".to_string()]);
     } else if caps.supports_no_mmap {
         args.push("--no-mmap".to_string());
+    }
+    if caps.supports_jinja {
+        args.push("--jinja".to_string());
+    }
+    if caps.supports_reasoning {
+        args.extend(["--reasoning".to_string(), "off".to_string()]);
     }
     if role == "actor" {
         args.extend([
@@ -1896,22 +1910,7 @@ impl DualAIOrchestrator {
 }
 
 /// Rimuove eventuali blocchi `<think>...</think>` prodotti da modelli multimodali in modo lineare O(N).
-pub fn strip_think_tags(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(start) = rest.find("<think>") {
-        out.push_str(&rest[..start]);
-        let after_start = &rest[start + 7..];
-        if let Some(end) = after_start.find("</think>") {
-            rest = &after_start[end + 8..];
-        } else {
-            rest = "";
-            break;
-        }
-    }
-    out.push_str(rest);
-    out.trim().to_string()
-}
+pub use crate::prompt_builder::strip_think_tags;
 
 pub fn build_vision_appearance_messages(
     target_kind: &str,
@@ -2131,6 +2130,7 @@ where
         "repeat_last_n": built.repeat_last_n,
         "presence_penalty": built.presence_penalty,
         "frequency_penalty": built.frequency_penalty,
+        "chat_template_kwargs": { "enable_thinking": false },
         "stream": true,
     });
     if !built.stop_sequences.is_empty() {
@@ -2139,12 +2139,25 @@ where
         }
     }
 
-    let resp = http_client
+    let mut resp = http_client
         .post(url)
         .json(&payload)
         .send()
         .await
         .map_err(|e| format!("Errore connessione a llama-server Attore: {e}"))?;
+
+    // Fallback per build legacy di llama-server che rifiutano `chat_template_kwargs` con 400/422.
+    if resp.status().as_u16() == 400 || resp.status().as_u16() == 422 {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.remove("chat_template_kwargs");
+        }
+        resp = http_client
+            .post(url)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| format!("Errore connessione a llama-server Attore (fallback): {e}"))?;
+    }
 
     if !resp.status().is_success() {
         return Err(format!(
@@ -2436,6 +2449,8 @@ mod tests {
         assert!(actor_args
             .windows(2)
             .any(|w| w == ["--ctx-checkpoints", "4"]));
+        assert!(actor_args.iter().any(|a| a == "--jinja"));
+        assert!(actor_args.windows(2).any(|w| w == ["--reasoning", "off"]));
 
         let dir_args = build_llama_args(
             Path::new(r"C:\models\dir.gguf"),
@@ -2450,6 +2465,8 @@ mod tests {
         assert!(dir_args.windows(2).any(|w| w == ["--parallel", "1"]));
         assert!(dir_args.windows(2).any(|w| w == ["--load-mode", "none"]));
         assert!(!dir_args.iter().any(|a| a == "--no-mmap"));
+        assert!(dir_args.iter().any(|a| a == "--jinja"));
+        assert!(dir_args.windows(2).any(|w| w == ["--reasoning", "off"]));
         assert!(dir_args.windows(2).any(|w| w == ["--n-gpu-layers", "0"]));
         assert!(dir_args.windows(2).any(|w| w == ["--threads", "6"]));
         assert!(dir_args.windows(2).any(|w| w == ["--cache-ram", "0"]));
@@ -2465,7 +2482,9 @@ mod tests {
             -np, --parallel N            number of slots\n\
             -lm, --load-mode MODE        model loading mode (default: auto)\n\
             -cram, --cache-ram N         cache size in MiB\n\
-            -ctxcp, --ctx-checkpoints N  max checkpoints per slot\n";
+            -ctxcp, --ctx-checkpoints N  max checkpoints per slot\n\
+            --jinja                      use jinja template for chat\n\
+            -rea, --reasoning MODE       enable/disable reasoning (on/off/auto)\n";
         let modern_caps = parse_llama_server_capabilities(modern_help);
         assert_eq!(
             modern_caps,
@@ -2475,6 +2494,8 @@ mod tests {
                 supports_parallel: true,
                 supports_cache_ram: true,
                 supports_ctx_checkpoints: true,
+                supports_jinja: true,
+                supports_reasoning: true,
             }
         );
         assert_eq!(
@@ -2484,7 +2505,8 @@ mod tests {
 
         let legacy_help = "\
             --parallel-disabled          unrelated flag\n\
-            --no-mmap                    do not memory-map model\n";
+            --no-mmap                    do not memory-map model\n\
+            --reasoning-format FORMAT    only format flag\n";
         let legacy_caps = parse_llama_server_capabilities(legacy_help);
         assert_eq!(
             legacy_caps,
@@ -2494,6 +2516,8 @@ mod tests {
                 supports_parallel: false,
                 supports_cache_ram: false,
                 supports_ctx_checkpoints: false,
+                supports_jinja: false,
+                supports_reasoning: false,
             }
         );
         assert_eq!(
@@ -2519,6 +2543,8 @@ mod tests {
             supports_parallel: true,
             supports_cache_ram: false,
             supports_ctx_checkpoints: false,
+            supports_jinja: false,
+            supports_reasoning: false,
         };
         let legacy_args = build_llama_args_with_capabilities(
             Path::new(r"C:\models\dir.gguf"),
@@ -2534,6 +2560,8 @@ mod tests {
         assert!(!legacy_args.iter().any(|a| a == "--load-mode"));
         assert!(!legacy_args.iter().any(|a| a == "--cache-ram"));
         assert!(!legacy_args.iter().any(|a| a == "--ctx-checkpoints"));
+        assert!(!legacy_args.iter().any(|a| a == "--jinja"));
+        assert!(!legacy_args.iter().any(|a| a == "--reasoning"));
 
         let fallback_args = build_llama_args_with_capabilities(
             Path::new(r"C:\models\dir.gguf"),
@@ -2549,6 +2577,8 @@ mod tests {
         assert!(!fallback_args.iter().any(|a| a == "--parallel"));
         assert!(!fallback_args.iter().any(|a| a == "--cache-ram"));
         assert!(!fallback_args.iter().any(|a| a == "--ctx-checkpoints"));
+        assert!(!fallback_args.iter().any(|a| a == "--jinja"));
+        assert!(!fallback_args.iter().any(|a| a == "--reasoning"));
     }
 
     #[test]
@@ -2729,6 +2759,13 @@ mod tests {
             .expect("frequency_penalty sent");
         assert!((pres_sent - 0.22).abs() < 0.001);
         assert!((freq_sent - 0.12).abs() < 0.001);
+        assert_eq!(
+            req_json
+                .get("chat_template_kwargs")
+                .and_then(|v| v.get("enable_thinking"))
+                .and_then(|v| v.as_bool()),
+            Some(false)
+        );
 
         // Pre-set cancel flag -> stops immediately without yielding tokens
         let cancel_now = AtomicBool::new(true);

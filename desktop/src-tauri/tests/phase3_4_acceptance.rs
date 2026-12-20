@@ -64,7 +64,7 @@ fn acceptance_model_catalog_scan_import_activate_and_safe_delete() {
     let db = Arc::new(db_raw);
     let mgr = ModelManager::new(ws.paths.models_dir.clone(), Arc::clone(&db));
 
-    assert_eq!(RECOMMENDED_CATALOG.len(), 5);
+    assert_eq!(RECOMMENDED_CATALOG.len(), 6);
 
     // Put one catalog model inside models/
     let actor_path = ws
@@ -99,8 +99,8 @@ fn acceptance_model_catalog_scan_import_activate_and_safe_delete() {
         .expect("director exists");
 
     let view = mgr.get_catalog_view().expect("catalog view");
-    // 5 voci del catalogo + 1 modello esterno importato
-    assert_eq!(view.len(), 6);
+    // 6 voci del catalogo + 1 modello esterno importato
+    assert_eq!(view.len(), RECOMMENDED_CATALOG.len() + 1);
     let actor_view = view
         .iter()
         .find(|v| v.id == "cydonia-24b-v43-iq4xs")

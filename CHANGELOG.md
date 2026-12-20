@@ -2,6 +2,29 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.3.0-alpha.6] - 20.12.2026
+### Corretto (Fix risposte vuote su Gemma 4 12B / 26B-A4B e Qwen 3.5: `--jinja`, `--reasoning off` & recovery)
+- **Attivati automaticamente `--jinja` e `--reasoning off` per AI Attore e AI Regista (`desktop/src-tauri/src/llama_orchestrator.rs`):**
+  - `parse_llama_server_capabilities` ora rileva anche `--jinja` e `--reasoning` (token-boundary esatto: `--reasoning-format` non produce falsi positivi) con `minimal_fallback()` sicuro;
+  - `build_llama_args_with_capabilities` passa `--jinja` (necessario al template nativo Gemma 4 `<|turn>` / `<|channel>thought` e al parametro `chat_template_kwargs.enable_thinking = false` su Gemma 4 e Qwen 3.5) e `--reasoning off` quando supportati dal binario `llama-server` installato.
+- **Fallback HTTP 400/422 sull'AI Attore (`llama_orchestrator.rs`):** `stream_chat_completion_from_url` ora ritenta automaticamente senza `chat_template_kwargs` se un vecchio binario `llama-server` lo rifiuta.
+- **Protezione anti-fumetto vuoto (`prompt_builder.rs`, `chat_service.rs`, `app.js`):**
+  - Aggiunta `build_empty_response_retry_prompt` (`max_tokens >= 600`) con **1 tentativo di recupero trasparente** (`empty_retry`) quando la prima risposta risulta vuota senza errori HTTP;
+  - Se anche il secondo tentativo resta vuoto, viene emesso un errore esplicito `EMPTY_RESPONSE` in italiano invece di salvare silenziosamente un fumetto vuoto.
+- **Scope:** pre-release **solo Desktop Windows** (`AI-Chara-Play.exe`); app Companion Android invariata a `v2.3.0-alpha.2` (`versionCode = 20`).
+
+## [2.3.0-alpha.5] - 20.12.2026
+### Aggiunto & Migliorato (Gemma 4 26B-A4B Heretic in catalogo, Scudo Anti-Inglesismi Singoli & Thinking-Off Attore)
+- **Nuovo modello scaricabile in catalogo (`model_manager.rs`, `tauri-bridge.js`):** aggiunto **Gemma 4 26B-A4B Heretic — Prosa & Dialoghi MoE Uncensored (`i1-IQ4_XS`, 13,92 GB)** come opzione **AI Attore** da 16 GB VRAM: architettura Mixture-of-Experts (~26B totali, ~4B attivi per token), quantizzazione imatrix per italiano naturale, velocità elevata e zero rifiuti.
+- **Scudo Lingua Italiana anti-inglesismi singoli (`prompt_builder.rs`, `chat_service.rs`):**
+  - Introdotta `find_intrusive_english_words` per rilevare anche singoli connettivi, avverbi o verbi narrativi inglesi infiltrati in una frase italiana (es. `despite`, `however`, `although`, `suddenly`, `whispered`, ecc.), senza falsi positivi sui prestiti d'uso comune (`cottage`, `blog`, `internet`, `smartphone`) né sui titoli in Title Case;
+  - `detect_english_drift` ora scatta immediatamente anche su queste singole parole intruse, e il retry automatico (`build_italian_retry_prompt_with_words`) segnala esattamente i termini da sostituire in italiano naturale;
+  - Rafforzati i promemoria di sistema e di recenza in coda al turno utente contro gli inglesismi isolati.
+- **Spegnimento ragionamento interno anche per l'AI Attore (`llama_orchestrator.rs`, `prompt_builder.rs`):**
+  - Le richieste in streaming verso l'AI Attore ora includono `"chat_template_kwargs": { "enable_thinking": false }` (come già l'AI Regista), evitando che modelli «thinking» (Gemma 4, Qwen 3/3.5) consumino token o mostrino ragionamenti interni;
+  - `strip_think_tags` (esteso anche ai blocchi `<|channel>thought...<channel|>` di Gemma 4) viene applicato anche da `clean_actor_output`.
+- **Scope:** pre-release **solo Desktop Windows** (`AI-Chara-Play.exe`); app Companion Android invariata a `v2.3.0-alpha.2` (`versionCode = 20`).
+
 ## [2.3.0-alpha.4] - 20.12.2026
 ### Corretto (`--load-mode none` per build moderne di `llama-server` + verifica visiva in UI)
 - **Fix disattivazione `mmap` su `ggml-org/llama.cpp` recente (`desktop/src-tauri/src/llama_orchestrator.rs`):** nelle build recenti di `llama-server`, il vecchio flag `--no-mmap` è stato rimosso e sostituito da **`--load-mode none`** (`-lm none`). Nella `alpha.3` il rilevamento automatico cercava solo `--no-mmap`, quindi disattivava silenziosamente il flag lasciando `mmap` attivo su Windows (`28,4 GB / 92%`).

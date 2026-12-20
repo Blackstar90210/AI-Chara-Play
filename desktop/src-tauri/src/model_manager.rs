@@ -34,7 +34,7 @@ pub struct CatalogModelSpec {
     pub description: &'static str,
 }
 
-pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 5] = [
+pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 6] = [
     CatalogModelSpec {
         id: "cydonia-24b-v43-iq4xs",
         role: "actor",
@@ -60,6 +60,19 @@ pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 5] = [
         mmproj_filename: None,
         mmproj_download_url: None,
         description: "Gemma 4 12B senza rifiuti (metodo Heretic): pensato per dialoghi e scene intimiste in italiano, ampio margine nei 16 GB VRAM. Richiede un motore llama.cpp recente (scaricato in automatico).",
+    },
+    CatalogModelSpec {
+        id: "gemma4-26b-a4b-heretic-i1-iq4xs",
+        role: "actor",
+        name: "Gemma 4 26B-A4B Heretic — Prosa & Dialoghi MoE Uncensored (i1-IQ4_XS)",
+        badge: "Nuovo · MoE 16 GB",
+        size_gb: 13.92,
+        mem_estimated_mb: 15400,
+        filename: "gemma-4-26B-A4B-it-heretic.i1-IQ4_XS.gguf",
+        download_url: "https://huggingface.co/mradermacher/gemma-4-26B-A4B-it-heretic-i1-GGUF/resolve/main/gemma-4-26B-A4B-it-heretic.i1-IQ4_XS.gguf",
+        mmproj_filename: None,
+        mmproj_download_url: None,
+        description: "Gemma 4 26B Mixture-of-Experts senza rifiuti (metodo Heretic, ~4B attivi per token, quantizzazione imatrix i1-IQ4_XS): veloce, italiano naturale e alta coerenza nei 16 GB VRAM. Richiede un motore llama.cpp recente.",
     },
     CatalogModelSpec {
         id: "qwen35-9b-abliterated-regista-q4km",
@@ -1225,22 +1238,23 @@ mod tests {
     }
 
     #[test]
-    fn catalog_matches_expected_five_models_with_director_and_vision() {
-        assert_eq!(RECOMMENDED_CATALOG.len(), 5);
+    fn catalog_matches_expected_six_models_with_director_and_vision() {
+        assert_eq!(RECOMMENDED_CATALOG.len(), 6);
         let ids: Vec<&str> = RECOMMENDED_CATALOG.iter().map(|m| m.id).collect();
         assert_eq!(
             ids,
             vec![
                 "cydonia-24b-v43-iq4xs",
                 "gemma4-12b-heretic-q5km",
+                "gemma4-26b-a4b-heretic-i1-iq4xs",
                 "qwen35-9b-abliterated-regista-q4km",
                 "qwen35-4b-abliterated-regista-q4km",
                 "qwen3-vl-8b-abliterated-vision-q4km",
             ]
         );
         let roles: Vec<&str> = RECOMMENDED_CATALOG.iter().map(|m| m.role).collect();
-        assert_eq!(roles, vec!["actor", "actor", "director", "director", "vision"]);
-        assert!(RECOMMENDED_CATALOG[4].mmproj_filename.is_some());
+        assert_eq!(roles, vec!["actor", "actor", "actor", "director", "director", "vision"]);
+        assert!(RECOMMENDED_CATALOG[5].mmproj_filename.is_some());
         let mut unique_ids: HashSet<&str> = HashSet::new();
         let mut unique_files: HashSet<&str> = HashSet::new();
         for spec in &RECOMMENDED_CATALOG {
@@ -1291,8 +1305,8 @@ mod tests {
         db.set_active_model("cydonia-24b-v43-iq4xs", "actor")
             .unwrap();
         let view = mgr.get_catalog_view().unwrap();
-        // 5 catalog entries + 1 local custom entry
-        assert_eq!(view.len(), 6);
+        // 6 catalog entries + 1 local custom entry
+        assert_eq!(view.len(), RECOMMENDED_CATALOG.len() + 1);
 
         let actor = view
             .iter()
@@ -1334,7 +1348,7 @@ mod tests {
             .unwrap();
 
         let view = mgr.get_catalog_view().unwrap();
-        assert_eq!(view.len(), 6);
+        assert_eq!(view.len(), RECOMMENDED_CATALOG.len() + 1);
         let old = view
             .iter()
             .find(|v| v.id == "nemomix-unleashed-12b-q5km")

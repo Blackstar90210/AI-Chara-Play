@@ -103,17 +103,33 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.3.0-alpha.4",
+        current_version: "2.3.0-alpha.6",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.3.0-alpha.4",
+        latest_version: "2.3.0-alpha.6",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         local_history: [
+          {
+            version: "2.3.0-alpha.6",
+            name: "v2.3.0-alpha.6 — Fix risposte vuote Gemma 4 (--jinja, --reasoning off & recovery)",
+            published_at: "20.12.2026",
+            highlights: [
+              "Attivati automaticamente --jinja e --reasoning off sui motori AI Attore e Regista (rilevati da --help), fallback HTTP 400/422 su chat_template_kwargs e retry + errore esplicito in caso di risposta vuota."
+            ]
+          },
+          {
+            version: "2.3.0-alpha.5",
+            name: "v2.3.0-alpha.5 — Gemma 4 26B-A4B Heretic & Scudo Anti-Inglesismi Singoli",
+            published_at: "20.12.2026",
+            highlights: [
+              "Aggiunto in catalogo Gemma 4 26B-A4B Heretic (i1-IQ4_XS, 13,92 GB), rafforzato lo Scudo Lingua Italiana contro singoli connettivi/avverbi inglesi intrusi (es. despite) e disattivato enable_thinking anche per l'AI Attore."
+            ]
+          },
           {
             version: "2.3.0-alpha.4",
             name: "v2.3.0-alpha.4 — Fix --load-mode none per llama.cpp recente",
@@ -430,6 +446,22 @@
           active_roles: [],
           is_custom: false,
           filename: "gemma-4-12b-heretic-Q5_K_M.gguf",
+          download_progress: 0,
+          job_id: null
+        },
+        {
+          id: "gemma4-26b-a4b-heretic-i1-iq4xs",
+          name: "Gemma 4 26B-A4B Heretic — Prosa & Dialoghi MoE Uncensored (i1-IQ4_XS)",
+          role: "actor",
+          recommended: false,
+          badge: "Nuovo · MoE 16 GB",
+          size_gb: 13.92,
+          mem_estimated_mb: 15400,
+          description: "Gemma 4 26B Mixture-of-Experts senza rifiuti (metodo Heretic, ~4B attivi per token, quantizzazione imatrix i1-IQ4_XS): veloce, italiano naturale e alta coerenza nei 16 GB VRAM. Richiede un motore llama.cpp recente.",
+          status: "not_downloaded",
+          active_roles: [],
+          is_custom: false,
+          filename: "gemma-4-26B-A4B-it-heretic.i1-IQ4_XS.gguf",
           download_progress: 0,
           job_id: null
         },
@@ -958,7 +990,7 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.3.0-alpha.4",
+      version: "2.3.0-alpha.6",
       phase: "Fase 6 — Vision Locale in VRAM + LAN QR+PIN & Companion Android 15",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",

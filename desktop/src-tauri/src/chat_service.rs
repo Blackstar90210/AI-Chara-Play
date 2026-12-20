@@ -411,9 +411,11 @@ async fn stream_actor_response_and_emit(
         events.emit_chat(ev);
     }
 
+    let mut had_stream_error = false;
     let mut full_text = match stream_res {
         Ok(txt) => prompt_builder::clean_actor_output(&txt, speaker_name),
         Err(err) => {
+            had_stream_error = true;
             let mut err_ev = make_chat_event(story_id, "error");
             err_ev.message_id = Some(msg_id.to_string());
             err_ev.code = Some("STREAM_ERROR".to_string());
@@ -423,12 +425,79 @@ async fn stream_actor_response_and_emit(
         }
     };
 
+    // Rete di sicurezza per risposte vuote (es. modello thinking che esaurisce il budget sul ragionamento
+    // interno o template non allineato): esegue 1 retry trasparente prima di mostrare un errore chiaro.
+    if !cancel_flag.load(Ordering::SeqCst)
+        && !had_stream_error
+        && full_text.trim().is_empty()
+    {
+        let mut retry_status = make_chat_event(story_id, "director_status");
+        retry_status.status = Some("empty_retry".to_string());
+        events.emit_chat(retry_status);
+
+        let mut reset_ev = make_chat_event(story_id, "token");
+        reset_ev.message_id = Some(msg_id.to_string());
+        reset_ev.full_text = Some(String::new());
+        events.emit_chat(reset_ev);
+
+        let retry_built = prompt_builder::build_empty_response_retry_prompt(built, speaker_name);
+        let mut retry_prefix_filter = prompt_builder::SpeakerPrefixStreamFilter::new(speaker_name);
+        let retry_res = orch
+            .stream_actor_completion_with_flag(&retry_built, cancel_flag, |delta| {
+                if let Some(clean_delta) = retry_prefix_filter.push(delta) {
+                    let mut ev = make_chat_event(story_id, "token");
+                    ev.message_id = Some(msg_id.to_string());
+                    ev.delta = Some(clean_delta);
+                    events.emit_chat(ev);
+                }
+            })
+            .await;
+
+        if let Some(trailing) = retry_prefix_filter.finish() {
+            let mut ev = make_chat_event(story_id, "token");
+            ev.message_id = Some(msg_id.to_string());
+            ev.delta = Some(trailing);
+            events.emit_chat(ev);
+        }
+
+        match retry_res {
+            Ok(retry_txt) => {
+                let retry_clean = prompt_builder::clean_actor_output(&retry_txt, speaker_name);
+                if !retry_clean.trim().is_empty() {
+                    full_text = retry_clean;
+                }
+            }
+            Err(err) => {
+                had_stream_error = true;
+                let mut err_ev = make_chat_event(story_id, "error");
+                err_ev.message_id = Some(msg_id.to_string());
+                err_ev.code = Some("STREAM_ERROR".to_string());
+                err_ev.message = Some(err);
+                events.emit_chat(err_ev);
+            }
+        }
+
+        if !cancel_flag.load(Ordering::SeqCst)
+            && !had_stream_error
+            && full_text.trim().is_empty()
+        {
+            let mut err_ev = make_chat_event(story_id, "error");
+            err_ev.message_id = Some(msg_id.to_string());
+            err_ev.code = Some("EMPTY_RESPONSE".to_string());
+            err_ev.message = Some(
+                "L'AI Attore non ha prodotto testo visibile (possibile ragionamento interno o template incompatibile). Aggiorna il motore llama-server in Modelli AI e riprova.".to_string(),
+            );
+            events.emit_chat(err_ev);
+        }
+    }
+
     // Rete di sicurezza Scudo Lingua Italiana: se la risposta dell'AI Attore ha subito una deriva
     // verso l'inglese (non interrotta dall'utente), esegue 1 solo retry trasparente con vincolo rinforzato.
     if !cancel_flag.load(Ordering::SeqCst)
         && !full_text.trim().is_empty()
         && prompt_builder::detect_english_drift(&full_text)
     {
+        let intrusive_words = prompt_builder::find_intrusive_english_words(&full_text);
         let mut retry_status = make_chat_event(story_id, "director_status");
         retry_status.status = Some("language_retry".to_string());
         events.emit_chat(retry_status);
@@ -439,7 +508,11 @@ async fn stream_actor_response_and_emit(
         reset_ev.full_text = Some(String::new());
         events.emit_chat(reset_ev);
 
-        let retry_built = prompt_builder::build_italian_retry_prompt(built, speaker_name);
+        let retry_built = prompt_builder::build_italian_retry_prompt_with_words(
+            built,
+            speaker_name,
+            &intrusive_words,
+        );
         let mut retry_prefix_filter = prompt_builder::SpeakerPrefixStreamFilter::new(speaker_name);
         let retry_res = orch
             .stream_actor_completion_with_flag(&retry_built, cancel_flag, |delta| {
