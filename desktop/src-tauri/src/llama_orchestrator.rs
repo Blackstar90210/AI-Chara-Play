@@ -260,6 +260,7 @@ pub fn compute_director_cpu_threads() -> usize {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LlamaServerCapabilities {
+    pub supports_load_mode: bool,
     pub supports_no_mmap: bool,
     pub supports_parallel: bool,
     pub supports_cache_ram: bool,
@@ -269,7 +270,8 @@ pub struct LlamaServerCapabilities {
 impl LlamaServerCapabilities {
     pub const fn full_default() -> Self {
         Self {
-            supports_no_mmap: true,
+            supports_load_mode: true,
+            supports_no_mmap: false,
             supports_parallel: true,
             supports_cache_ram: true,
             supports_ctx_checkpoints: true,
@@ -278,10 +280,21 @@ impl LlamaServerCapabilities {
 
     pub const fn minimal_fallback() -> Self {
         Self {
-            supports_no_mmap: true,
-            supports_parallel: true,
+            supports_load_mode: false,
+            supports_no_mmap: false,
+            supports_parallel: false,
             supports_cache_ram: false,
             supports_ctx_checkpoints: false,
+        }
+    }
+
+    pub fn ready_status_message(&self) -> String {
+        if self.supports_load_mode {
+            "Pronto · RAM ottimizzata (load-mode none)".to_string()
+        } else if self.supports_no_mmap {
+            "Pronto · RAM ottimizzata (no-mmap)".to_string()
+        } else {
+            "Pronto · RAM standard (mmap)".to_string()
         }
     }
 }
@@ -312,11 +325,13 @@ fn help_contains_flag(help_text: &str, flag: &str) -> bool {
 }
 
 /// Rileva i flag di risparmio RAM realmente supportati dal binario `llama-server` installato.
+/// Supporta sia le build recenti (`--load-mode none`) sia quelle legacy (`--no-mmap`).
 pub fn parse_llama_server_capabilities(help_text: &str) -> LlamaServerCapabilities {
     if help_text.trim().is_empty() {
         return LlamaServerCapabilities::minimal_fallback();
     }
     LlamaServerCapabilities {
+        supports_load_mode: help_contains_flag(help_text, "--load-mode"),
         supports_no_mmap: help_contains_flag(help_text, "--no-mmap"),
         supports_parallel: help_contains_flag(help_text, "--parallel"),
         supports_cache_ram: help_contains_flag(help_text, "--cache-ram"),
@@ -324,8 +339,8 @@ pub fn parse_llama_server_capabilities(help_text: &str) -> LlamaServerCapabiliti
     }
 }
 
-/// Interroga `llama-server --help` con timeout breve (5s) e output limitato (anti-deadlock)
-/// per evitare `unknown argument` su binari meno recenti in `runtime/`.
+/// Interroga `llama-server --help` con timeout breve (15s) e output limitato (anti-deadlock)
+/// per evitare `unknown argument` sia su build moderne (`--load-mode`) sia legacy (`--no-mmap`).
 pub fn probe_llama_server_capabilities(binary: &Path) -> LlamaServerCapabilities {
     use std::io::Read;
 
@@ -355,7 +370,8 @@ pub fn probe_llama_server_capabilities(binary: &Path) -> LlamaServerCapabilities
         })
     });
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut timed_out = false;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
@@ -363,6 +379,7 @@ pub fn probe_llama_server_capabilities(binary: &Path) -> LlamaServerCapabilities
                 std::thread::sleep(Duration::from_millis(25));
             }
             _ => {
+                timed_out = true;
                 let _ = child.kill();
                 let _ = child.wait();
                 break;
@@ -382,12 +399,15 @@ pub fn probe_llama_server_capabilities(binary: &Path) -> LlamaServerCapabilities
             combined.push_str(&String::from_utf8_lossy(&bytes));
         }
     }
+    if timed_out {
+        return LlamaServerCapabilities::minimal_fallback();
+    }
     parse_llama_server_capabilities(&combined)
 }
 
 /// Costruisce gli argomenti CLI di `llama-server.exe` garantendo la separazione VRAM (Attore)
-/// vs RAM (Regista) e limitando il consumo di RAM su Windows (`--no-mmap`, `--parallel 1`,
-/// `--cache-ram`, `--ctx-checkpoints`) in base ai flag supportati dal binario.
+/// vs RAM (Regista) e limitando il consumo di RAM su Windows (`--load-mode none` o legacy
+/// `--no-mmap`, `--parallel 1`, `--cache-ram`, `--ctx-checkpoints`) in base al binario installato.
 pub fn build_llama_args_with_capabilities(
     model_path: &Path,
     role: &str,
@@ -410,7 +430,9 @@ pub fn build_llama_args_with_capabilities(
     if caps.supports_parallel {
         args.extend(["--parallel".to_string(), "1".to_string()]);
     }
-    if caps.supports_no_mmap {
+    if caps.supports_load_mode {
+        args.extend(["--load-mode".to_string(), "none".to_string()]);
+    } else if caps.supports_no_mmap {
         args.push("--no-mmap".to_string());
     }
     if role == "actor" {
@@ -1032,7 +1054,7 @@ impl DualAIOrchestrator {
                 &mut pair.director
             };
             inst.status = "ready".to_string();
-            inst.status_message = "Pronto".to_string();
+            inst.status_message = caps.ready_status_message();
             Ok(inst.snapshot())
         } else {
             self.stop_role(role);
@@ -2402,7 +2424,8 @@ mod tests {
         assert!(actor_args.windows(2).any(|w| w == ["--port", "8771"]));
         assert!(actor_args.windows(2).any(|w| w == ["--ctx-size", "8192"]));
         assert!(actor_args.windows(2).any(|w| w == ["--parallel", "1"]));
-        assert!(actor_args.iter().any(|a| a == "--no-mmap"));
+        assert!(actor_args.windows(2).any(|w| w == ["--load-mode", "none"]));
+        assert!(!actor_args.iter().any(|a| a == "--no-mmap"));
         assert!(actor_args
             .windows(2)
             .any(|w| w == ["--n-gpu-layers", "999"]));
@@ -2425,7 +2448,8 @@ mod tests {
         assert!(dir_args.windows(2).any(|w| w == ["--port", "8772"]));
         assert!(dir_args.windows(2).any(|w| w == ["--ctx-size", "4096"]));
         assert!(dir_args.windows(2).any(|w| w == ["--parallel", "1"]));
-        assert!(dir_args.iter().any(|a| a == "--no-mmap"));
+        assert!(dir_args.windows(2).any(|w| w == ["--load-mode", "none"]));
+        assert!(!dir_args.iter().any(|a| a == "--no-mmap"));
         assert!(dir_args.windows(2).any(|w| w == ["--n-gpu-layers", "0"]));
         assert!(dir_args.windows(2).any(|w| w == ["--threads", "6"]));
         assert!(dir_args.windows(2).any(|w| w == ["--cache-ram", "0"]));
@@ -2439,47 +2463,64 @@ mod tests {
         let modern_help = "\
             usage: llama-server [options]\n\
             -np, --parallel N            number of slots\n\
-                 --no-mmap               do not memory-map model\n\
+            -lm, --load-mode MODE        model loading mode (default: auto)\n\
             -cram, --cache-ram N         cache size in MiB\n\
             -ctxcp, --ctx-checkpoints N  max checkpoints per slot\n";
+        let modern_caps = parse_llama_server_capabilities(modern_help);
         assert_eq!(
-            parse_llama_server_capabilities(modern_help),
+            modern_caps,
             LlamaServerCapabilities {
-                supports_no_mmap: true,
+                supports_load_mode: true,
+                supports_no_mmap: false,
                 supports_parallel: true,
                 supports_cache_ram: true,
                 supports_ctx_checkpoints: true,
             }
         );
+        assert_eq!(
+            modern_caps.ready_status_message(),
+            "Pronto · RAM ottimizzata (load-mode none)"
+        );
 
         let legacy_help = "\
             --parallel-disabled          unrelated flag\n\
             --no-mmap                    do not memory-map model\n";
+        let legacy_caps = parse_llama_server_capabilities(legacy_help);
         assert_eq!(
-            parse_llama_server_capabilities(legacy_help),
+            legacy_caps,
             LlamaServerCapabilities {
+                supports_load_mode: false,
                 supports_no_mmap: true,
                 supports_parallel: false,
                 supports_cache_ram: false,
                 supports_ctx_checkpoints: false,
             }
         );
+        assert_eq!(
+            legacy_caps.ready_status_message(),
+            "Pronto · RAM ottimizzata (no-mmap)"
+        );
 
         assert_eq!(
             parse_llama_server_capabilities(""),
             LlamaServerCapabilities::minimal_fallback()
+        );
+        assert_eq!(
+            LlamaServerCapabilities::minimal_fallback().ready_status_message(),
+            "Pronto · RAM standard (mmap)"
         );
     }
 
     #[test]
     fn build_llama_args_with_capabilities_omits_unsupported_flags() {
         let legacy_caps = LlamaServerCapabilities {
-            supports_no_mmap: false,
+            supports_load_mode: false,
+            supports_no_mmap: true,
             supports_parallel: true,
             supports_cache_ram: false,
             supports_ctx_checkpoints: false,
         };
-        let args = build_llama_args_with_capabilities(
+        let legacy_args = build_llama_args_with_capabilities(
             Path::new(r"C:\models\dir.gguf"),
             "director",
             DIRECTOR_HOST,
@@ -2488,10 +2529,26 @@ mod tests {
             6,
             &legacy_caps,
         );
-        assert!(args.windows(2).any(|w| w == ["--parallel", "1"]));
-        assert!(!args.iter().any(|a| a == "--no-mmap"));
-        assert!(!args.iter().any(|a| a == "--cache-ram"));
-        assert!(!args.iter().any(|a| a == "--ctx-checkpoints"));
+        assert!(legacy_args.windows(2).any(|w| w == ["--parallel", "1"]));
+        assert!(legacy_args.iter().any(|a| a == "--no-mmap"));
+        assert!(!legacy_args.iter().any(|a| a == "--load-mode"));
+        assert!(!legacy_args.iter().any(|a| a == "--cache-ram"));
+        assert!(!legacy_args.iter().any(|a| a == "--ctx-checkpoints"));
+
+        let fallback_args = build_llama_args_with_capabilities(
+            Path::new(r"C:\models\dir.gguf"),
+            "director",
+            DIRECTOR_HOST,
+            DIRECTOR_PORT,
+            DIRECTOR_CONTEXT_TOKENS,
+            6,
+            &LlamaServerCapabilities::minimal_fallback(),
+        );
+        assert!(!fallback_args.iter().any(|a| a == "--load-mode"));
+        assert!(!fallback_args.iter().any(|a| a == "--no-mmap"));
+        assert!(!fallback_args.iter().any(|a| a == "--parallel"));
+        assert!(!fallback_args.iter().any(|a| a == "--cache-ram"));
+        assert!(!fallback_args.iter().any(|a| a == "--ctx-checkpoints"));
     }
 
     #[test]

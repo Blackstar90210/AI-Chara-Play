@@ -2,6 +2,14 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.3.0-alpha.4] - 20.12.2026
+### Corretto (`--load-mode none` per build moderne di `llama-server` + verifica visiva in UI)
+- **Fix disattivazione `mmap` su `ggml-org/llama.cpp` recente (`desktop/src-tauri/src/llama_orchestrator.rs`):** nelle build recenti di `llama-server`, il vecchio flag `--no-mmap` è stato rimosso e sostituito da **`--load-mode none`** (`-lm none`). Nella `alpha.3` il rilevamento automatico cercava solo `--no-mmap`, quindi disattivava silenziosamente il flag lasciando `mmap` attivo su Windows (`28,4 GB / 92%`).
+  - `parse_llama_server_capabilities` e `build_llama_args_with_capabilities` ora rilevano e usano **`--load-mode none`** sulle build moderne, mantenendo **`--no-mmap`** come fallback automatico per build meno recenti;
+  - `probe_llama_server_capabilities`: timeout esteso a **`15s`** e fallback sicuro (nessun flag opzionale indovinato) in caso di errore o timeout, evitando il parsing di output `--help` troncati;
+  - Mostrata nella colonna destra (sotto Attore e Regista quando pronti) la modalità RAM realmente attiva (`RAM ottimizzata (load-mode none)` / `RAM ottimizzata (no-mmap)` / `RAM standard (mmap)`).
+- **Scope:** pre-release **solo Desktop Windows** (`AI-Chara-Play.exe`); app Companion Android invariata a `v2.3.0-alpha.2` (`versionCode = 20`).
+
 ## [2.3.0-alpha.3] - 20.12.2026
 ### Corretto / Ottimizzato (Riduzione drastica utilizzo RAM su Windows per AI Attore e AI Regista)
 - **Ottimizzazione avvio `llama-server.exe` (`desktop/src-tauri/src/llama_orchestrator.rs`):** sulla base della diagnosi reale su Windows 11 (32 GB RAM + RTX 4070 Ti Super: `27,7 GB / 90%` in uso e `36,6 GB` vincolata a riposo con entrambi i motori attivi, di cui `12,0 GB` trattenuti dall'Attore e `7,9 GB` dalla Regista a causa di `mmap` e cache default), introdotti:

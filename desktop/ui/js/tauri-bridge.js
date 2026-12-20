@@ -103,17 +103,25 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.3.0-alpha.3",
+        current_version: "2.3.0-alpha.4",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.3.0-alpha.3",
+        latest_version: "2.3.0-alpha.4",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         local_history: [
+          {
+            version: "2.3.0-alpha.4",
+            name: "v2.3.0-alpha.4 — Fix --load-mode none per llama.cpp recente",
+            published_at: "20.12.2026",
+            highlights: [
+              "Nelle build recenti di llama-server --no-mmap è stato rimosso e sostituito da --load-mode none: la app ora rileva automaticamente --load-mode none (con fallback legacy --no-mmap), mostra la modalità RAM attiva nella colonna destra e gestisce i timeout del controllo --help."
+            ]
+          },
           {
             version: "2.3.0-alpha.3",
             name: "v2.3.0-alpha.3 — Ottimizzazione RAM motori AI (Attore & Regista)",
@@ -950,7 +958,7 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.3.0-alpha.3",
+      version: "2.3.0-alpha.4",
       phase: "Fase 6 — Vision Locale in VRAM + LAN QR+PIN & Companion Android 15",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",
