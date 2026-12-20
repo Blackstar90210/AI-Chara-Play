@@ -1101,7 +1101,7 @@
   function renderAppAndMigrationInfo() {
     var info = state.appInfo || {};
     var mig = state.migration || info.migration || {};
-    var version = info.version ? String(info.version) : "2.3.0-alpha.1";
+    var version = info.version ? String(info.version) : "2.3.0-alpha.3";
     var versionLabel = version.charAt(0) === "v" ? version : "v" + version;
     var isNative = Boolean(!info._is_fallback && api() && api().isTauriRuntime());
 
@@ -6216,7 +6216,7 @@
     clearNode(body);
 
     var uState = state.updateState;
-    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.3.0-alpha.1");
+    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.3.0-alpha.3");
     var upd = uState.updatesInfo || {
       app_name: "AI Chara-Play",
       current_version: currentVer,

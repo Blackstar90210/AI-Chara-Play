@@ -22,8 +22,11 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -65,6 +68,7 @@ fun StoriesScreen(
     onOpenStory: (String) -> Unit,
     onCreateStory: (title: String, characterIds: List<String>, personaId: String?, scenarioId: String?) -> Unit,
     onDeleteStory: (String) -> Unit,
+    onOpenUpdates: () -> Unit = {},
     onDisconnect: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -141,6 +145,20 @@ fun StoriesScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = onOpenUpdates) {
+                            BadgedBox(
+                                badge = {
+                                    if (state.appUpdate.updateAvailable) {
+                                        Badge()
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = "Controlla aggiornamenti su GitHub"
+                                )
+                            }
+                        }
                         IconButton(onClick = onDisconnect) {
                             Icon(
                                 imageVector = Icons.Rounded.LinkOff,

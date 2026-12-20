@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Esposizione limitata alla sola cartella cache dedicata agli aggiornamenti APK verificati -->
+    <cache-path
+        name="apk_updates"
+        path="updates/" />
+</paths>

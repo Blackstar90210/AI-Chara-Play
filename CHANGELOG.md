@@ -2,6 +2,26 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.3.0-alpha.3] - 20.12.2026
+### Corretto / Ottimizzato (Riduzione drastica utilizzo RAM su Windows per AI Attore e AI Regista)
+- **Ottimizzazione avvio `llama-server.exe` (`desktop/src-tauri/src/llama_orchestrator.rs`):** sulla base della diagnosi reale su Windows 11 (32 GB RAM + RTX 4070 Ti Super: `27,7 GB / 90%` in uso e `36,6 GB` vincolata a riposo con entrambi i motori attivi, di cui `12,0 GB` trattenuti dall'Attore e `7,9 GB` dalla Regista a causa di `mmap` e cache default), introdotti:
+  - **`--no-mmap`** su Attore e Regista per evitare che Windows trattenga in RAM «In uso» i file `.gguf` mappati (`+11,5 GB` sull'Attore in VRAM e `+4,6 GB` extra sulla Regista);
+  - **`--parallel 1`** su entrambi i ruoli (utente singolo: full context garantito e zero slot extra sprecati);
+  - **`--cache-ram 512`** sull'Attore e **`--cache-ram 0`** sulla Regista (al posto del default `8192 MiB` per ciascun processo);
+  - **`--ctx-checkpoints 4`** sull'Attore e **`--ctx-checkpoints 2`** sulla Regista (al posto del default `32`, critico sui modelli ibridi **Qwen 3.5**);
+  - **Rilevamento automatico compatibilità flag (`probe_llama_server_capabilities`):** interroga `llama-server --help` con timeout `5s` e lettura pipe limitata anti-deadlock prima dell'avvio, così eventuali binari meno recenti in `runtime/` non falliscono per argomenti sconosciuti;
+  - **Timeout avvio Attore `90s`** (al posto di `45s`) per assorbire il caricamento sequenziale `--no-mmap` di modelli da ~13 GB anche su SSD SATA (Regista invariata a `45s`).
+- **Scope:** pre-release **solo Desktop Windows** (`AI-Chara-Play.exe`); app Companion Android invariata a `v2.3.0-alpha.2` (`versionCode = 20`).
+
+## [2.3.0-alpha.2] - 20.12.2026
+### Aggiunto (Aggiornamento diretto da GitHub Releases sull'app Android 15+)
+- **Aggiornamenti integrati da GitHub su Android (`updater/GitHubUpdatePolicy.kt`, `GitHubUpdaterClient.kt`, `ApkInstallerHelper.kt`, `ui/updates/UpdatesDialog.kt`):**
+  - Nuovo pulsante **Aggiornamenti** (con pallino di notifica) nella barra superiore sia della schermata **Collegamento / PC già abbinato** (funziona anche a PC spento) sia dell'**Archivio Storie**;
+  - Client HTTPS dedicato e completamente separato da `LanApiClient` (la chat con il PC resta blindata sulla sola rete Wi-Fi locale RFC 1918 / ULA): contatta GitHub solo su azione esplicita dell'utente e valida manualmente **ogni singolo redirect** contro la allowlist HTTPS ufficiale (`api.github.com`, `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `github-releases.githubusercontent.com`), rafforzata anche in `network_security_config.xml`;
+  - Confronto **SemVer** completo (incluse pre-release `alpha`/`rc` con interruttore dedicato), download streaming con progresso (`%`, MB, velocità, ETA) e annullamento, **verifica obbligatoria `SHA-256`** (file `.sha256` e/o `digest` GitHub, con eliminazione immediata del file in caso di mancata corrispondenza);
+  - Validazione `packageName` tramite `PackageManager`, condivisione protetta con `FileProvider` (`cache-path: updates/`), e gestione guidata del permesso Android 15 *«Installa app sconosciute»* (`REQUEST_INSTALL_PACKAGES`) con aggiornamento automatico dello stato al rientro nell'app.
+- **Allineamento versioni PC + Android:** portate entrambe le applicazioni alla pre-release **`v2.3.0-alpha.2`** (`versionCode = 20` su Android).
+
 ## [2.3.0-alpha.1] - 20.12.2026
 ### Aggiunto (Scudo Lingua Italiana, Anti-Prefisso Nome, Auto-Lorebook & Rigenera Memoria)
 - **Scudo Lingua Italiana multilivello (`prompt_builder.rs`, `llama_orchestrator.rs`, `chat_service.rs`):** contrasta la deriva verso l'inglese nelle storie molto lunghe (130+ turni con Cydonia 24B v4.3 + Qwen 3.5 9B):

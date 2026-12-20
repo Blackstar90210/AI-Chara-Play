@@ -32,11 +32,15 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -81,6 +85,7 @@ fun PairingScreen(
     onPair: () -> Unit,
     onReconnectSaved: () -> Unit = {},
     onForgetSaved: () -> Unit = {},
+    onOpenUpdates: () -> Unit = {},
     onUseEmulatorPreset: () -> Unit
 ) {
     var showScanner by remember { mutableStateOf(false) }
@@ -103,7 +108,10 @@ fun PairingScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.navigationBars,
         topBar = {
-            SalottoPairingTopBar()
+            SalottoPairingTopBar(
+                updateAvailable = state.appUpdate.updateAvailable,
+                onOpenUpdates = onOpenUpdates
+            )
         }
     ) { innerPadding ->
         Column(
@@ -430,7 +438,10 @@ fun PairingScreen(
 }
 
 @Composable
-private fun SalottoPairingTopBar() {
+private fun SalottoPairingTopBar(
+    updateAvailable: Boolean,
+    onOpenUpdates: () -> Unit
+) {
     Surface(
         color = MaterialTheme.colorScheme.surface
     ) {
@@ -480,6 +491,21 @@ private fun SalottoPairingTopBar() {
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                IconButton(onClick = onOpenUpdates) {
+                    BadgedBox(
+                        badge = {
+                            if (updateAvailable) {
+                                Badge()
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = "Controlla aggiornamenti su GitHub"
+                        )
+                    }
                 }
             }
             HorizontalDivider(thickness = 1.dp, color = salottoBorderSubtle())

@@ -103,17 +103,33 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.3.0-alpha.1",
+        current_version: "2.3.0-alpha.3",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.3.0-alpha.1",
+        latest_version: "2.3.0-alpha.3",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         local_history: [
+          {
+            version: "2.3.0-alpha.3",
+            name: "v2.3.0-alpha.3 — Ottimizzazione RAM motori AI (Attore & Regista)",
+            published_at: "20.12.2026",
+            highlights: [
+              "Riduce drasticamente la RAM trattenuta su Windows dai due processi llama-server (Attore e Regista): disattivazione mmap (--no-mmap), slot singolo (--parallel 1), cache RAM limitata (--cache-ram 512 Attore / 0 Regista) e checkpoint ridotti (--ctx-checkpoints 4 Attore / 2 Regista) con rilevamento automatico dei flag supportati dal binario."
+            ]
+          },
+          {
+            version: "2.3.0-alpha.2",
+            name: "v2.3.0-alpha.2 — Aggiornamento diretto da GitHub su Android",
+            published_at: "20.12.2026",
+            highlights: [
+              "L'app Companion Android 15+ ora controlla, scarica e verifica (SHA-256) gli aggiornamenti direttamente da GitHub Releases in HTTPS (anche a PC spento), mantenendo la chat con il PC rigorosamente confinata alla rete Wi-Fi locale."
+            ]
+          },
           {
             version: "2.3.0-alpha.1",
             name: "v2.3.0-alpha.1 — Scudo Lingua Italiana, Anti-Prefisso Nome, Auto-Lorebook & Rigenera Memoria",
@@ -934,7 +950,7 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.3.0-alpha.1",
+      version: "2.3.0-alpha.3",
       phase: "Fase 6 — Vision Locale in VRAM + LAN QR+PIN & Companion Android 15",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",

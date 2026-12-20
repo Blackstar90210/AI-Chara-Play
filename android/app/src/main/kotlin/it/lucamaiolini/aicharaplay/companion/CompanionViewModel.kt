@@ -25,6 +25,13 @@ import it.lucamaiolini.aicharaplay.companion.security.PrivateLanPolicy
 import it.lucamaiolini.aicharaplay.companion.security.ReaderVisualPrefs
 import it.lucamaiolini.aicharaplay.companion.security.SavedLanSession
 import it.lucamaiolini.aicharaplay.companion.security.SecureTokenStore
+import it.lucamaiolini.aicharaplay.companion.updater.ApkInstallerHelper
+import it.lucamaiolini.aicharaplay.companion.updater.AppUpdateStatus
+import it.lucamaiolini.aicharaplay.companion.updater.AppUpdateUiState
+import it.lucamaiolini.aicharaplay.companion.updater.GitHubUpdatePolicy
+import it.lucamaiolini.aicharaplay.companion.updater.GitHubUpdaterClient
+import it.lucamaiolini.aicharaplay.companion.updater.InstallLaunchResult
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -76,17 +83,22 @@ data class CompanionUiState(
     val streamingMessageId: String? = null,
     val simulationFallback: Boolean = false,
     val readerPrefs: ReaderVisualPrefs = ReaderVisualPrefs(),
-    val isEmulatorHost: Boolean = false
+    val isEmulatorHost: Boolean = false,
+    val appUpdate: AppUpdateUiState = AppUpdateUiState(
+        includePrereleases = GitHubUpdatePolicy.stripVersionPrefix(BuildConfig.VERSION_NAME).contains('-')
+    )
 )
 
 class CompanionViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = SecureTokenStore(application)
     private val api = LanApiClient()
+    private val updaterClient = GitHubUpdaterClient()
     private var sseSource: EventSource? = null
     private var sseGeneration: Long = 0L
     private var sseReconnectJob: Job? = null
     private var bootstrapJob: Job? = null
+    private var updateDownloadJob: Job? = null
     private var sseReconnectAttempt: Int = 0
     private var hadSseDisconnect: Boolean = false
 
@@ -104,6 +116,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     override fun onCleared() {
+        updateDownloadJob?.cancel()
         bootstrapJob?.cancel()
         sseReconnectJob?.cancel()
         closeSse()
@@ -264,6 +277,23 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onAppResumed() {
+        // Se l'utente rientra dalle Impostazioni Android dopo aver concesso «Installa app sconosciute»,
+        // aggiorna subito lo stato dell'aggiornamento pronto per l'installazione.
+        val upd = _ui.value.appUpdate
+        if (upd.status == AppUpdateStatus.PERMISSION_REQUIRED && !upd.downloadedApkPath.isNullOrBlank()) {
+            if (ApkInstallerHelper.canRequestPackageInstalls(getApplication())) {
+                _ui.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            status = AppUpdateStatus.READY_TO_INSTALL,
+                            message = "Permesso concesso! Premi «Installa aggiornamento ora» per completare."
+                        ),
+                        toastMessage = "Permesso concesso: pronto a installare l'aggiornamento."
+                    )
+                }
+            }
+        }
+
         val sess = _ui.value.session ?: store.loadSession() ?: return
         if (_ui.value.destination == AppDestination.PAIRING) {
             if (!_ui.value.isBootstrapping && !_ui.value.isConnecting) {
@@ -1252,6 +1282,244 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         val next = transform(_ui.value.readerPrefs)
         store.saveReaderPrefs(next)
         _ui.update { it.copy(readerPrefs = next) }
+    }
+
+    // ------------------------------------------------------------------
+    // Aggiornamenti diretti da GitHub Releases (HTTPS + SHA-256)
+    // ------------------------------------------------------------------
+
+    fun setIncludePrereleases(include: Boolean) {
+        _ui.update {
+            it.copy(
+                appUpdate = it.appUpdate.copy(
+                    includePrereleases = include,
+                    status = AppUpdateStatus.IDLE,
+                    latestRelease = null,
+                    updateAvailable = false,
+                    downloadedApkPath = null,
+                    verifiedSha256 = null,
+                    message = "Preferenza aggiornata: premi «Controlla su GitHub» per verificare di nuovo."
+                )
+            )
+        }
+    }
+
+    fun checkForAppUpdates() {
+        val currentStatus = _ui.value.appUpdate.status
+        if (currentStatus == AppUpdateStatus.CHECKING ||
+            currentStatus == AppUpdateStatus.DOWNLOADING ||
+            currentStatus == AppUpdateStatus.VERIFYING
+        ) {
+            return
+        }
+        val includePre = _ui.value.appUpdate.includePrereleases
+        viewModelScope.launch {
+            _ui.update {
+                it.copy(
+                    appUpdate = it.appUpdate.copy(
+                        status = AppUpdateStatus.CHECKING,
+                        message = "Controllo aggiornamenti su GitHub in corso…"
+                    )
+                )
+            }
+            try {
+                val res = updaterClient.checkForUpdates(
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    includePrereleases = includePre
+                )
+                _ui.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            status = if (res.updateAvailable) {
+                                AppUpdateStatus.UPDATE_AVAILABLE
+                            } else {
+                                AppUpdateStatus.UP_TO_DATE
+                            },
+                            latestRelease = res.latestRelease,
+                            updateAvailable = res.updateAvailable,
+                            message = res.message,
+                            downloadPercent = 0,
+                            downloadedMb = 0.0,
+                            totalMb = (res.latestRelease?.apkSizeBytes ?: 0L).toDouble() / (1024.0 * 1024.0),
+                            speedMbPerSec = 0.0,
+                            etaSeconds = null,
+                            downloadedApkPath = null,
+                            verifiedSha256 = null
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            status = AppUpdateStatus.ERROR,
+                            message = e.message ?: "Impossibile controllare gli aggiornamenti su GitHub."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallAppUpdate() {
+        val release = _ui.value.appUpdate.latestRelease ?: return
+        if (updateDownloadJob?.isActive == true) return
+        val updatesDir = ApkInstallerHelper.updatesCacheDir(getApplication())
+
+        updateDownloadJob = viewModelScope.launch {
+            _ui.update {
+                it.copy(
+                    appUpdate = it.appUpdate.copy(
+                        status = AppUpdateStatus.DOWNLOADING,
+                        message = "Download di ${release.apkName} in corso…",
+                        downloadPercent = 0,
+                        downloadedMb = 0.0,
+                        totalMb = release.apkSizeBytes.toDouble() / (1024.0 * 1024.0),
+                        speedMbPerSec = 0.0,
+                        etaSeconds = null,
+                        downloadedApkPath = null,
+                        verifiedSha256 = null
+                    )
+                )
+            }
+            try {
+                val (apkFile, verifiedSha) = updaterClient.downloadAndVerifyApk(
+                    release = release,
+                    updatesDir = updatesDir,
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    onVerifying = {
+                        _ui.update {
+                            it.copy(
+                                appUpdate = it.appUpdate.copy(
+                                    status = AppUpdateStatus.VERIFYING,
+                                    message = "Verifica integrità SHA-256 in corso…"
+                                )
+                            )
+                        }
+                    }
+                ) { p ->
+                    _ui.update {
+                        it.copy(
+                            appUpdate = it.appUpdate.copy(
+                                status = AppUpdateStatus.DOWNLOADING,
+                                downloadPercent = p.percent,
+                                downloadedMb = p.downloadedBytes.toDouble() / (1024.0 * 1024.0),
+                                totalMb = p.totalBytes.toDouble() / (1024.0 * 1024.0),
+                                speedMbPerSec = p.speedBytesPerSec / (1024.0 * 1024.0),
+                                etaSeconds = p.etaSeconds
+                            )
+                        )
+                    }
+                }
+
+                _ui.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            status = AppUpdateStatus.READY_TO_INSTALL,
+                            downloadPercent = 100,
+                            downloadedApkPath = apkFile.absolutePath,
+                            verifiedSha256 = verifiedSha,
+                            message = "Download e verifica SHA-256 completati. Avvio installazione…"
+                        )
+                    )
+                }
+                launchInstallFromFile(apkFile)
+            } catch (e: CancellationException) {
+                _ui.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            status = AppUpdateStatus.UPDATE_AVAILABLE,
+                            downloadPercent = 0,
+                            message = "Download annullato."
+                        )
+                    )
+                }
+                throw e
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            status = AppUpdateStatus.ERROR,
+                            downloadPercent = 0,
+                            message = e.message ?: "Errore durante il download dell'aggiornamento."
+                        )
+                    )
+                }
+            } finally {
+                updateDownloadJob = null
+            }
+        }
+    }
+
+    fun cancelAppUpdateDownload() {
+        updateDownloadJob?.cancel()
+    }
+
+    fun installDownloadedAppUpdate() {
+        val path = _ui.value.appUpdate.downloadedApkPath ?: return
+        val expectedSha = _ui.value.appUpdate.verifiedSha256
+        val file = File(path)
+        if (!expectedSha.isNullOrBlank() && file.isFile) {
+            val actualSha = runCatching { GitHubUpdatePolicy.computeFileSha256(file) }.getOrNull()
+            if (actualSha == null || !actualSha.equals(expectedSha, ignoreCase = true)) {
+                runCatching { file.delete() }
+                _ui.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            status = AppUpdateStatus.ERROR,
+                            downloadedApkPath = null,
+                            verifiedSha256 = null,
+                            message = "Controllo SHA-256 non superato prima dell'installazione: il file è stato rimosso."
+                        )
+                    )
+                }
+                return
+            }
+        }
+        launchInstallFromFile(file)
+    }
+
+    fun openInstallPermissionSettings() {
+        ApkInstallerHelper.openUnknownAppSourcesSettings(getApplication())
+    }
+
+    private fun launchInstallFromFile(apkFile: File) {
+        when (val result = ApkInstallerHelper.launchApkInstall(getApplication(), apkFile)) {
+            InstallLaunchResult.Launched -> {
+                _ui.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            status = AppUpdateStatus.READY_TO_INSTALL,
+                            message = "Conferma «Aggiorna» nella finestra di Android per completare."
+                        )
+                    )
+                }
+            }
+
+            InstallLaunchResult.PermissionRequired -> {
+                _ui.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            status = AppUpdateStatus.PERMISSION_REQUIRED,
+                            message = "Per installare l'aggiornamento consenti una sola volta «Installa app sconosciute» per AI Chara-Play, poi torna qui."
+                        )
+                    )
+                }
+            }
+
+            is InstallLaunchResult.Error -> {
+                _ui.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            status = AppUpdateStatus.ERROR,
+                            message = result.message
+                        )
+                    )
+                }
+            }
+        }
     }
 
     private fun showErrorOrInvalidate(err: Throwable) {

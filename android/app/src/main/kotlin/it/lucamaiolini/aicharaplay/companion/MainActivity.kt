@@ -20,13 +20,17 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import it.lucamaiolini.aicharaplay.companion.ui.chat.ChatScreen
 import it.lucamaiolini.aicharaplay.companion.ui.pairing.PairingScreen
 import it.lucamaiolini.aicharaplay.companion.ui.stories.StoriesScreen
 import it.lucamaiolini.aicharaplay.companion.ui.theme.AICharaPlayTheme
+import it.lucamaiolini.aicharaplay.companion.ui.updates.UpdatesDialog
 
 class MainActivity : ComponentActivity() {
 
@@ -72,6 +76,20 @@ private fun CompanionAppRoot(
     viewModel: CompanionViewModel
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    var showUpdatesDialog by rememberSaveable { mutableStateOf(false) }
+
+    if (showUpdatesDialog) {
+        UpdatesDialog(
+            updateState = state.appUpdate,
+            onDismiss = { showUpdatesDialog = false },
+            onToggleIncludePrereleases = viewModel::setIncludePrereleases,
+            onCheckUpdates = viewModel::checkForAppUpdates,
+            onDownloadAndInstall = viewModel::downloadAndInstallAppUpdate,
+            onCancelDownload = viewModel::cancelAppUpdateDownload,
+            onInstallDownloaded = viewModel::installDownloadedAppUpdate,
+            onOpenInstallPermissionSettings = viewModel::openInstallPermissionSettings
+        )
+    }
 
     LaunchedEffect(state.toastMessage) {
         val msg = state.toastMessage
@@ -112,6 +130,7 @@ private fun CompanionAppRoot(
                     onPair = viewModel::pairWithPin,
                     onReconnectSaved = viewModel::reconnectSavedSession,
                     onForgetSaved = viewModel::disconnectFromPc,
+                    onOpenUpdates = { showUpdatesDialog = true },
                     onUseEmulatorPreset = viewModel::applyEmulatorPreset
                 )
 
@@ -120,6 +139,7 @@ private fun CompanionAppRoot(
                     onOpenStory = viewModel::openStory,
                     onCreateStory = viewModel::createStory,
                     onDeleteStory = viewModel::deleteStory,
+                    onOpenUpdates = { showUpdatesDialog = true },
                     onDisconnect = viewModel::disconnectFromPc
                 )
 
