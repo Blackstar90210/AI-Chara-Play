@@ -1232,7 +1232,7 @@
   function renderAppAndMigrationInfo() {
     var info = state.appInfo || {};
     var mig = state.migration || info.migration || {};
-    var version = info.version ? String(info.version) : "2.3.0-alpha.6";
+    var version = info.version ? String(info.version) : "2.3.0-alpha.9";
     var versionLabel = version.charAt(0) === "v" ? version : "v" + version;
     var isNative = Boolean(!info._is_fallback && api() && api().isTauriRuntime());
 
@@ -3235,16 +3235,10 @@
     }
 
     var actorReady = isActorReady();
+    var directorReady = isDirectorReady();
     var useSim = Boolean(state.simulationMode);
-    if (!actorReady && !useSim) {
-      state.actorNeedsSetupAlert = true;
-      renderCenterStage();
-      showToast("L'AI Attore non è ancora pronta: apri «Modelli AI» o attiva «Prova simulata».");
-      return;
-    }
-    var dualAi = getDualAiState();
-    if (!useSim && (!state.directorEnabled || dualAi.director_status !== "ready")) {
-      showToast("Per lanciare un evento dal Lorebook avvia prima l'AI Regista in RAM (Pannello Regia) oppure attiva «Prova simulata».");
+    if ((!actorReady || !directorReady) && !useSim) {
+      showDualAiBlockedWarning();
       return;
     }
 
@@ -3391,20 +3385,7 @@
     };
 
     try {
-      var res;
-      if (actorReady || !api().isTauriRuntime()) {
-        res = await api().sendChatMessage(story.id, payload);
-      } else {
-        try {
-          res = await api().sendChatMessage(story.id, payload);
-        } catch (simFallbackErr) {
-          if (isActorNotReadyError(simFallbackErr)) {
-            res = await api().sendSimulatedMessage(story.id, payload);
-          } else {
-            throw simFallbackErr;
-          }
-        }
-      }
+      var res = await api().sendChatMessage(story.id, payload);
 
       if (res && res.story && Array.isArray(res.story.messages)) {
         var nextStory = res.story;
@@ -3480,7 +3461,6 @@
     if (state.isBusy || state.streaming || !state.activeStoryId) {
       return;
     }
-    var actorReady = isActorReady();
     var useSim = Boolean(state.simulationMode);
     if (!isDualAiReady() && !useSim) {
       showDualAiBlockedWarning();
@@ -3495,20 +3475,7 @@
     renderCenterStage();
 
     try {
-      var regenRes;
-      if (actorReady || !api().isTauriRuntime()) {
-        regenRes = await api().regenerateChatVariant(state.activeStoryId, messageId, useSim);
-      } else {
-        try {
-          regenRes = await api().regenerateChatVariant(state.activeStoryId, messageId, true);
-        } catch (simFallbackErr) {
-          if (isActorNotReadyError(simFallbackErr)) {
-            regenRes = await api().regenerateSimulatedVariant(state.activeStoryId, messageId);
-          } else {
-            throw simFallbackErr;
-          }
-        }
-      }
+      var regenRes = await api().regenerateChatVariant(state.activeStoryId, messageId, useSim);
 
       var resolvedMsg = (regenRes && regenRes.message) ? regenRes.message : (regenRes && Array.isArray(regenRes.variants) ? regenRes : null);
       if (resolvedMsg && resolvedMsg.id) {

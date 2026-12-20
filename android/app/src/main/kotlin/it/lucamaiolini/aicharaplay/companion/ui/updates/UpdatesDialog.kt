@@ -227,12 +227,11 @@ fun UpdatesDialog(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             val etaLabel = GitHubUpdatePolicy.formatEta(updateState.etaSeconds)
+                            val dlLabel = "%.1f".format(updateState.downloadedMb)
+                            val totLabel = "%.1f".format(updateState.totalMb)
+                            val spdLabel = "%.1f".format(updateState.speedMbPerSec)
                             Text(
-                                text = "${updateState.downloadPercent}% · %.1f / %.1f MB · %.1f MB/s · ~ $etaLabel".format(
-                                    updateState.downloadedMb,
-                                    updateState.totalMb,
-                                    updateState.speedMbPerSec
-                                ),
+                                text = "${updateState.downloadPercent}% · $dlLabel / $totLabel MB · $spdLabel MB/s · ~ $etaLabel",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
