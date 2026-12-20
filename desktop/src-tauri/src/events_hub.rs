@@ -7,6 +7,7 @@ use tokio::sync::broadcast;
 pub const EVENT_CHAT_STREAM: &str = "chat_stream_event";
 pub const EVENT_STORIES_CHANGED: &str = "stories_changed";
 pub const EVENT_LAN_STATE_CHANGED: &str = "lan_state_changed";
+pub const EVENT_AI_STATUS_CHANGED: &str = "ai_status_changed";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StoriesChangedEvent {
@@ -95,6 +96,11 @@ impl SharedEventHub {
     }
 
     pub fn emit_ai_status(&self, info: DualAiInfo) {
+        if let Ok(g) = self.app_handle.lock() {
+            if let Some(app) = g.as_ref() {
+                let _ = app.emit(EVENT_AI_STATUS_CHANGED, &info);
+            }
+        }
         let _ = self.tx.send(HubEvent::AiStatus(info));
     }
 

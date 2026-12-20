@@ -28,6 +28,7 @@ pub const MAX_SHA256_ASSET_BYTES: u64 = 64 * 1024;
 pub const PROTECTED_USER_DIRS: [&str; 3] = ["data/", "models/", "runtime/"];
 pub const EVENT_UPDATE_DOWNLOAD_PROGRESS: &str = "update_download_progress";
 pub const DB_UPDATE_STATE_KEY: &str = "update_state";
+pub const DB_UPDATE_INCLUDE_PRERELEASES_KEY: &str = "update_include_prereleases";
 pub const CURRENT_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub const ALLOWED_DOWNLOAD_HOSTS: [&str; 4] = [
@@ -236,6 +237,7 @@ pub struct UpdatesStatus {
     pub local_history: Vec<ReleaseInfo>,
     pub protected_dirs: Vec<String>,
     pub supports_in_app_update: bool,
+    pub include_prereleases: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1749,16 +1751,49 @@ impl UpdateManager {
         self.db.set_json_preference(DB_UPDATE_STATE_KEY, &val)
     }
 
+    pub fn get_include_prereleases(&self) -> bool {
+        if let Ok(Some(val)) = self.db.get_json_preference(DB_UPDATE_INCLUDE_PRERELEASES_KEY) {
+            if let Some(b) = val.as_bool() {
+                return b;
+            }
+        }
+        self.current_version.contains('-')
+    }
+
+    pub fn set_include_prereleases(&self, include: bool) -> Result<UpdatesStatus, String> {
+        let val = Value::Bool(include);
+        self.db
+            .set_json_preference(DB_UPDATE_INCLUDE_PRERELEASES_KEY, &val)?;
+
+        let saved = self.load_saved_state();
+        if !saved.remote_releases.is_empty() {
+            let checked_at = saved.checked_at.unwrap_or_else(utc_now_iso);
+            let recomputed =
+                self.compute_state_from_releases(saved.remote_releases, checked_at, include);
+            self.save_state(&recomputed)?;
+        }
+        Ok(self.get_status())
+    }
+
     /// Restituisce lo stato salvato in locale + cronologia `CHANGELOG.md` (zero traffico di rete).
     pub fn get_status(&self) -> UpdatesStatus {
         let saved = self.load_saved_state();
+        let include_prereleases = self.get_include_prereleases();
         let local_history = parse_local_changelog(&self.root_dir, 15);
-        let latest_version = if saved.latest_version.trim().is_empty() {
+        let effective_latest_release = saved
+            .latest_release
+            .clone()
+            .filter(|r| include_prereleases || !r.is_prerelease);
+        let latest_version = if let Some(ref rel) = effective_latest_release {
+            rel.version.clone()
+        } else if saved.latest_version.trim().is_empty() {
+            self.current_version.clone()
+        } else if !include_prereleases && saved.latest_version.contains('-') {
             self.current_version.clone()
         } else {
             saved.latest_version.clone()
         };
-        let update_available = saved.latest_release.is_some()
+        let update_available = effective_latest_release.is_some()
             && is_newer_version(&latest_version, &self.current_version);
         let mut status = if saved.status.trim().is_empty() {
             "never_checked".to_string()
@@ -1770,6 +1805,11 @@ impl UpdateManager {
         }
         let message = if saved.message.trim().is_empty() {
             "Clicca «Controlla su GitHub» per verificare se ci sono aggiornamenti online."
+                .to_string()
+        } else if !include_prereleases
+            && saved.latest_release.as_ref().is_some_and(|r| r.is_prerelease)
+        {
+            "Build pre-release (alpha / rc) disattivate: verranno mostrate e scaricate solo le release stabili."
                 .to_string()
         } else {
             saved.message
@@ -1785,26 +1825,23 @@ impl UpdateManager {
             message,
             update_available,
             latest_version,
-            latest_release: saved.latest_release,
+            latest_release: effective_latest_release,
             remote_releases: saved.remote_releases,
             local_history,
             protected_dirs: PROTECTED_USER_DIRS.iter().map(|s| s.to_string()).collect(),
             supports_in_app_update: cfg!(windows),
+            include_prereleases,
         }
     }
 
-    pub fn apply_github_payload(
+    fn compute_state_from_releases(
         &self,
-        payload: &[Value],
+        releases: Vec<ReleaseInfo>,
         checked_at: String,
-    ) -> Result<UpdatesStatus, String> {
-        let releases: Vec<ReleaseInfo> = payload
-            .iter()
-            .filter_map(|item| normalize_github_release(item, &self.github_repo))
-            .collect();
-
+        include_prereleases: bool,
+    ) -> StoredUpdateState {
         if releases.is_empty() {
-            let state = StoredUpdateState {
+            return StoredUpdateState {
                 status: "no_releases".to_string(),
                 checked_at: Some(checked_at),
                 message: "Nessuna release pubblicata trovata al momento su GitHub.".to_string(),
@@ -1813,33 +1850,36 @@ impl UpdateManager {
                 latest_release: None,
                 remote_releases: Vec::new(),
             };
-            self.save_state(&state)?;
-            return Ok(self.get_status());
+        }
+
+        // Rispetta rigorosamente l'interruttore "Consenti build pre-release (alpha / rc)".
+        let eligible: Vec<&ReleaseInfo> = releases
+            .iter()
+            .filter(|r| include_prereleases || !r.is_prerelease)
+            .collect();
+
+        if eligible.is_empty() {
+            return StoredUpdateState {
+                status: "up_to_date".to_string(),
+                checked_at: Some(checked_at),
+                message: "Nessuna release stabile trovata al momento su GitHub (build pre-release disattivate).".to_string(),
+                update_available: false,
+                latest_version: self.current_version.clone(),
+                latest_release: None,
+                remote_releases: releases,
+            };
         }
 
         // Filtra prioritariamente le release che offrono un pacchetto ZIP + SHA-256 scaricabile
-        let downloadable: Vec<&ReleaseInfo> = releases
-            .iter()
-            .filter(|r| !r.download_url.is_empty() && !r.sha256_url.is_empty())
-            .collect();
-        let candidates: Vec<&ReleaseInfo> = if downloadable.is_empty() {
-            releases.iter().collect()
-        } else {
-            downloadable
-        };
-
-        // Se l'app installata è una pre-release (es. alpha/rc), confronta anche le pre-release più recenti.
-        // Se l'app è stabile, preferisce le release stabili se presenti.
-        let current_is_prerelease = self.current_version.contains('-');
-        let stable: Vec<&ReleaseInfo> = candidates
+        let downloadable: Vec<&ReleaseInfo> = eligible
             .iter()
             .copied()
-            .filter(|r| !r.is_prerelease)
+            .filter(|r| !r.download_url.is_empty() && !r.sha256_url.is_empty())
             .collect();
-        let pool: Vec<&ReleaseInfo> = if current_is_prerelease || stable.is_empty() {
-            candidates
+        let pool: Vec<&ReleaseInfo> = if downloadable.is_empty() {
+            eligible
         } else {
-            stable
+            downloadable
         };
 
         let latest = pool
@@ -1851,10 +1891,15 @@ impl UpdateManager {
 
         let has_update = is_newer_version(&latest.version, &self.current_version);
         let (status, message) = if has_update {
+            let tag_note = if latest.is_prerelease {
+                " (pre-release)"
+            } else {
+                ""
+            };
             (
                 "update_available".to_string(),
                 format!(
-                    "Nuova versione disponibile: v{} (attualmente installata: v{}).",
+                    "Nuova versione disponibile: v{}{tag_note} (attualmente installata: v{}).",
                     latest.version, self.current_version
                 ),
             )
@@ -1868,7 +1913,7 @@ impl UpdateManager {
             )
         };
 
-        let state = StoredUpdateState {
+        StoredUpdateState {
             status,
             checked_at: Some(checked_at),
             message,
@@ -1876,7 +1921,21 @@ impl UpdateManager {
             latest_version: latest.version.clone(),
             latest_release: Some(latest),
             remote_releases: releases,
-        };
+        }
+    }
+
+    pub fn apply_github_payload(
+        &self,
+        payload: &[Value],
+        checked_at: String,
+    ) -> Result<UpdatesStatus, String> {
+        let releases: Vec<ReleaseInfo> = payload
+            .iter()
+            .filter_map(|item| normalize_github_release(item, &self.github_repo))
+            .collect();
+
+        let include_prereleases = self.get_include_prereleases();
+        let state = self.compute_state_from_releases(releases, checked_at, include_prereleases);
         self.save_state(&state)?;
         Ok(self.get_status())
     }
@@ -2027,6 +2086,13 @@ impl UpdateManager {
             "Nessuna release GitHub disponibile in memoria. Clicca prima «Controlla su GitHub»."
                 .to_string()
         })?;
+
+        if release.is_prerelease && !self.get_include_prereleases() {
+            return Err(
+                "Il download delle build pre-release (alpha / rc) è disattivato nelle impostazioni aggiornamenti."
+                    .to_string(),
+            );
+        }
 
         if release.download_url.is_empty()
             || !is_allowed_github_repo_url(&release.download_url, &self.github_repo)
@@ -3038,5 +3104,73 @@ mod tests {
             .expect("update.log must be created");
         assert!(log_txt.contains("Aggiornamento applicato con successo."));
         let _ = fs::remove_dir_all(&work_dir);
+    }
+
+    #[test]
+    fn prerelease_toggle_filters_and_blocks_download() {
+        use crate::portable::PortablePaths;
+
+        let tmp = TempUpdaterDir::new("pre_toggle");
+        let paths = PortablePaths::from_root(tmp.root.join("app"));
+        paths.ensure_directories().unwrap();
+        let (db, _) = DatabaseManager::open_and_migrate(&paths).unwrap();
+        let mgr = UpdateManager::with_config(
+            paths.root_dir.clone(),
+            Arc::new(db),
+            "2.3.0-alpha.6".to_string(),
+            GITHUB_REPO.to_string(),
+        );
+
+        let payload = vec![
+            json!({
+                "tag_name": "v2.2.0",
+                "name": "v2.2.0 stabile",
+                "prerelease": false,
+                "draft": false,
+                "assets": [
+                    {
+                        "name": "AI-Chara-Play-v2.2.0-win64-portable.zip",
+                        "size": 1000,
+                        "browser_download_url": "https://github.com/Blackstar90210/AI-Chara-Play/releases/download/v2.2.0/AI-Chara-Play-v2.2.0-win64-portable.zip"
+                    },
+                    {
+                        "name": "AI-Chara-Play-v2.2.0-win64-portable.zip.sha256",
+                        "size": 64,
+                        "browser_download_url": "https://github.com/Blackstar90210/AI-Chara-Play/releases/download/v2.2.0/AI-Chara-Play-v2.2.0-win64-portable.zip.sha256"
+                    }
+                ]
+            }),
+            json!({
+                "tag_name": "v2.3.0-alpha.7",
+                "name": "v2.3.0-alpha.7 preview",
+                "prerelease": true,
+                "draft": false,
+                "assets": [
+                    {
+                        "name": "AI-Chara-Play-v2.3.0-alpha.7-win64-portable.zip",
+                        "size": 1000,
+                        "browser_download_url": "https://github.com/Blackstar90210/AI-Chara-Play/releases/download/v2.3.0-alpha.7/AI-Chara-Play-v2.3.0-alpha.7-win64-portable.zip"
+                    },
+                    {
+                        "name": "AI-Chara-Play-v2.3.0-alpha.7-win64-portable.zip.sha256",
+                        "size": 64,
+                        "browser_download_url": "https://github.com/Blackstar90210/AI-Chara-Play/releases/download/v2.3.0-alpha.7/AI-Chara-Play-v2.3.0-alpha.7-win64-portable.zip.sha256"
+                    }
+                ]
+            }),
+        ];
+
+        assert!(mgr.get_include_prereleases());
+        let st_pre = mgr
+            .apply_github_payload(&payload, "2026-12-20T12:00:00Z".to_string())
+            .expect("apply with pre");
+        assert!(st_pre.update_available);
+        assert_eq!(st_pre.latest_version, "2.3.0-alpha.7");
+
+        // Disabilitando le pre-release deve ricalcolare subito escludendo alpha.7
+        let st_stable = mgr.set_include_prereleases(false).expect("disable pre");
+        assert!(!st_stable.include_prereleases);
+        assert!(!st_stable.update_available);
+        assert_eq!(st_stable.latest_version, "2.2.0");
     }
 }

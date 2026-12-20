@@ -773,6 +773,31 @@ pub(crate) fn prepare_real_start_story_with_ai(
     prepare_real_start_story_under_lock(db, story_id, target_character_id)
 }
 
+fn ensure_dual_ai_ready(
+    db: &DatabaseManager,
+    orchestrator: &DualAIOrchestrator,
+) -> Result<(), String> {
+    let actor_ready = orchestrator.is_actor_ready();
+    let director_enabled = db.get_director_enabled().unwrap_or(false);
+    let director_ready = director_enabled && orchestrator.is_director_ready();
+
+    match (actor_ready, director_ready) {
+        (true, true) => Ok(()),
+        (false, false) => Err(
+            "DUAL_AI_NOT_READY: Entrambe le AI (Attore in GPU VRAM e Regista in CPU/RAM) sono spente o non ancora pronte. Avviale entrambe prima di inviare un messaggio (oppure attiva la «Prova simulata»)."
+                .to_string(),
+        ),
+        (false, true) => Err(
+            "ACTOR_NOT_READY: L'AI Attore (GPU VRAM) è spenta o non ancora pronta. Avviala prima di inviare un messaggio (oppure attiva la «Prova simulata»)."
+                .to_string(),
+        ),
+        (true, false) => Err(
+            "DIRECTOR_NOT_READY: L'AI Regista (CPU/RAM) è disattivata o spenta. Attivala e avviala prima di inviare un messaggio (oppure attiva la «Prova simulata»)."
+                .to_string(),
+        ),
+    }
+}
+
 pub fn start_story_with_ai_shared(
     db: Arc<DatabaseManager>,
     orchestrator: Arc<DualAIOrchestrator>,
@@ -793,12 +818,7 @@ pub fn start_story_with_ai_shared(
         return Ok(res);
     }
 
-    if !orchestrator.is_actor_ready() {
-        return Err(
-            "ACTOR_NOT_READY: Il modello AI Attore non è ancora caricato. Seleziona o scarica un modello dalla schermata Modelli AI."
-                .to_string(),
-        );
-    }
+    ensure_dual_ai_ready(&db, &orchestrator)?;
     // Acquisisce il lock di generazione PRIMA di leggere/mutare SQLite (elimina race condition TOCTOU).
     let gen_guard = orchestrator.begin_generation(story_id)?;
     let (story_with_placeholder, speaker, ai_msg, prompt_ctx) =
@@ -867,12 +887,7 @@ pub fn send_chat_message_shared(
     if orchestrator.is_generating(story_id) {
         return Err("È già in corso una risposta per questa storia.".to_string());
     }
-    if !orchestrator.is_actor_ready() {
-        return Err(
-            "Il modello AI Attore non è ancora caricato. Seleziona o scarica un modello dalla schermata Modelli AI."
-                .to_string(),
-        );
-    }
+    ensure_dual_ai_ready(&db, &orchestrator)?;
 
     let trimmed = input.content.trim().to_string();
     if trimmed.is_empty() {
@@ -990,18 +1005,7 @@ pub fn trigger_lore_event_shared(
         });
     }
 
-    if !orchestrator.is_actor_ready() {
-        return Err(
-            "ACTOR_NOT_READY: Il modello AI Attore non è ancora caricato. Seleziona o scarica un modello dalla schermata Modelli AI."
-                .to_string(),
-        );
-    }
-    if !db.get_director_enabled().unwrap_or(false) || !orchestrator.is_director_ready() {
-        return Err(
-            "DIRECTOR_NOT_READY: Per lanciare un evento dal Lorebook attiva e avvia l'AI Regista in RAM dal Pannello Regia (oppure attiva la Prova simulata)."
-                .to_string(),
-        );
-    }
+    ensure_dual_ai_ready(&db, &orchestrator)?;
 
     // Acquisisce il lock di generazione PRIMA di leggere/mutare SQLite (elimina race condition TOCTOU).
     let gen_guard = orchestrator.begin_generation(story_id)?;
@@ -1093,12 +1097,7 @@ pub fn regenerate_chat_variant_shared(
     if orchestrator.is_generating(story_id) {
         return Err("È già in corso una risposta per questa storia.".to_string());
     }
-    if !orchestrator.is_actor_ready() {
-        return Err(
-            "Il modello AI Attore non è ancora caricato. Seleziona o scarica un modello dalla schermata Modelli AI."
-                .to_string(),
-        );
-    }
+    ensure_dual_ai_ready(&db, &orchestrator)?;
 
     let story = db.get_story(story_id)?;
     let msg_idx = story

@@ -159,6 +159,8 @@ private fun CompanionAppRoot(
                     onSelectTargetCharacter = viewModel::setTargetCharacter,
                     onPatchSettings = viewModel::patchStorySettings,
                     onToggleGlobalDirector = viewModel::toggleGlobalDirector,
+                    onStartAiOnPc = viewModel::startAiEnginesOnPc,
+                    onDismissAiStartWarning = viewModel::dismissAiStartWarning,
                     onUpdateMemory = viewModel::updateMemory,
                     onRegenerateMemory = viewModel::regenerateDirectorMemory,
                     onAddLorebookEntry = viewModel::addLorebookEntry,

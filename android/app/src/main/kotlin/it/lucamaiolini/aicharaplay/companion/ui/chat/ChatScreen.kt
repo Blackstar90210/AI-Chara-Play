@@ -46,6 +46,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -119,7 +120,7 @@ fun ChatScreen(
     onToggleExplicit: () -> Unit,
     onStartWithAi: () -> Unit,
     onTriggerLoreEvent: () -> Unit,
-    onSendMessage: (String) -> Unit,
+    onSendMessage: (String) -> Boolean,
     onStopGeneration: () -> Unit,
     onRegenerateVariant: (String) -> Unit,
     onSwitchVariant: (String, Int) -> Unit,
@@ -129,6 +130,8 @@ fun ChatScreen(
     onSelectTargetCharacter: (String?) -> Unit,
     onPatchSettings: (StorySettingsPatch, String?) -> Unit,
     onToggleGlobalDirector: (Boolean) -> Unit,
+    onStartAiOnPc: (String) -> Unit = {},
+    onDismissAiStartWarning: () -> Unit = {},
     onUpdateMemory: (String, String, Boolean) -> Unit,
     onRegenerateMemory: () -> Unit = {},
     onAddLorebookEntry: (String, String, String, Boolean) -> Unit,
@@ -214,6 +217,131 @@ fun ChatScreen(
         )
     }
 
+    val aiWarning = state.aiStartWarning
+    if (aiWarning != null) {
+        val actorReady = state.dualAi.actorStatus == "ready"
+        val directorReady = state.directorEnabled && state.dualAi.directorStatus == "ready"
+        val actorStarting = state.startingActorOnPc || state.dualAi.actorStatus == "starting"
+        val directorStarting = state.startingDirectorOnPc || state.dualAi.directorStatus == "starting"
+        val bothOff = !actorReady && !directorReady
+        val title = when {
+            bothOff -> "Invio bloccato: entrambe le AI sono spente"
+            !actorReady -> "Invio bloccato: AI Attore spenta"
+            else -> "Invio bloccato: AI Regista spenta"
+        }
+
+        AlertDialog(
+            onDismissRequest = onDismissAiStartWarning,
+            title = { Text(title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = aiWarning.message ?: "Prima di inviare un messaggio devi attivare i motori AI sul PC.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    SalottoPanelCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("AI Attore (GPU VRAM)", style = MaterialTheme.typography.bodyMedium)
+                                if (actorStarting) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Text("Avvio…", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                } else {
+                                    Text(
+                                        text = if (actorReady) "✓ Pronta" else "Spenta",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (actorReady) SalottoColors.StatusOk else MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("AI Regista (CPU/RAM)", style = MaterialTheme.typography.bodyMedium)
+                                if (directorStarting) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Text("Avvio…", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                } else {
+                                    Text(
+                                        text = when {
+                                            directorReady -> "✓ Pronta"
+                                            state.directorEnabled -> "Spenta"
+                                            else -> "Disattivata"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (directorReady) SalottoColors.StatusOk else MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Il tuo testo resta salvato nella barra di scrittura. Riceverai un avviso appena il motore sarà avviato e pronto.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                when {
+                    bothOff -> Button(
+                        shape = MaterialTheme.shapes.small,
+                        enabled = !(actorStarting && directorStarting),
+                        onClick = { onStartAiOnPc("both") }
+                    ) {
+                        Text(if (actorStarting || directorStarting) "Avvio in corso…" else "Avvia entrambe")
+                    }
+                    !actorReady -> Button(
+                        shape = MaterialTheme.shapes.small,
+                        enabled = !actorStarting,
+                        onClick = { onStartAiOnPc("actor") }
+                    ) {
+                        Text(if (actorStarting) "Avvio Attore…" else "Avvia AI Attore")
+                    }
+                    !directorReady -> Button(
+                        shape = MaterialTheme.shapes.small,
+                        enabled = !directorStarting,
+                        onClick = { onStartAiOnPc("director") }
+                    ) {
+                        Text(if (directorStarting) "Avvio Regista…" else "Avvia AI Regista")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissAiStartWarning) {
+                    Text("Chiudi")
+                }
+            }
+        )
+    }
+
     if (showDirectorSheet) {
         DirectorBottomSheet(
             state = state,
@@ -221,6 +349,7 @@ fun ChatScreen(
             onDismiss = { showDirectorSheet = false },
             onPatchSettings = onPatchSettings,
             onToggleGlobalDirector = onToggleGlobalDirector,
+            onStartAiOnPc = onStartAiOnPc,
             onTriggerLoreEvent = {
                 showDirectorSheet = false
                 onTriggerLoreEvent()
@@ -591,8 +720,10 @@ fun ChatScreen(
                                     onClick = {
                                         if (canSend) {
                                             val text = composerValue.text
-                                            composerValue = TextFieldValue("")
-                                            onSendMessage(text)
+                                            val accepted = onSendMessage(text)
+                                            if (accepted) {
+                                                composerValue = TextFieldValue("")
+                                            }
                                         }
                                     },
                                     enabled = canSend,
@@ -977,6 +1108,7 @@ private fun DirectorBottomSheet(
     onDismiss: () -> Unit,
     onPatchSettings: (StorySettingsPatch, String?) -> Unit,
     onToggleGlobalDirector: (Boolean) -> Unit,
+    onStartAiOnPc: (String) -> Unit,
     onTriggerLoreEvent: () -> Unit,
     onUpdateMemory: (String, String, Boolean) -> Unit,
     onRegenerateMemory: () -> Unit,
@@ -1054,10 +1186,31 @@ private fun DirectorBottomSheet(
                         HorizontalDivider()
 
                         Text("Doppia AI Locale sul PC", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Attore (${state.dualAi.actorDevice}): ${state.dualAi.actorModelName} [${state.dualAi.actorStatus}]",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("AI Attore (${state.dualAi.actorDevice})", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "${state.dualAi.actorModelName} [${state.dualAi.actorStatus}]",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (state.dualAi.actorStatus != "ready") {
+                                OutlinedButton(
+                                    enabled = !state.startingActorOnPc && state.dualAi.actorStatus != "starting",
+                                    shape = MaterialTheme.shapes.small,
+                                    onClick = { onStartAiOnPc("actor") }
+                                ) {
+                                    Text(
+                                        if (state.startingActorOnPc || state.dualAi.actorStatus == "starting") "Avvio…" else "Avvia"
+                                    )
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1075,6 +1228,22 @@ private fun DirectorBottomSheet(
                                 checked = state.directorEnabled,
                                 onCheckedChange = onToggleGlobalDirector
                             )
+                        }
+                        if (state.directorEnabled && state.dualAi.directorStatus != "ready") {
+                            OutlinedButton(
+                                enabled = !state.startingDirectorOnPc && state.dualAi.directorStatus != "starting",
+                                shape = MaterialTheme.shapes.small,
+                                onClick = { onStartAiOnPc("director") },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (state.startingDirectorOnPc || state.dualAi.directorStatus == "starting") {
+                                        "Avvio AI Regista sul PC…"
+                                    } else {
+                                        "Avvia AI Regista sul PC"
+                                    }
+                                )
+                            }
                         }
 
                         Row(

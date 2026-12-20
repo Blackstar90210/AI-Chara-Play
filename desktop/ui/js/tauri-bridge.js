@@ -103,17 +103,26 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.3.0-alpha.6",
+        current_version: "2.3.0-alpha.7",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.3.0-alpha.6",
+        latest_version: "2.3.0-alpha.7",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
+        include_prereleases: true,
         local_history: [
+          {
+            version: "2.3.0-alpha.7",
+            name: "v2.3.0-alpha.7 — Blocco invio con AI spente (PC & Android) & filtro pre-release",
+            published_at: "20.12.2026",
+            highlights: [
+              "Bloccato l'invio messaggi quando AI Attore o AI Regista sono spente con avviso e avvio rapido (anche su app Android via Wi-Fi locale, con notifiche live all'avvio e quando pronte); aggiunto interruttore aggiornamenti «Consenti build pre-release (alpha / rc)» su Desktop e persistito su Android."
+            ]
+          },
           {
             version: "2.3.0-alpha.6",
             name: "v2.3.0-alpha.6 — Fix risposte vuote Gemma 4 (--jinja, --reasoning off & recovery)",
@@ -3521,6 +3530,17 @@
     return clone(mockStore.updates);
   }
 
+  async function setUpdateIncludePrereleases(include) {
+    if (isTauriRuntime()) {
+      return invokeRequired("set_update_include_prereleases", { include: Boolean(include) });
+    }
+    mockStore.updates.include_prereleases = Boolean(include);
+    mockStore.updates.message = Boolean(include)
+      ? "Build pre-release (alpha / rc) consentite: premi «Controlla su GitHub» per verificare."
+      : "Build pre-release (alpha / rc) disattivate: verranno mostrate e scaricate solo le release stabili.";
+    return clone(mockStore.updates);
+  }
+
   async function checkGithubUpdates() {
     if (isTauriRuntime()) {
       return invokeRequired("check_github_updates", {});
@@ -3910,6 +3930,7 @@
     importChatFromFile: importChatFromFile,
 
     getUpdatesStatus: getUpdatesStatus,
+    setUpdateIncludePrereleases: setUpdateIncludePrereleases,
     checkGithubUpdates: checkGithubUpdates,
     browseUpdateZip: browseUpdateZip,
     inspectLocalUpdateZip: inspectLocalUpdateZip,

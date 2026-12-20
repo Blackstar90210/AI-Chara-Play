@@ -2,6 +2,18 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.3.0-alpha.7] - 20.12.2026
+### Aggiunto (Blocco invio con AI spente + avvio remoto su APK & interruttore build pre-release)
+- **Blocco invio messaggi quando AI Attore o AI Regista sono spente (PC Windows & Companion Android):**
+  - Backend Rust (`chat_service.rs`, `commands.rs`, `events_hub.rs`, `lan_server.rs`): aggiunto il controllo unificato `ensure_dual_ai_ready` su invio messaggio, prima mossa AI, rigenerazione variante ed evento Lorebook (codici HTTP `409`: `DUAL_AI_NOT_READY`, `ACTOR_NOT_READY`, `DIRECTOR_NOT_READY`; la modalità **Prova simulata** resta sempre utilizzabile);
+  - Nuovo endpoint Wi-Fi locale autenticato `POST /api/v2/lan/ai/start` (`actor` / `director` / `both`) con eventi live in tempo reale `ai_status_changed` (Desktop) e SSE `ai_status` (Android) quando un motore parte, diventa pronto o restituisce un errore;
+  - **Desktop UI (`index.html`, `app.js`):** finestra di avviso dedicata `#modalAiNotReady` + banner sopra la barra di scrittura che bloccano l'invio conservando il testo digitato e permettono di avviare in 1 clic **Attore**, **Regista** o **Entrambe** (con feedback live e chiusura automatica appena entrambi i motori sono pronti);
+  - **Android Companion (`CompanionViewModel.kt`, `ChatScreen.kt`, `LanApiClient.kt`):** rimosso il passaggio silenzioso automatico alla modalità simulata quando l'Attore è spento; ora compare un avviso Material 3 che blocca l'invio conservando il testo, offre **Avvia entrambe / Avvia AI Attore / Avvia AI Regista** sul PC via Wi-Fi locale (anche dentro il cassetto **Regia**) e mostra una notifica appena i motori si avviano e diventano pronti.
+- **Interruttore aggiornamenti per build pre-release (`alpha / rc`):**
+  - **Desktop (`updater.rs`, `commands.rs`, `app.js`, `tauri-bridge.js`):** aggiunta la casella **«Consenti download build pre-release (alpha / rc)»** persistita in SQLite (`update_include_prereleases`), che ricalcola immediatamente la lista release e **blocca** lato Rust il download di qualsiasi build pre-release quando disattivata;
+  - **Android (`SecureTokenStore.kt`, `CompanionViewModel.kt`, `UpdatesDialog.kt`):** preferenza «Includi pre-release (alpha / rc)» ora **persistita** tra i riavvii dell'app e **blocco esplicito** del download se disattivata.
+- **Allineamento versioni PC + Android:** entrambe le app avanzate alla pre-release locale **`v2.3.0-alpha.7`** (`versionCode = 21` su Android).
+
 ## [2.3.0-alpha.6] - 20.12.2026
 ### Corretto (Fix risposte vuote su Gemma 4 12B / 26B-A4B e Qwen 3.5: `--jinja`, `--reasoning off` & recovery)
 - **Attivati automaticamente `--jinja` e `--reasoning off` per AI Attore e AI Regista (`desktop/src-tauri/src/llama_orchestrator.rs`):**

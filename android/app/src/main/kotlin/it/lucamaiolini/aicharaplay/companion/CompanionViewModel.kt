@@ -48,6 +48,12 @@ enum class AppDestination {
     CHAT
 }
 
+data class AiStartWarningState(
+    val missingActor: Boolean,
+    val missingDirector: Boolean,
+    val message: String? = null
+)
+
 data class CompanionUiState(
     val destination: AppDestination = AppDestination.PAIRING,
     val endpointText: String = "",
@@ -82,6 +88,9 @@ data class CompanionUiState(
     val isSending: Boolean = false,
     val streamingMessageId: String? = null,
     val simulationFallback: Boolean = false,
+    val aiStartWarning: AiStartWarningState? = null,
+    val startingActorOnPc: Boolean = false,
+    val startingDirectorOnPc: Boolean = false,
     val readerPrefs: ReaderVisualPrefs = ReaderVisualPrefs(),
     val isEmulatorHost: Boolean = false,
     val appUpdate: AppUpdateUiState = AppUpdateUiState(
@@ -98,15 +107,22 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     private var sseGeneration: Long = 0L
     private var sseReconnectJob: Job? = null
     private var bootstrapJob: Job? = null
+    private var aiPollJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var sseReconnectAttempt: Int = 0
     private var hadSseDisconnect: Boolean = false
+
+    private val defaultIncludePrereleases: Boolean =
+        GitHubUpdatePolicy.stripVersionPrefix(BuildConfig.VERSION_NAME).contains('-')
 
     private val _ui = MutableStateFlow(
         CompanionUiState(
             endpointText = store.loadLastEndpoint()?.let { "${it.host}:${it.port}" } ?: "",
             readerPrefs = store.loadReaderPrefs(),
-            isEmulatorHost = isRunningOnEmulator()
+            isEmulatorHost = isRunningOnEmulator(),
+            appUpdate = AppUpdateUiState(
+                includePrereleases = store.loadIncludePrereleases(defaultIncludePrereleases)
+            )
         )
     )
     val ui: StateFlow<CompanionUiState> = _ui.asStateFlow()
@@ -117,6 +133,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         updateDownloadJob?.cancel()
+        aiPollJob?.cancel()
         bootstrapJob?.cancel()
         sseReconnectJob?.cancel()
         closeSse()
@@ -376,7 +393,6 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             _ui.update { it.copy(isBootstrapping = true, savedReconnectError = null) }
             try {
                 val boot = api.bootstrap(endpoint, session.sessionToken)
-                val actorStandby = boot.dualAi.actorStatus != "ready"
                 val currentActiveId = _ui.value.activeStory?.id ?: boot.activeStoryId
                 val nextActive = boot.stories.firstOrNull { it.id == currentActiveId }
                     ?: boot.stories.firstOrNull()
@@ -399,7 +415,6 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                         scenarios = boot.scenarios,
                         stories = boot.stories,
                         activeStory = nextActive,
-                        simulationFallback = actorStandby,
                         connectionError = null,
                         savedReconnectError = null
                     )
@@ -509,13 +524,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                 scheduleSseReconnect()
             }
             is LanSseMessage.AiStatus -> {
-                _ui.update {
-                    it.copy(
-                        dualAi = msg.info,
-                        directorEnabled = msg.info.directorEnabled,
-                        simulationFallback = msg.info.actorStatus != "ready"
-                    )
-                }
+                applyIncomingDualAiStatus(msg.info, msg.info.directorEnabled)
             }
             is LanSseMessage.StoryUpdated -> {
                 if (_ui.value.streamingMessageId == null) {
@@ -708,7 +717,6 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             try {
                 val boot = api.bootstrap(endpoint, sess.sessionToken)
-                val actorStandby = boot.dualAi.actorStatus != "ready"
                 val currentActiveId = _ui.value.activeStory?.id ?: boot.activeStoryId
                 val nextActive = boot.stories.firstOrNull { it.id == currentActiveId }
                     ?: _ui.value.activeStory
@@ -721,8 +729,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                         characters = boot.characters,
                         scenarios = boot.scenarios,
                         stories = boot.stories,
-                        activeStory = nextActive,
-                        simulationFallback = actorStandby
+                        activeStory = nextActive
                     )
                 }
             } catch (e: CancellationException) {
@@ -859,14 +866,153 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setSimulationMode(enabled: Boolean) {
-        _ui.update { it.copy(simulationFallback = enabled) }
+        _ui.update {
+            it.copy(
+                simulationFallback = enabled,
+                aiStartWarning = if (enabled) null else it.aiStartWarning
+            )
+        }
+    }
+
+    fun dismissAiStartWarning() {
+        _ui.update { it.copy(aiStartWarning = null) }
+    }
+
+    private fun checkDualAiReadyOrWarn(): Boolean {
+        val cur = _ui.value
+        if (cur.simulationFallback) return true
+        val actorReady = cur.dualAi.actorStatus == "ready"
+        val directorReady = cur.directorEnabled && cur.dualAi.directorStatus == "ready"
+        if (actorReady && directorReady) return true
+        val msg = when {
+            !actorReady && !directorReady ->
+                "Entrambe le AI (Attore in GPU VRAM e Regista in CPU/RAM) sono spente sul PC. Avviale qui sotto prima di inviare un messaggio."
+            !actorReady ->
+                "L'AI Attore (GPU VRAM) è spenta sul PC. Avviala qui sotto prima di inviare un messaggio."
+            else ->
+                "L'AI Regista (CPU/RAM) è disattivata o spenta sul PC. Avviala qui sotto prima di inviare un messaggio."
+        }
+        _ui.update {
+            it.copy(
+                aiStartWarning = AiStartWarningState(
+                    missingActor = !actorReady,
+                    missingDirector = !directorReady,
+                    message = msg
+                )
+            )
+        }
+        return false
+    }
+
+    private fun applyIncomingDualAiStatus(info: DualAiInfo, directorEnabled: Boolean) {
+        val prev = _ui.value
+        val actorReady = info.actorStatus == "ready"
+        val directorReady = directorEnabled && info.directorStatus == "ready"
+        val actorStarting = info.actorStatus == "starting"
+        val directorStarting = info.directorStatus == "starting"
+
+        val toast = when {
+            actorReady && prev.dualAi.actorStatus != "ready" && (prev.startingActorOnPc || prev.dualAi.actorStatus == "starting") &&
+                directorReady && prev.dualAi.directorStatus != "ready" && (prev.startingDirectorOnPc || prev.dualAi.directorStatus == "starting") ->
+                "✓ AI Attore e AI Regista avviate e pronte sul PC."
+            actorReady && prev.dualAi.actorStatus != "ready" && (prev.startingActorOnPc || prev.dualAi.actorStatus == "starting") ->
+                "✓ AI Attore (GPU VRAM) avviata e pronta sul PC."
+            directorReady && prev.dualAi.directorStatus != "ready" && (prev.startingDirectorOnPc || prev.dualAi.directorStatus == "starting") ->
+                "✓ AI Regista (CPU/RAM) avviata e pronta sul PC."
+            info.actorStatus == "error" && (prev.startingActorOnPc || prev.dualAi.actorStatus == "starting") ->
+                info.actorStatusMessage.ifBlank { "Errore durante l'avvio dell'AI Attore sul PC." }
+            info.directorStatus == "error" && (prev.startingDirectorOnPc || prev.dualAi.directorStatus == "starting") ->
+                info.directorStatusMessage.ifBlank { "Errore durante l'avvio dell'AI Regista sul PC." }
+            else -> prev.toastMessage
+        }
+
+        val nextStartingActor = actorStarting && !actorReady
+        val nextStartingDirector = directorStarting && !directorReady
+
+        val nextWarning = if (actorReady && directorReady) {
+            null
+        } else {
+            prev.aiStartWarning?.copy(
+                missingActor = !actorReady,
+                missingDirector = !directorReady
+            )
+        }
+
+        _ui.update {
+            it.copy(
+                dualAi = info,
+                directorEnabled = directorEnabled,
+                startingActorOnPc = nextStartingActor,
+                startingDirectorOnPc = nextStartingDirector,
+                aiStartWarning = nextWarning,
+                toastMessage = toast
+            )
+        }
+    }
+
+    private fun startAiStatusPollIfNeeded() {
+        if (aiPollJob?.isActive == true) return
+        aiPollJob = viewModelScope.launch {
+            repeat(45) {
+                kotlinx.coroutines.delay(2000)
+                val cur = _ui.value
+                if (!cur.startingActorOnPc && !cur.startingDirectorOnPc) {
+                    return@launch
+                }
+                val sess = cur.session ?: return@launch
+                val endpoint = LanEndpoint(sess.host, sess.port)
+                runCatching { api.getAiStatus(endpoint, sess.sessionToken) }
+                    .onSuccess { status ->
+                        applyIncomingDualAiStatus(status.dualAi, status.directorEnabled)
+                    }
+            }
+        }
+    }
+
+    fun startAiEnginesOnPc(role: String) {
+        val sess = _ui.value.session ?: return
+        val endpoint = LanEndpoint(sess.host, sess.port)
+        val wantActor = role == "actor" || role == "both"
+        val wantDirector = role == "director" || role == "both"
+        val startingMsg = when (role) {
+            "actor" -> "Avvio AI Attore (GPU VRAM) sul PC in corso…"
+            "director" -> "Avvio AI Regista (CPU/RAM) sul PC in corso…"
+            else -> "Avvio di entrambe le AI sul PC in corso…"
+        }
+
+        viewModelScope.launch {
+            _ui.update {
+                it.copy(
+                    startingActorOnPc = it.startingActorOnPc || (wantActor && it.dualAi.actorStatus != "ready"),
+                    startingDirectorOnPc = it.startingDirectorOnPc || (wantDirector && (!it.directorEnabled || it.dualAi.directorStatus != "ready")),
+                    toastMessage = startingMsg
+                )
+            }
+            try {
+                val res = api.startAi(endpoint, sess.sessionToken, role)
+                applyIncomingDualAiStatus(res.dualAi, res.directorEnabled)
+                if (res.message.isNotBlank()) {
+                    _ui.update { it.copy(toastMessage = res.message) }
+                }
+                startAiStatusPollIfNeeded()
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(
+                        startingActorOnPc = if (wantActor) false else it.startingActorOnPc,
+                        startingDirectorOnPc = if (wantDirector) false else it.startingDirectorOnPc
+                    )
+                }
+                showErrorOrInvalidate(e)
+            }
+        }
     }
 
     fun startStoryWithAi() {
         val sess = _ui.value.session ?: return
         val story = _ui.value.activeStory ?: return
+        if (!checkDualAiReadyOrWarn()) return
         val endpoint = LanEndpoint(sess.host, sess.port)
-        val useSim = if (_ui.value.dualAi.actorStatus != "ready" && _ui.value.simulationFallback) true else null
+        val useSim = if (_ui.value.simulationFallback) true else null
         if (!_ui.value.sseConnected) {
             startSse(sess)
         }
@@ -908,8 +1054,9 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             }
             return
         }
+        if (!checkDualAiReadyOrWarn()) return
         val endpoint = LanEndpoint(sess.host, sess.port)
-        val useSim = if (_ui.value.dualAi.actorStatus != "ready" && _ui.value.simulationFallback) true else null
+        val useSim = if (_ui.value.simulationFallback) true else null
         if (!_ui.value.sseConnected) {
             startSse(sess)
         }
@@ -940,13 +1087,14 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun sendMessage(content: String) {
+    fun sendMessage(content: String): Boolean {
         val trimmed = content.trim()
-        if (trimmed.isEmpty()) return
-        val sess = _ui.value.session ?: return
-        val story = _ui.value.activeStory ?: return
+        if (trimmed.isEmpty()) return false
+        val sess = _ui.value.session ?: return false
+        val story = _ui.value.activeStory ?: return false
+        if (!checkDualAiReadyOrWarn()) return false
         val endpoint = LanEndpoint(sess.host, sess.port)
-        val useSim = if (_ui.value.dualAi.actorStatus != "ready" && _ui.value.simulationFallback) true else null
+        val useSim = if (_ui.value.simulationFallback) true else null
         if (!_ui.value.sseConnected) {
             startSse(sess)
         }
@@ -977,6 +1125,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                 showErrorOrInvalidate(e)
             }
         }
+        return true
     }
 
     fun stopGeneration() {
@@ -992,8 +1141,9 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     fun regenerateVariant(messageId: String) {
         val sess = _ui.value.session ?: return
         val story = _ui.value.activeStory ?: return
+        if (!checkDualAiReadyOrWarn()) return
         val endpoint = LanEndpoint(sess.host, sess.port)
-        val useSim = if (_ui.value.dualAi.actorStatus != "ready" && _ui.value.simulationFallback) true else null
+        val useSim = if (_ui.value.simulationFallback) true else null
         if (!_ui.value.sseConnected) {
             startSse(sess)
         }
@@ -1289,6 +1439,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     // ------------------------------------------------------------------
 
     fun setIncludePrereleases(include: Boolean) {
+        store.saveIncludePrereleases(include)
         _ui.update {
             it.copy(
                 appUpdate = it.appUpdate.copy(
@@ -1298,7 +1449,11 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                     updateAvailable = false,
                     downloadedApkPath = null,
                     verifiedSha256 = null,
-                    message = "Preferenza aggiornata: premi «Controlla su GitHub» per verificare di nuovo."
+                    message = if (include) {
+                        "Build pre-release abilitate: premi «Controlla su GitHub» per verificare di nuovo."
+                    } else {
+                        "Download pre-release disattivato: premi «Controlla su GitHub» per cercare solo release stabili."
+                    }
                 )
             )
         }
@@ -1365,6 +1520,17 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun downloadAndInstallAppUpdate() {
         val release = _ui.value.appUpdate.latestRelease ?: return
+        if (release.isPrerelease && !_ui.value.appUpdate.includePrereleases) {
+            _ui.update {
+                it.copy(
+                    appUpdate = it.appUpdate.copy(
+                        status = AppUpdateStatus.ERROR,
+                        message = "Il download delle build pre-release (alpha / rc) è disattivato."
+                    )
+                )
+            }
+            return
+        }
         if (updateDownloadJob?.isActive == true) return
         val updatesDir = ApkInstallerHelper.updatesCacheDir(getApplication())
 
@@ -1525,6 +1691,24 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     private fun showErrorOrInvalidate(err: Throwable) {
         if (err is LanApiException && err.httpCode == 401) {
             handleSessionInvalidated(err.message)
+        } else if (err is LanApiException && err.errorCode in setOf("ACTOR_NOT_READY", "DIRECTOR_NOT_READY", "DUAL_AI_NOT_READY")) {
+            val actorReady = _ui.value.dualAi.actorStatus == "ready"
+            val directorReady = _ui.value.directorEnabled && _ui.value.dualAi.directorStatus == "ready"
+            val cleanMsg = err.message
+                .removePrefix("DUAL_AI_NOT_READY:")
+                .removePrefix("ACTOR_NOT_READY:")
+                .removePrefix("DIRECTOR_NOT_READY:")
+                .trim()
+            _ui.update {
+                it.copy(
+                    aiStartWarning = AiStartWarningState(
+                        missingActor = !actorReady || err.errorCode != "DIRECTOR_NOT_READY",
+                        missingDirector = !directorReady || err.errorCode != "ACTOR_NOT_READY",
+                        message = cleanMsg
+                    ),
+                    toastMessage = cleanMsg
+                )
+            }
         } else {
             _ui.update { it.copy(toastMessage = err.message ?: "Operazione non riuscita.") }
         }

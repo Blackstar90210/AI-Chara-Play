@@ -173,6 +173,14 @@ class LanApiClient {
         return executeJson(endpoint, "/api/v2/lan/ai/director", method = "POST", token = token, bodyJson = body)
     }
 
+    suspend fun getAiStatus(endpoint: LanEndpoint, token: String): DirectorStatusResponse =
+        executeJson(endpoint, "/api/v2/lan/ai/status", method = "GET", token = token)
+
+    suspend fun startAi(endpoint: LanEndpoint, token: String, role: String): StartAiResponse {
+        val body = json.encodeToString(StartAiRequest(role = role))
+        return executeJson(endpoint, "/api/v2/lan/ai/start", method = "POST", token = token, bodyJson = body)
+    }
+
     suspend fun listStories(endpoint: LanEndpoint, token: String): List<Story> =
         executeJson(endpoint, "/api/v2/lan/stories", method = "GET", token = token)
 

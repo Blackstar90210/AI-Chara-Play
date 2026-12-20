@@ -185,6 +185,7 @@ pub fn run() {
             commands::regenerate_chat_variant,
             commands::stop_generation,
             commands::get_updates_status,
+            commands::set_update_include_prereleases,
             commands::check_github_updates,
             commands::browse_update_zip,
             commands::inspect_local_update_zip,

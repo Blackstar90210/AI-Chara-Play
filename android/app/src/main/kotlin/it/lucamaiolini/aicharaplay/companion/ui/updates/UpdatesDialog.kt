@@ -109,7 +109,11 @@ fun UpdatesDialog(
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = "Consigliato se stai provando versioni in anteprima.",
+                            text = if (updateState.includePrereleases) {
+                                "Le build in anteprima (alpha / rc) possono essere scaricate."
+                            } else {
+                                "Disattivato: impedisce il download delle build pre-release (solo versioni stabili)."
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -214,6 +214,20 @@ data class DirectorStatusResponse(
 )
 
 @Serializable
+data class StartAiRequest(
+    val role: String
+)
+
+@Serializable
+data class StartAiResponse(
+    val started: Boolean = false,
+    val role: String = "both",
+    val message: String = "",
+    @SerialName("director_enabled") val directorEnabled: Boolean = true,
+    @SerialName("dual_ai") val dualAi: DualAiInfo = DualAiInfo()
+)
+
+@Serializable
 data class StartStoryInput(
     @SerialName("target_character_id") val targetCharacterId: String? = null,
     @SerialName("use_simulation") val useSimulation: Boolean? = null

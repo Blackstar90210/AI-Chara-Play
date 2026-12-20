@@ -370,6 +370,137 @@
     return getDualAiState().actor_status === "ready";
   }
 
+  function isDirectorReady() {
+    var dual = getDualAiState();
+    return Boolean(state.directorEnabled && dual.director_enabled !== false && dual.director_status === "ready");
+  }
+
+  function isDualAiReady() {
+    return isActorReady() && isDirectorReady();
+  }
+
+  function getMissingAiRolesText(actorReady, directorReady) {
+    if (!actorReady && !directorReady) {
+      return "sia l'AI Attore (GPU VRAM) sia l'AI Regista (CPU/RAM)";
+    }
+    if (!actorReady) {
+      return "l'AI Attore (GPU VRAM)";
+    }
+    return "l'AI Regista (CPU/RAM)";
+  }
+
+  function updateAiNotReadyUI() {
+    var dual = getDualAiState();
+    var actorReady = isActorReady();
+    var directorReady = isDirectorReady();
+    var actorStarting = Boolean(state.startingRoles.actor || dual.actor_status === "starting");
+    var directorStarting = Boolean(state.startingRoles.director || dual.director_status === "starting");
+    var bothReady = actorReady && directorReady;
+    var showAlert = Boolean(state.actorNeedsSetupAlert && !bothReady && !state.simulationMode);
+
+    var alertBanner = byId("actorNotReadyBanner");
+    if (alertBanner) {
+      alertBanner.classList.toggle("is-hidden", !showAlert);
+    }
+
+    var titleText;
+    var descText;
+    if (!actorReady && !directorReady) {
+      titleText = "Invio bloccato: AI Attore e AI Regista spente.";
+      descText = "Per mantenere coerenza narrativa, avvia entrambe le AI prima di inviare un messaggio (oppure attiva la prova simulata).";
+    } else if (!actorReady) {
+      titleText = "Invio bloccato: AI Attore (GPU VRAM) spenta.";
+      descText = "Avvia l'AI Attore prima di inviare un messaggio, oppure attiva la prova simulata.";
+    } else {
+      titleText = "Invio bloccato: AI Regista (CPU/RAM) spenta.";
+      descText = "Avvia l'AI Regista prima di inviare un messaggio (evita falle logiche in chat), oppure attiva la prova simulata.";
+    }
+
+    setText("actorAlertTitle", titleText);
+    setText("actorAlertText", descText);
+
+    var btnBannerBoth = byId("btnAlertStartBoth");
+    var btnBannerActor = byId("btnAlertStartActor");
+    var btnBannerDirector = byId("btnAlertStartDirector");
+    if (btnBannerBoth) {
+      btnBannerBoth.classList.toggle("is-hidden", actorReady || directorReady);
+      btnBannerBoth.disabled = actorStarting && directorStarting;
+      btnBannerBoth.textContent = (actorStarting || directorStarting) ? "Avvio…" : "Avvia entrambe";
+    }
+    if (btnBannerActor) {
+      btnBannerActor.classList.toggle("is-hidden", actorReady || !directorReady);
+      btnBannerActor.disabled = actorStarting;
+      btnBannerActor.textContent = actorStarting ? "Avvio Attore…" : "Avvia Attore";
+    }
+    if (btnBannerDirector) {
+      btnBannerDirector.classList.toggle("is-hidden", directorReady || !actorReady);
+      btnBannerDirector.disabled = directorStarting;
+      btnBannerDirector.textContent = directorStarting ? "Avvio Regista…" : "Avvia Regista";
+    }
+
+    // Aggiorna la modale #modalAiNotReady se aperta
+    if (isModalOpen("modalAiNotReady")) {
+      if (bothReady || state.simulationMode) {
+        state.actorNeedsSetupAlert = false;
+        closeModal("modalAiNotReady");
+        return;
+      }
+      setText(
+        "modalAiNotReadyTitle",
+        (!actorReady && !directorReady)
+          ? "Invio bloccato: entrambe le AI sono spente"
+          : (!actorReady ? "Invio bloccato: AI Attore spenta" : "Invio bloccato: AI Regista spenta")
+      );
+      setText(
+        "modalAiNotReadyText",
+        "Prima di inviare devi attivare " + getMissingAiRolesText(actorReady, directorReady) +
+          ". Puoi avviarle subito qui sotto oppure usare la «Prova simulata»."
+      );
+      var statusHost = byId("modalAiNotReadyStatus");
+      if (statusHost) {
+        clearNode(statusHost);
+        var actorBadge = actorReady ? "✓ Pronta" : (actorStarting ? "Avvio in corso…" : "Spenta");
+        var dirBadge = directorReady ? "✓ Pronta" : (directorStarting ? "Avvio in corso…" : (state.directorEnabled ? "Spenta" : "Disattivata"));
+        statusHost.appendChild(el("div", { className: "row-between" }, [
+          el("strong", { text: "AI Attore (GPU VRAM)" }),
+          el("span", { className: "pill pill-sm " + (actorReady ? "pill-ok" : (actorStarting ? "pill-accent" : "")), text: actorBadge })
+        ]));
+        statusHost.appendChild(el("div", { className: "row-between mt-sm" }, [
+          el("strong", { text: "AI Regista (CPU/RAM)" }),
+          el("span", { className: "pill pill-sm " + (directorReady ? "pill-ok" : (directorStarting ? "pill-accent" : "")), text: dirBadge })
+        ]));
+      }
+      var btnModalBoth = byId("btnAiModalStartBoth");
+      var btnModalActor = byId("btnAiModalStartActor");
+      var btnModalDirector = byId("btnAiModalStartDirector");
+      if (btnModalBoth) {
+        btnModalBoth.classList.toggle("is-hidden", actorReady || directorReady);
+        btnModalBoth.disabled = actorStarting && directorStarting;
+        btnModalBoth.textContent = (actorStarting || directorStarting) ? "Avvio in corso…" : "Avvia entrambe";
+      }
+      if (btnModalActor) {
+        btnModalActor.classList.toggle("is-hidden", actorReady || !directorReady);
+        btnModalActor.disabled = actorStarting;
+        btnModalActor.textContent = actorStarting ? "Avvio Attore…" : "Avvia Attore";
+      }
+      if (btnModalDirector) {
+        btnModalDirector.classList.toggle("is-hidden", directorReady || !actorReady);
+        btnModalDirector.disabled = directorStarting;
+        btnModalDirector.textContent = directorStarting ? "Avvio Regista…" : "Avvia Regista";
+      }
+    }
+  }
+
+  function showDualAiBlockedWarning() {
+    state.actorNeedsSetupAlert = true;
+    openModal("modalAiNotReady");
+    updateAiNotReadyUI();
+    renderCenterStage();
+    var actorReady = isActorReady();
+    var directorReady = isDirectorReady();
+    showToast("Invio bloccato: avvia prima " + getMissingAiRolesText(actorReady, directorReady) + ".");
+  }
+
   function getActiveModelForRole(role) {
     var dual = getDualAiState();
     var targetId = role === "director" ? dual.director_model_id : dual.actor_model_id;
@@ -1676,11 +1807,7 @@
         : ("Chiede subito all'AI Regista di creare un evento dal Lorebook (" + enabledLoreCount + (enabledLoreCount === 1 ? " voce attiva" : " voci attive") + ")");
     }
 
-    var alertBanner = byId("actorNotReadyBanner");
-    if (alertBanner) {
-      var showAlert = Boolean(state.actorNeedsSetupAlert && !isActorReady() && !state.simulationMode);
-      alertBanner.classList.toggle("is-hidden", !showAlert);
-    }
+    updateAiNotReadyUI();
 
     var simChk = byId("chkSimulationMode");
     if (simChk) {
@@ -2814,14 +2941,15 @@
   }
 
   function isActorNotReadyError(err, code) {
-    if (code === "ACTOR_NOT_READY") {
+    var checkCodes = ["ACTOR_NOT_READY", "DIRECTOR_NOT_READY", "DUAL_AI_NOT_READY"];
+    if (checkCodes.indexOf(code) !== -1) {
       return true;
     }
-    if (err && err.code === "ACTOR_NOT_READY") {
+    if (err && checkCodes.indexOf(err.code) !== -1) {
       return true;
     }
     var msg = getErrorMessage(err);
-    return msg.indexOf("ACTOR_NOT_READY") !== -1;
+    return checkCodes.some(function (c) { return msg.indexOf(c) !== -1; });
   }
 
   function handleToggleSimulationMode(enabled) {
@@ -2829,6 +2957,7 @@
     saveSimulationPreference(state.simulationMode);
     if (state.simulationMode) {
       state.actorNeedsSetupAlert = false;
+      closeModal("modalAiNotReady");
     }
     renderCenterStage();
     renderRightPanel();
@@ -2904,7 +3033,28 @@
   }
 
   async function handleStartAiRole(role) {
+    if (role === "director" && !state.directorEnabled) {
+      await handleToggleDirectorGlobal(true);
+      updateAiNotReadyUI();
+      return;
+    }
     return runRoleStartTransition(role, false);
+  }
+
+  async function handleStartBothAiRoles() {
+    var jobs = [];
+    if (!isActorReady() && !state.startingRoles.actor) {
+      jobs.push(runRoleStartTransition("actor", false));
+    }
+    if (!isDirectorReady() && !state.startingRoles.director) {
+      if (!state.directorEnabled) {
+        jobs.push(handleToggleDirectorGlobal(true));
+      } else {
+        jobs.push(runRoleStartTransition("director", false));
+      }
+    }
+    await Promise.all(jobs);
+    updateAiNotReadyUI();
   }
 
   async function handleStopAiRole(role) {
@@ -2998,11 +3148,10 @@
     }
 
     var actorReady = isActorReady();
+    var directorReady = isDirectorReady();
     var useSim = Boolean(state.simulationMode);
-    if (!actorReady && !useSim) {
-      state.actorNeedsSetupAlert = true;
-      renderCenterStage();
-      showToast("L'AI Attore non è ancora pronta: apri «Modelli AI» o attiva «Prova simulata».");
+    if ((!actorReady || !directorReady) && !useSim) {
+      showDualAiBlockedWarning();
       return;
     }
 
@@ -3054,9 +3203,7 @@
       state.pendingScrollToBottom = false;
       state.autoFollowBottom = false;
       if (isActorNotReadyError(err)) {
-        state.actorNeedsSetupAlert = true;
-        renderCenterStage();
-        showToast("L'AI Attore non è ancora pronta: apri «Modelli AI» o attiva «Prova simulata».");
+        showDualAiBlockedWarning();
         return;
       }
       renderCenterStage();
@@ -3150,9 +3297,7 @@
       state.pendingScrollToBottom = false;
       state.autoFollowBottom = false;
       if (isActorNotReadyError(err)) {
-        state.actorNeedsSetupAlert = true;
-        renderCenterStage();
-        showToast("L'AI Attore non è ancora pronta: apri «Modelli AI» o attiva «Prova simulata».");
+        showDualAiBlockedWarning();
         return;
       }
       renderCenterStage();
@@ -3214,12 +3359,9 @@
       return;
     }
 
-    var actorReady = isActorReady();
     var useSim = Boolean(state.simulationMode);
-    if (!actorReady && !useSim) {
-      state.actorNeedsSetupAlert = true;
-      renderCenterStage();
-      showToast("L'AI Attore non è ancora pronta: apri «Modelli AI» o attiva «Prova simulata».");
+    if (!isDualAiReady() && !useSim) {
+      showDualAiBlockedWarning();
       return;
     }
 
@@ -3320,12 +3462,10 @@
       state.pendingScrollToBottom = false;
       state.autoFollowBottom = false;
       if (isActorNotReadyError(err)) {
-        state.actorNeedsSetupAlert = true;
         if (draftToRestore && !input.value) {
           input.value = draftToRestore;
         }
-        renderCenterStage();
-        showToast("L'AI Attore non è ancora pronta: configura un modello in «Modelli AI».");
+        showDualAiBlockedWarning();
         return;
       }
       if (draftToRestore && !input.value) {
@@ -3342,10 +3482,8 @@
     }
     var actorReady = isActorReady();
     var useSim = Boolean(state.simulationMode);
-    if (!actorReady && !useSim) {
-      state.actorNeedsSetupAlert = true;
-      renderCenterStage();
-      showToast("L'AI Attore non è ancora pronta: apri «Modelli AI» o attiva «Prova simulata».");
+    if (!isDualAiReady() && !useSim) {
+      showDualAiBlockedWarning();
       return;
     }
 
@@ -3409,7 +3547,8 @@
       state.pendingScrollToBottom = false;
       state.autoFollowBottom = false;
       if (isActorNotReadyError(err)) {
-        state.actorNeedsSetupAlert = true;
+        showDualAiBlockedWarning();
+        return;
       }
       renderCenterStage();
       showToast(getErrorMessage(err));
@@ -5911,6 +6050,33 @@
     renderUpdatesModalBody();
   }
 
+  async function handleToggleIncludePrereleases(include) {
+    var uState = state.updateState;
+    if (uState.isChecking || uState.isApplying || isGithubJobActive(uState.githubJob)) {
+      return;
+    }
+    uState.errorMsg = "";
+    try {
+      if (typeof api().setUpdateIncludePrereleases === "function") {
+        var res = await api().setUpdateIncludePrereleases(Boolean(include));
+        uState.updatesInfo = res;
+      } else if (uState.updatesInfo) {
+        uState.updatesInfo.include_prereleases = Boolean(include);
+      }
+      updateUpdatesButtonState();
+      renderUpdatesModalBody();
+      showToast(
+        Boolean(include)
+          ? "Build pre-release (alpha / rc) abilitate negli aggiornamenti."
+          : "Build pre-release (alpha / rc) disattivate: solo release stabili."
+      );
+    } catch (err) {
+      uState.errorMsg = getErrorMessage(err);
+      renderUpdatesModalBody();
+      showToast(uState.errorMsg);
+    }
+  }
+
   async function handleCheckGithubUpdates() {
     var uState = state.updateState;
     if (uState.isChecking || uState.isApplying) {
@@ -6222,7 +6388,7 @@
     clearNode(body);
 
     var uState = state.updateState;
-    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.3.0-alpha.6");
+    var currentVer = stripVersionPrefix((state.appInfo && state.appInfo.version) || "2.3.0-alpha.7");
     var upd = uState.updatesInfo || {
       app_name: "AI Chara-Play",
       current_version: currentVer,
@@ -6262,6 +6428,17 @@
     }
 
     // 1. Stato attuale & Controllo Online (GitHub Releases)
+    var includePreChk = el("input", {
+      type: "checkbox",
+      id: "chkUpdateIncludePrereleases",
+      checked: upd.include_prereleases !== undefined ? Boolean(upd.include_prereleases) : (installedVer.indexOf("-") !== -1),
+      disabled: Boolean(uState.isChecking || uState.isApplying || isGithubJobActive(uState.githubJob)),
+      onChange: function (ev) {
+        handleToggleIncludePrereleases(Boolean(ev.currentTarget.checked));
+      }
+    });
+    var includePreEnabled = includePreChk.checked;
+
     var onlineChildren = [
       el("div", { className: "panel-heading" }, [
         el("h3", { className: "panel-title", text: "1. Stato attuale & Controllo Online (GitHub Releases)" }),
@@ -6272,6 +6449,16 @@
         el("span", { text: "Repository: " + (upd.github_repo || "Blackstar90210/AI-Chara-Play") }),
         el("span", { text: "Ultimo controllo: " + formatUpdateDate(upd.checked_at) })
       ]),
+      el("label", { className: "checkbox-row mt-sm" }, [
+        includePreChk,
+        doc.createTextNode("Consenti download build pre-release (alpha / rc)")
+      ]),
+      el("p", {
+        className: "help-note",
+        text: includePreEnabled
+          ? "Le versioni in anteprima (alpha / rc) possono essere mostrate e scaricate."
+          : "Download pre-release disattivato: verranno mostrate e scaricate solo le versioni stabili ufficiali."
+      }),
       el("div", { className: "update-protected-box" }, [
         el("span", { text: "Cartelle protette: " + protectedLabel }),
         el("span", { className: "pill pill-sm pill-ok", text: "Dati e modelli al sicuro" })
@@ -6320,7 +6507,7 @@
         ]));
       }
       onlineChildren.push(el("div", { className: "update-detail-box update-detail-box-ok" }, relBoxChildren));
-    } else if (remoteReleases.length > 0 && (!ghJob || (!isGithubJobActive(ghJob) && ghJob.status !== "ready"))) {
+    } else if (includePreEnabled && remoteReleases.length > 0 && (!ghJob || (!isGithubJobActive(ghJob) && ghJob.status !== "ready"))) {
       var newerPreview = remoteReleases.find(function (r) {
         if (!r || !r.download_url) { return false; }
         var rv = stripVersionPrefix(r.version || r.tag || "");
@@ -7548,6 +7735,56 @@
       }
     });
 
+    await api().onEvent("ai_status_changed", function (payload) {
+      if (!payload || typeof payload !== "object") {
+        return;
+      }
+      var prevDual = getDualAiState();
+      if (!state.appInfo) {
+        state.appInfo = {};
+      }
+      state.appInfo.dual_ai = payload;
+      if (typeof payload.director_enabled === "boolean") {
+        state.directorEnabled = payload.director_enabled;
+      }
+      if (payload.actor_status === "ready") {
+        state.startingRoles.actor = false;
+        if (prevDual.actor_status !== "ready") {
+          showToast("✓ AI Attore (GPU VRAM) avviata e pronta.");
+        }
+      } else if (payload.actor_status === "starting") {
+        state.startingRoles.actor = true;
+        if (prevDual.actor_status !== "starting") {
+          showToast("Avvio AI Attore (GPU VRAM) in corso…");
+        }
+      } else if (payload.actor_status === "error" || payload.actor_status === "stopped") {
+        state.startingRoles.actor = false;
+      }
+
+      if (payload.director_status === "ready") {
+        state.startingRoles.director = false;
+        if (prevDual.director_status !== "ready") {
+          showToast("✓ AI Regista (CPU/RAM) avviata e pronta.");
+        }
+      } else if (payload.director_status === "starting") {
+        state.startingRoles.director = true;
+        if (prevDual.director_status !== "starting") {
+          showToast("Avvio AI Regista (CPU/RAM) in corso…");
+        }
+      } else if (payload.director_status === "error" || payload.director_status === "stopped" || payload.director_status === "disabled") {
+        state.startingRoles.director = false;
+      }
+
+      if (isDualAiReady()) {
+        state.actorNeedsSetupAlert = false;
+      }
+      renderRightPanel();
+      updateAiNotReadyUI();
+      if (isModalOpen("modalModels")) {
+        renderModelsModalSections();
+      }
+    });
+
     await api().onEvent("lan_state_changed", function (payload) {
       if (!payload || typeof payload !== "object") {
         return;
@@ -7781,6 +8018,25 @@
       btnPickLocalUpdateZip.addEventListener("click", handleBrowseUpdateZip);
     }
 
+    var btnAlertStartBoth = byId("btnAlertStartBoth");
+    if (btnAlertStartBoth) {
+      btnAlertStartBoth.addEventListener("click", handleStartBothAiRoles);
+    }
+
+    var btnAlertStartActor = byId("btnAlertStartActor");
+    if (btnAlertStartActor) {
+      btnAlertStartActor.addEventListener("click", function () {
+        handleStartAiRole("actor");
+      });
+    }
+
+    var btnAlertStartDirector = byId("btnAlertStartDirector");
+    if (btnAlertStartDirector) {
+      btnAlertStartDirector.addEventListener("click", function () {
+        handleStartAiRole("director");
+      });
+    }
+
     var btnAlertOpenModels = byId("btnAlertOpenModels");
     if (btnAlertOpenModels) {
       btnAlertOpenModels.addEventListener("click", openModelsModal);
@@ -7791,6 +8047,40 @@
       btnAlertEnableSim.addEventListener("click", function () {
         handleToggleSimulationMode(true);
       });
+    }
+
+    var btnAiModalOpenModels = byId("btnAiModalOpenModels");
+    if (btnAiModalOpenModels) {
+      btnAiModalOpenModels.addEventListener("click", function () {
+        closeModal("modalAiNotReady");
+        openModelsModal();
+      });
+    }
+
+    var btnAiModalEnableSim = byId("btnAiModalEnableSim");
+    if (btnAiModalEnableSim) {
+      btnAiModalEnableSim.addEventListener("click", function () {
+        handleToggleSimulationMode(true);
+      });
+    }
+
+    var btnAiModalStartActor = byId("btnAiModalStartActor");
+    if (btnAiModalStartActor) {
+      btnAiModalStartActor.addEventListener("click", function () {
+        handleStartAiRole("actor");
+      });
+    }
+
+    var btnAiModalStartDirector = byId("btnAiModalStartDirector");
+    if (btnAiModalStartDirector) {
+      btnAiModalStartDirector.addEventListener("click", function () {
+        handleStartAiRole("director");
+      });
+    }
+
+    var btnAiModalStartBoth = byId("btnAiModalStartBoth");
+    if (btnAiModalStartBoth) {
+      btnAiModalStartBoth.addEventListener("click", handleStartBothAiRoles);
     }
 
     var chkSimulationMode = byId("chkSimulationMode");

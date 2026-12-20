@@ -401,6 +401,25 @@ pub fn build_dual_ai_info(
     }
 }
 
+pub fn build_dual_ai_info_with_starting(
+    director_enabled: bool,
+    dual_ai_snapshot: Option<&DualAiStatusSnapshot>,
+    starting_actor: bool,
+    starting_director: bool,
+) -> DualAiInfo {
+    let mut info = build_dual_ai_info(director_enabled, dual_ai_snapshot);
+    if starting_actor && info.actor_status != "ready" {
+        info.actor_status = "starting".to_string();
+        info.actor_status_message = "Avvio AI Attore (GPU VRAM) in corso...".to_string();
+    }
+    if starting_director && info.director_status != "ready" {
+        info.director_enabled = true;
+        info.director_status = "starting".to_string();
+        info.director_status_message = "Avvio AI Regista (CPU/RAM) in corso...".to_string();
+    }
+    info
+}
+
 pub fn build_app_info(
     portable: &PortablePaths,
     migration: &MigrationReport,
@@ -575,6 +594,13 @@ pub async fn set_director_enabled(
 ) -> Result<bool, String> {
     let saved = state.db.set_director_enabled(enabled)?;
     if saved {
+        let pre_snap = state.orchestrator.status_snapshot();
+        state.events.emit_ai_status(build_dual_ai_info_with_starting(
+            true,
+            Some(&pre_snap),
+            false,
+            true,
+        ));
         let _ = state.orchestrator.start_role("director").await;
     } else {
         state.orchestrator.stop_role("director");
@@ -1089,7 +1115,20 @@ pub async fn activate_model(
         .set_active_model(&model_id, &role)?
         .ok_or_else(|| "Modello non installato per questo ruolo.".to_string())?;
 
+    let pre_dir_en = state.db.get_director_enabled().unwrap_or(false);
+    let pre_snap = state.orchestrator.status_snapshot();
+    state.events.emit_ai_status(build_dual_ai_info_with_starting(
+        pre_dir_en,
+        Some(&pre_snap),
+        role == "actor",
+        role == "director" && pre_dir_en,
+    ));
     let inst = state.orchestrator.start_role(&role).await?;
+    let post_dir_en = state.db.get_director_enabled().unwrap_or(false);
+    let post_snap = state.orchestrator.status_snapshot();
+    state
+        .events
+        .emit_ai_status(build_dual_ai_info(post_dir_en, Some(&post_snap)));
     Ok(ActivateModelResult {
         model: activated,
         instance_status: inst.status,
@@ -1174,7 +1213,24 @@ pub async fn start_ai_role(
     role: String,
     state: State<'_, AppState>,
 ) -> Result<RoleInstanceSnapshot, String> {
-    state.orchestrator.start_role(&role).await
+    if role != "actor" && role != "director" {
+        return Err("Ruolo AI non valido (usa 'actor' oppure 'director').".to_string());
+    }
+    let dir_en = state.db.get_director_enabled().unwrap_or(false);
+    let pre_snap = state.orchestrator.status_snapshot();
+    state.events.emit_ai_status(build_dual_ai_info_with_starting(
+        dir_en,
+        Some(&pre_snap),
+        role == "actor",
+        role == "director" && dir_en,
+    ));
+    let res = state.orchestrator.start_role(&role).await;
+    let post_dir_en = state.db.get_director_enabled().unwrap_or(false);
+    let post_snap = state.orchestrator.status_snapshot();
+    state
+        .events
+        .emit_ai_status(build_dual_ai_info(post_dir_en, Some(&post_snap)));
+    res
 }
 
 #[tauri::command]
@@ -1185,7 +1241,13 @@ pub fn stop_ai_role(
     if role != "actor" && role != "director" {
         return Err("Ruolo AI non valido (usa 'actor' oppure 'director').".to_string());
     }
-    Ok(state.orchestrator.stop_role(&role))
+    let snap = state.orchestrator.stop_role(&role);
+    let dir_en = state.db.get_director_enabled().unwrap_or(false);
+    let post_snap = state.orchestrator.status_snapshot();
+    state
+        .events
+        .emit_ai_status(build_dual_ai_info(dir_en, Some(&post_snap)));
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -1316,6 +1378,14 @@ pub fn stop_generation(
 #[tauri::command]
 pub fn get_updates_status(state: State<'_, AppState>) -> Result<UpdatesStatus, String> {
     Ok(state.updater.get_status())
+}
+
+#[tauri::command]
+pub fn set_update_include_prereleases(
+    include: bool,
+    state: State<'_, AppState>,
+) -> Result<UpdatesStatus, String> {
+    state.updater.set_include_prereleases(include)
 }
 
 #[tauri::command]
@@ -1561,7 +1631,7 @@ mod tests {
 
         assert_eq!(json["app_name"], "AI Chara-Play");
         assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(json["version"], "2.3.0-alpha.6");
+        assert_eq!(json["version"], "2.3.0-alpha.7");
         assert_eq!(json["runtime_mode"], "tauri-native-portable");
         assert_eq!(
             json["phase"],

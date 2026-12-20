@@ -128,6 +128,18 @@ class SecureTokenStore(context: Context) {
         )
     }
 
+    fun saveIncludePrereleases(include: Boolean) {
+        prefs.edit().putBoolean(KEY_INCLUDE_PRERELEASES, include).apply()
+    }
+
+    fun loadIncludePrereleases(defaultValue: Boolean): Boolean {
+        return if (prefs.contains(KEY_INCLUDE_PRERELEASES)) {
+            prefs.getBoolean(KEY_INCLUDE_PRERELEASES, defaultValue)
+        } else {
+            defaultValue
+        }
+    }
+
     companion object {
         private const val PREFS_NAME = "aicp_lan_secure_prefs"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
@@ -141,5 +153,6 @@ class SecureTokenStore(context: Context) {
         private const val KEY_DARK_THEME = "reader_dark_theme"
         private const val KEY_SERIF_FONT = "reader_serif_font"
         private const val KEY_FONT_SIZE = "reader_font_size"
+        private const val KEY_INCLUDE_PRERELEASES = "update_include_prereleases"
     }
 }

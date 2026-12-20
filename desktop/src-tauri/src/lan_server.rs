@@ -3,7 +3,7 @@ use crate::chat_service::{
     regenerate_director_memory_shared, send_chat_message_shared, start_story_with_ai_shared,
     trigger_lore_event_shared,
 };
-use crate::commands::{build_dual_ai_info, DualAiInfo};
+use crate::commands::{build_dual_ai_info, build_dual_ai_info_with_starting, DualAiInfo};
 use crate::db::{
     Character, DatabaseManager, DeleteResult, LorebookEntry, LorebookInput, MemoryUpdateInput,
     Message, Persona, Scenario, SendMessageInput, Story, StoryCreateInput, StoryMemory,
@@ -501,6 +501,7 @@ fn build_lan_router(ctx: HttpContext) -> Router {
         .route("/api/v2/lan/bootstrap", get(handle_bootstrap))
         .route("/api/v2/lan/ai/status", get(handle_ai_status))
         .route("/api/v2/lan/ai/director", post(handle_set_director))
+        .route("/api/v2/lan/ai/start", post(handle_start_ai))
         .route("/api/v2/lan/stories", get(handle_list_stories).post(handle_create_story))
         .route(
             "/api/v2/lan/stories/:id",
@@ -562,14 +563,18 @@ fn auth_error_response(err: LanAuthError) -> Response {
 }
 
 fn domain_error_response(err: String) -> Response {
-    let status = if err.contains("non trovat") {
-        StatusCode::NOT_FOUND
-    } else if err.starts_with("ACTOR_NOT_READY:") || err.starts_with("DIRECTOR_NOT_READY:") {
-        StatusCode::CONFLICT
+    let (status, code) = if err.contains("non trovat") {
+        (StatusCode::NOT_FOUND, "REQUEST_ERROR")
+    } else if err.starts_with("DUAL_AI_NOT_READY:") {
+        (StatusCode::CONFLICT, "DUAL_AI_NOT_READY")
+    } else if err.starts_with("ACTOR_NOT_READY:") {
+        (StatusCode::CONFLICT, "ACTOR_NOT_READY")
+    } else if err.starts_with("DIRECTOR_NOT_READY:") {
+        (StatusCode::CONFLICT, "DIRECTOR_NOT_READY")
     } else {
-        StatusCode::BAD_REQUEST
+        (StatusCode::BAD_REQUEST, "REQUEST_ERROR")
     };
-    api_error(status, "REQUEST_ERROR", err)
+    api_error(status, code, err)
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
@@ -807,6 +812,97 @@ async fn handle_set_director(
         "dual_ai": dual_ai,
     }))
     .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct StartAiBody {
+    role: String,
+}
+
+async fn handle_start_ai(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Json(body): Json<StartAiBody>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let role = body.role.trim().to_ascii_lowercase();
+    if role != "actor" && role != "director" && role != "both" {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_AI_ROLE",
+            "Ruolo AI non valido (usa 'actor', 'director' oppure 'both').",
+        );
+    }
+
+    let start_actor = role == "actor" || role == "both";
+    let start_director = role == "director" || role == "both";
+
+    if start_director {
+        if let Err(e) = ctx.db.set_director_enabled(true) {
+            return domain_error_response(e);
+        }
+        ctx.orchestrator.sync_metadata();
+        ctx.events.emit_stories_changed("director_toggled");
+    }
+
+    let director_enabled = ctx.db.get_director_enabled().unwrap_or(true);
+    let snap = ctx.orchestrator.status_snapshot();
+    let actor_needs_start = start_actor && snap.actor.status != "ready";
+    let director_needs_start = start_director && snap.director.status != "ready";
+
+    let dual_ai = build_dual_ai_info_with_starting(
+        director_enabled,
+        Some(&snap),
+        actor_needs_start,
+        director_needs_start,
+    );
+    ctx.events.emit_ai_status(dual_ai.clone());
+
+    if actor_needs_start {
+        let orch = Arc::clone(&ctx.orchestrator);
+        let db = Arc::clone(&ctx.db);
+        let events = Arc::clone(&ctx.events);
+        tokio::spawn(async move {
+            let _ = orch.start_role("actor").await;
+            let dir_en = db.get_director_enabled().unwrap_or(true);
+            let post_snap = orch.status_snapshot();
+            events.emit_ai_status(build_dual_ai_info(dir_en, Some(&post_snap)));
+        });
+    }
+
+    if director_needs_start {
+        let orch = Arc::clone(&ctx.orchestrator);
+        let db = Arc::clone(&ctx.db);
+        let events = Arc::clone(&ctx.events);
+        tokio::spawn(async move {
+            let _ = orch.start_role("director").await;
+            let dir_en = db.get_director_enabled().unwrap_or(true);
+            let post_snap = orch.status_snapshot();
+            events.emit_ai_status(build_dual_ai_info(dir_en, Some(&post_snap)));
+        });
+    }
+
+    let message = match (actor_needs_start, director_needs_start) {
+        (true, true) => "Avvio di entrambe le AI sul PC in corso (GPU VRAM + CPU/RAM).",
+        (true, false) => "Avvio dell'AI Attore (GPU VRAM) sul PC in corso.",
+        (false, true) => "Avvio dell'AI Regista (CPU/RAM) sul PC in corso.",
+        (false, false) => "I motori AI richiesti sono già attivi e pronti sul PC.",
+    };
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "started": actor_needs_start || director_needs_start,
+            "role": role,
+            "message": message,
+            "director_enabled": director_enabled,
+            "dual_ai": dual_ai,
+        })),
+    )
+        .into_response()
 }
 
 async fn handle_list_stories(

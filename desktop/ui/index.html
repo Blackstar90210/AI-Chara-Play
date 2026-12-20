@@ -271,12 +271,15 @@
           <div class="composer-inner">
             <div id="actorNotReadyBanner" class="actor-alert-banner is-hidden" role="status" aria-live="polite">
               <div class="col-grow">
-                <strong id="actorAlertTitle">AI Attore non ancora pronta.</strong>
-                <span id="actorAlertText" class="help-note">Scarica o avvia un modello locale in «Modelli AI», oppure attiva la modalità prova simulata per testare subito la storia.</span>
+                <strong id="actorAlertTitle">Motori AI non ancora pronti.</strong>
+                <span id="actorAlertText" class="help-note">Avvia sia l'AI Attore (GPU VRAM) sia l'AI Regista (CPU/RAM) prima di inviare un messaggio, oppure attiva la modalità prova simulata.</span>
               </div>
               <div class="row-wrap">
-                <button type="button" id="btnAlertOpenModels" class="btn btn-xs btn-primary">Apri Modelli AI</button>
-                <button type="button" id="btnAlertEnableSim" class="btn btn-xs btn-soft">Attiva prova simulata</button>
+                <button type="button" id="btnAlertStartBoth" class="btn btn-xs btn-primary is-hidden">Avvia entrambe</button>
+                <button type="button" id="btnAlertStartActor" class="btn btn-xs btn-primary is-hidden">Avvia Attore</button>
+                <button type="button" id="btnAlertStartDirector" class="btn btn-xs btn-primary is-hidden">Avvia Regista</button>
+                <button type="button" id="btnAlertOpenModels" class="btn btn-xs">Modelli AI</button>
+                <button type="button" id="btnAlertEnableSim" class="btn btn-xs btn-soft">Prova simulata</button>
               </div>
             </div>
 
@@ -654,6 +657,29 @@
         <span id="lanFooterSummary" class="help-note">Collegamento Wi-Fi spento</span>
         <div class="col-grow"></div>
         <button type="button" class="btn btn-primary" data-close-modal="modalLan">Chiudi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALE: Avviso Motori AI spenti (blocca invio) -->
+  <div id="modalAiNotReady" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalAiNotReadyTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2 id="modalAiNotReadyTitle" class="modal-title">Invio bloccato: avvia le AI</h2>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="modalAiNotReady" aria-label="Chiudi">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="modalAiNotReadyText" class="help-note"></p>
+        <div id="modalAiNotReadyStatus" class="update-detail-box mt-md"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnAiModalOpenModels" class="btn">Modelli AI</button>
+        <button type="button" id="btnAiModalEnableSim" class="btn btn-soft">Prova simulata</button>
+        <div class="col-grow"></div>
+        <button type="button" id="btnAiModalStartActor" class="btn btn-primary is-hidden">Avvia Attore</button>
+        <button type="button" id="btnAiModalStartDirector" class="btn btn-primary is-hidden">Avvia Regista</button>
+        <button type="button" id="btnAiModalStartBoth" class="btn btn-primary is-hidden">Avvia entrambe</button>
+        <button type="button" class="btn" data-close-modal="modalAiNotReady">Chiudi</button>
       </div>
     </div>
   </div>
