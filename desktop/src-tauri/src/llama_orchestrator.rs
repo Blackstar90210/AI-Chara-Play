@@ -20,10 +20,14 @@ use std::time::{Duration, Instant};
 pub const ACTOR_HOST: &str = "127.0.0.1";
 pub const ACTOR_PORT: u16 = 8771;
 pub const ACTOR_CONTEXT_TOKENS: usize = 8192;
+pub const ACTOR_CACHE_RAM_MB: usize = 512;
+pub const ACTOR_CTX_CHECKPOINTS: usize = 4;
 
 pub const DIRECTOR_HOST: &str = "127.0.0.1";
 pub const DIRECTOR_PORT: u16 = 8772;
 pub const DIRECTOR_CONTEXT_TOKENS: usize = 4096;
+pub const DIRECTOR_CACHE_RAM_MB: usize = 0;
+pub const DIRECTOR_CTX_CHECKPOINTS: usize = 2;
 
 pub const VISION_HOST: &str = "127.0.0.1";
 pub const VISION_PORT: u16 = 8773;
@@ -254,14 +258,144 @@ pub fn compute_director_cpu_threads() -> usize {
     (total / 2).clamp(4, 8)
 }
 
-/// Costruisce gli argomenti CLI di `llama-server.exe` garantendo la separazione VRAM (Attore) vs RAM (Regista).
-pub fn build_llama_args(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LlamaServerCapabilities {
+    pub supports_no_mmap: bool,
+    pub supports_parallel: bool,
+    pub supports_cache_ram: bool,
+    pub supports_ctx_checkpoints: bool,
+}
+
+impl LlamaServerCapabilities {
+    pub const fn full_default() -> Self {
+        Self {
+            supports_no_mmap: true,
+            supports_parallel: true,
+            supports_cache_ram: true,
+            supports_ctx_checkpoints: true,
+        }
+    }
+
+    pub const fn minimal_fallback() -> Self {
+        Self {
+            supports_no_mmap: true,
+            supports_parallel: true,
+            supports_cache_ram: false,
+            supports_ctx_checkpoints: false,
+        }
+    }
+}
+
+fn help_contains_flag(help_text: &str, flag: &str) -> bool {
+    let mut search_from = 0;
+    while let Some(rel) = help_text[search_from..].find(flag) {
+        let start = search_from + rel;
+        let end = start + flag.len();
+        let prev_ok = help_text[..start]
+            .chars()
+            .next_back()
+            .map(|c| c.is_whitespace() || c == ',' || c == '(' || c == '[' || c == '|')
+            .unwrap_or(true);
+        let next_ok = help_text[end..]
+            .chars()
+            .next()
+            .map(|c| {
+                c.is_whitespace() || c == ',' || c == ')' || c == ']' || c == '|' || c == '='
+            })
+            .unwrap_or(true);
+        if prev_ok && next_ok {
+            return true;
+        }
+        search_from = end;
+    }
+    false
+}
+
+/// Rileva i flag di risparmio RAM realmente supportati dal binario `llama-server` installato.
+pub fn parse_llama_server_capabilities(help_text: &str) -> LlamaServerCapabilities {
+    if help_text.trim().is_empty() {
+        return LlamaServerCapabilities::minimal_fallback();
+    }
+    LlamaServerCapabilities {
+        supports_no_mmap: help_contains_flag(help_text, "--no-mmap"),
+        supports_parallel: help_contains_flag(help_text, "--parallel"),
+        supports_cache_ram: help_contains_flag(help_text, "--cache-ram"),
+        supports_ctx_checkpoints: help_contains_flag(help_text, "--ctx-checkpoints"),
+    }
+}
+
+/// Interroga `llama-server --help` con timeout breve (5s) e output limitato (anti-deadlock)
+/// per evitare `unknown argument` su binari meno recenti in `runtime/`.
+pub fn probe_llama_server_capabilities(binary: &Path) -> LlamaServerCapabilities {
+    use std::io::Read;
+
+    let mut cmd = Command::new(binary);
+    cmd.arg("--help")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    win32_proc::apply_no_window_single(&mut cmd);
+
+    let Ok(mut child) = cmd.spawn() else {
+        return LlamaServerCapabilities::minimal_fallback();
+    };
+
+    let stdout_handle = child.stdout.take().map(|pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.take(512 * 1024).read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.take(512 * 1024).read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+        }
+    }
+
+    let mut combined = String::new();
+    if let Some(h) = stdout_handle {
+        if let Ok(bytes) = h.join() {
+            combined.push_str(&String::from_utf8_lossy(&bytes));
+            combined.push('\n');
+        }
+    }
+    if let Some(h) = stderr_handle {
+        if let Ok(bytes) = h.join() {
+            combined.push_str(&String::from_utf8_lossy(&bytes));
+        }
+    }
+    parse_llama_server_capabilities(&combined)
+}
+
+/// Costruisce gli argomenti CLI di `llama-server.exe` garantendo la separazione VRAM (Attore)
+/// vs RAM (Regista) e limitando il consumo di RAM su Windows (`--no-mmap`, `--parallel 1`,
+/// `--cache-ram`, `--ctx-checkpoints`) in base ai flag supportati dal binario.
+pub fn build_llama_args_with_capabilities(
     model_path: &Path,
     role: &str,
     host: &str,
     port: u16,
     ctx_size: usize,
     cpu_threads: usize,
+    caps: &LlamaServerCapabilities,
 ) -> Vec<String> {
     let mut args = vec![
         "--model".to_string(),
@@ -273,6 +407,12 @@ pub fn build_llama_args(
         "--ctx-size".to_string(),
         ctx_size.to_string(),
     ];
+    if caps.supports_parallel {
+        args.extend(["--parallel".to_string(), "1".to_string()]);
+    }
+    if caps.supports_no_mmap {
+        args.push("--no-mmap".to_string());
+    }
     if role == "actor" {
         args.extend([
             "--n-gpu-layers".to_string(),
@@ -280,6 +420,15 @@ pub fn build_llama_args(
             "--flash-attn".to_string(),
             "auto".to_string(),
         ]);
+        if caps.supports_cache_ram {
+            args.extend(["--cache-ram".to_string(), ACTOR_CACHE_RAM_MB.to_string()]);
+        }
+        if caps.supports_ctx_checkpoints {
+            args.extend([
+                "--ctx-checkpoints".to_string(),
+                ACTOR_CTX_CHECKPOINTS.to_string(),
+            ]);
+        }
     } else {
         args.extend([
             "--n-gpu-layers".to_string(),
@@ -287,8 +436,40 @@ pub fn build_llama_args(
             "--threads".to_string(),
             cpu_threads.to_string(),
         ]);
+        if caps.supports_cache_ram {
+            args.extend([
+                "--cache-ram".to_string(),
+                DIRECTOR_CACHE_RAM_MB.to_string(),
+            ]);
+        }
+        if caps.supports_ctx_checkpoints {
+            args.extend([
+                "--ctx-checkpoints".to_string(),
+                DIRECTOR_CTX_CHECKPOINTS.to_string(),
+            ]);
+        }
     }
     args
+}
+
+/// Costruisce gli argomenti CLI completi di `llama-server.exe` con tutti i flag di ottimizzazione RAM.
+pub fn build_llama_args(
+    model_path: &Path,
+    role: &str,
+    host: &str,
+    port: u16,
+    ctx_size: usize,
+    cpu_threads: usize,
+) -> Vec<String> {
+    build_llama_args_with_capabilities(
+        model_path,
+        role,
+        host,
+        port,
+        ctx_size,
+        cpu_threads,
+        &LlamaServerCapabilities::full_default(),
+    )
 }
 
 /// Costruisce gli argomenti CLI di `llama-server.exe` per il modello Vision su GPU VRAM con `--mmproj`.
@@ -756,19 +937,34 @@ impl DualAIOrchestrator {
 
         self.stop_role(role);
 
-        let (host, port, ctx_size) = if role == "actor" {
-            (ACTOR_HOST, ACTOR_PORT, ACTOR_CONTEXT_TOKENS)
+        let (host, port, ctx_size, health_timeout) = if role == "actor" {
+            (
+                ACTOR_HOST,
+                ACTOR_PORT,
+                ACTOR_CONTEXT_TOKENS,
+                Duration::from_secs(90),
+            )
         } else {
-            (DIRECTOR_HOST, DIRECTOR_PORT, DIRECTOR_CONTEXT_TOKENS)
+            (
+                DIRECTOR_HOST,
+                DIRECTOR_PORT,
+                DIRECTOR_CONTEXT_TOKENS,
+                Duration::from_secs(45),
+            )
         };
         let cpu_threads = compute_director_cpu_threads();
-        let args = build_llama_args(
+        let probe_bin = binary.clone();
+        let caps = tokio::task::spawn_blocking(move || probe_llama_server_capabilities(&probe_bin))
+            .await
+            .unwrap_or_else(|_| LlamaServerCapabilities::minimal_fallback());
+        let args = build_llama_args_with_capabilities(
             Path::new(&active.file_path),
             role,
             host,
             port,
             ctx_size,
             cpu_threads,
+            &caps,
         );
 
         let mut cmd = Command::new(&binary);
@@ -822,7 +1018,7 @@ impl DualAIOrchestrator {
         };
 
         let ready = self
-            .wait_until_healthy(role, &base_url, Duration::from_secs(45))
+            .wait_until_healthy(role, &base_url, health_timeout)
             .await;
 
         if ready {
@@ -2205,12 +2401,18 @@ mod tests {
         );
         assert!(actor_args.windows(2).any(|w| w == ["--port", "8771"]));
         assert!(actor_args.windows(2).any(|w| w == ["--ctx-size", "8192"]));
+        assert!(actor_args.windows(2).any(|w| w == ["--parallel", "1"]));
+        assert!(actor_args.iter().any(|a| a == "--no-mmap"));
         assert!(actor_args
             .windows(2)
             .any(|w| w == ["--n-gpu-layers", "999"]));
         assert!(actor_args
             .windows(2)
             .any(|w| w == ["--flash-attn", "auto"]));
+        assert!(actor_args.windows(2).any(|w| w == ["--cache-ram", "512"]));
+        assert!(actor_args
+            .windows(2)
+            .any(|w| w == ["--ctx-checkpoints", "4"]));
 
         let dir_args = build_llama_args(
             Path::new(r"C:\models\dir.gguf"),
@@ -2222,8 +2424,74 @@ mod tests {
         );
         assert!(dir_args.windows(2).any(|w| w == ["--port", "8772"]));
         assert!(dir_args.windows(2).any(|w| w == ["--ctx-size", "4096"]));
+        assert!(dir_args.windows(2).any(|w| w == ["--parallel", "1"]));
+        assert!(dir_args.iter().any(|a| a == "--no-mmap"));
         assert!(dir_args.windows(2).any(|w| w == ["--n-gpu-layers", "0"]));
         assert!(dir_args.windows(2).any(|w| w == ["--threads", "6"]));
+        assert!(dir_args.windows(2).any(|w| w == ["--cache-ram", "0"]));
+        assert!(dir_args
+            .windows(2)
+            .any(|w| w == ["--ctx-checkpoints", "2"]));
+    }
+
+    #[test]
+    fn parse_llama_server_capabilities_detects_supported_flags_only() {
+        let modern_help = "\
+            usage: llama-server [options]\n\
+            -np, --parallel N            number of slots\n\
+                 --no-mmap               do not memory-map model\n\
+            -cram, --cache-ram N         cache size in MiB\n\
+            -ctxcp, --ctx-checkpoints N  max checkpoints per slot\n";
+        assert_eq!(
+            parse_llama_server_capabilities(modern_help),
+            LlamaServerCapabilities {
+                supports_no_mmap: true,
+                supports_parallel: true,
+                supports_cache_ram: true,
+                supports_ctx_checkpoints: true,
+            }
+        );
+
+        let legacy_help = "\
+            --parallel-disabled          unrelated flag\n\
+            --no-mmap                    do not memory-map model\n";
+        assert_eq!(
+            parse_llama_server_capabilities(legacy_help),
+            LlamaServerCapabilities {
+                supports_no_mmap: true,
+                supports_parallel: false,
+                supports_cache_ram: false,
+                supports_ctx_checkpoints: false,
+            }
+        );
+
+        assert_eq!(
+            parse_llama_server_capabilities(""),
+            LlamaServerCapabilities::minimal_fallback()
+        );
+    }
+
+    #[test]
+    fn build_llama_args_with_capabilities_omits_unsupported_flags() {
+        let legacy_caps = LlamaServerCapabilities {
+            supports_no_mmap: false,
+            supports_parallel: true,
+            supports_cache_ram: false,
+            supports_ctx_checkpoints: false,
+        };
+        let args = build_llama_args_with_capabilities(
+            Path::new(r"C:\models\dir.gguf"),
+            "director",
+            DIRECTOR_HOST,
+            DIRECTOR_PORT,
+            DIRECTOR_CONTEXT_TOKENS,
+            6,
+            &legacy_caps,
+        );
+        assert!(args.windows(2).any(|w| w == ["--parallel", "1"]));
+        assert!(!args.iter().any(|a| a == "--no-mmap"));
+        assert!(!args.iter().any(|a| a == "--cache-ram"));
+        assert!(!args.iter().any(|a| a == "--ctx-checkpoints"));
     }
 
     #[test]
