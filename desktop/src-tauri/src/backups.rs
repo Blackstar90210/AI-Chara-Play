@@ -301,15 +301,28 @@ pub fn recover_latest(dir: &Path, db_path: &Path) -> Result<(), String> {
         return Err(err);
     }
     let stamp = Local::now().format(STAMP);
-    // Il file principale per ultimo: se un passo si ferma, al prossimo avvio si riparte da qui.
-    for suffix in ["-wal", "-shm", ""] {
-        let path = PathBuf::from(format!("{}{suffix}", db_path.display()));
-        if path.exists() {
-            fs::rename(&path, format!("{}.danneggiato_{stamp}{suffix}", db_path.display()))
-                .map_err(|e| format!("Impossibile mettere da parte l'archivio danneggiato: {e}"))?;
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut swap = || -> Result<(), String> {
+        for suffix in ["-wal", "-shm", ""] {
+            let path = PathBuf::from(format!("{}{suffix}", db_path.display()));
+            if path.exists() {
+                let aside = PathBuf::from(format!("{}.danneggiato_{stamp}{suffix}", db_path.display()));
+                fs::rename(&path, &aside)
+                    .map_err(|e| format!("Impossibile mettere da parte l'archivio danneggiato: {e}"))?;
+                moved.push((path, aside));
+            }
         }
+        fs::rename(&ready, db_path).map_err(|e| format!("Impossibile ripristinare la copia: {e}"))
+    };
+    let result = swap();
+    if result.is_err() {
+        // Tutto torna com'era: il file `-wal` può contenere gli ultimi messaggi.
+        for (path, aside) in moved.iter().rev() {
+            let _ = fs::rename(aside, path);
+        }
+        let _ = fs::remove_file(&ready);
     }
-    fs::rename(&ready, db_path).map_err(|e| format!("Impossibile ripristinare la copia: {e}"))
+    result
 }
 
 fn latest_valid(dir: &Path) -> Option<PathBuf> {
@@ -481,5 +494,26 @@ mod tests {
             .unwrap()
             .flatten()
             .any(|f| f.file_name().to_string_lossy().contains("danneggiato")));
+    }
+
+    /// Un altro programma tiene occupato l'archivio: il recupero si ferma e nulla deve cambiare posto.
+    #[cfg(windows)]
+    #[test]
+    fn interrupted_recovery_puts_everything_back() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let e = env("rec_bloccato");
+        create_backup(&e.db, &e.paths.backups_dir, BackupReason::Manuale).unwrap();
+        let other = e.paths.data_dir.join("altro.db");
+        let wal = e.paths.data_dir.join("altro.db-wal");
+        fs::write(&other, b"principale").unwrap();
+        fs::write(&wal, b"ultimi messaggi").unwrap();
+        let busy = fs::OpenOptions::new().read(true).share_mode(0).open(&other).unwrap();
+        assert!(recover_latest(&e.paths.backups_dir, &other).is_err());
+        drop(busy);
+        assert_eq!(fs::read(&other).unwrap(), b"principale");
+        assert_eq!(fs::read(&wal).unwrap(), b"ultimi messaggi");
+        assert!(!other.with_extension("db.ripristino").exists());
+        recover_latest(&e.paths.backups_dir, &other).unwrap();
+        assert!(verify(&other).is_ok() && !wal.exists());
     }
 }

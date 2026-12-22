@@ -2,6 +2,13 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.4.0-alpha.2] - 22.12.2026
+### Recupero dell'archivio più sicuro (PC Windows + Companion Android 15+ `versionCode = 26`)
+- **Recupero di un archivio danneggiato:** se si interrompe a metà, per esempio perché un altro programma tiene occupato il file, tutto torna com'era. Nella `alpha.1`, in quel caso raro, potevano sparire gli ultimi messaggi.
+- **Appunti bloccati:** accanto alla spunta ora è scritto che, quando la togli, il Regista riparte da quel momento.
+- **Precisazione sulla `alpha.1`:** il Regista recupera i turni che si era perso, salvo errori ripetuti; dopo tre tentativi falliti di fila riparte dagli ultimi messaggi, e i più vecchi possono restare fuori dal riassunto.
+- Chi arriva dalla `2.3.0` trova tutte le novità nella voce `2.4.0-alpha.1`: aggiorna insieme PC e telefono, poi ricollega il telefono una volta sola.
+
 ## [2.4.0-alpha.1] - 22.12.2026
 ### Nuova interfaccia, storie al sicuro e telefono cifrato (PC Windows + Companion Android 15+ `versionCode = 25`)
 **Importante:** aggiorna insieme PC e telefono, poi ricollega il telefono una volta sola con il nuovo QR e il PIN. Le storie, i personaggi e i modelli restano al loro posto.

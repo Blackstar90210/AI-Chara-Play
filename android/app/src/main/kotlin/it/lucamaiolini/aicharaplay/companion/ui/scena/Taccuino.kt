@@ -256,6 +256,7 @@ private fun FoglioAppunti(vm: CompanionViewModel, s: Story, chiudi: () -> Unit) 
         Campo(riassunto, { riassunto = it }, "La storia fin qui", Modifier.padding(top = 12.dp), righe = 5)
         Campo(situazione, { situazione = it }, "In questo momento: luoghi, porte, abiti", Modifier.padding(top = 12.dp), righe = 4)
         Spunta("Non farli più cambiare dal Regista", fermi) { fermi = it }
+        Nota("Quando togli la spunta, il Regista riparte da quel momento.")
         Pieno("Salva", Modifier.fillMaxWidth().padding(top = 12.dp)) {
             vm.appunti(riassunto, situazione, fermi)
             chiudi()

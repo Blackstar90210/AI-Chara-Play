@@ -71,6 +71,7 @@ export const azioniTaccuino = {
       <label for="m-s">La storia fin qui</label><textarea id="m-s" name="summary" rows="6">${m.summary}</textarea>
       <label for="m-n">In questo momento: luoghi, porte, abiti, chi vede che cosa</label><textarea id="m-n" name="notes" rows="5" data-primo>${m.director_notes}</textarea>
       <label class="spunta"><input type="checkbox" name="lock" ${se(m.locked_by_user, "checked")}> Non farli più cambiare dal Regista</label>
+      <p class="nota">Quando togli la spunta, il Regista riparte da quel momento.</p>
       <div class="pie"><button type="button" class="btn2" data-a="chiudi">Annulla</button><button class="btn">Salva</button></div>`, {
       async invio(f) {
         await ponte.updateMemory(id, { summary: f.get("summary").trim(), director_notes: f.get("notes").trim(), locked_by_user: f.has("lock") });

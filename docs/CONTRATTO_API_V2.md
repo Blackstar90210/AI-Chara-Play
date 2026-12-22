@@ -1,6 +1,6 @@
 # AI Chara-Play v2.0 — Contratto API & Architettura Nativa
 
-**Versione contratto:** `2.4.0-alpha.1` (collegamento cifrato `aicp-lan-v3`, copie di sicurezza, «Torna qui» annullabile, «Fai continuare»; vedi §12. Base `2.3.0`: Scudo Lingua Italiana, Auto-Lorebook, Rigenera Memoria, blocco invio con AI spente + avvio remoto Wi-Fi LAN `/api/v2/lan/ai/start`, ottimizzazione RAM `llama-server`, Gemma 4 26B-A4B & fix `--jinja`/`--reasoning off`, updater diretto GitHub su Android, filtro pre-release, logo ufficiale Windows su Android)  
+**Versione contratto:** `2.4.0-alpha.2` (collegamento cifrato `aicp-lan-v3`, copie di sicurezza, «Torna qui» annullabile, «Fai continuare»; vedi §12. Base `2.3.0`: Scudo Lingua Italiana, Auto-Lorebook, Rigenera Memoria, blocco invio con AI spente + avvio remoto Wi-Fi LAN `/api/v2/lan/ai/start`, ottimizzazione RAM `llama-server`, Gemma 4 26B-A4B & fix `--jinja`/`--reasoning off`, updater diretto GitHub su Android, filtro pre-release, logo ufficiale Windows su Android)  
 **Responsabile Backend:** Dario (`dario-motore-ai_locale`)  
 **Destinatari:** Viola (`desktop/ui/`), Divisione Android (`android/`), Pietro (QA), Maria Grazia (Sicurezza)
 
