@@ -55,12 +55,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -416,6 +419,8 @@ internal fun inFondo(campo: TextFieldValue, testo: String): TextFieldValue =
 private fun Scrittura(u: Stato, vm: CompanionViewModel, s: Story, rispondi: () -> Unit) {
     val t = LocalTinte.current
     val p = vm.penna(s.id)
+    val fuoco = remember { FocusRequester() }
+    val tastiera = LocalSoftwareKeyboardController.current
     val mira = compagnia(u, s).let { c -> c.singleOrNull() ?: c.firstOrNull { it.id == p.mira } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.clip(CircleShape).background(t.inchiostro.copy(alpha = .08f)).padding(3.dp)) {
@@ -440,7 +445,12 @@ private fun Scrittura(u: Stato, vm: CompanionViewModel, s: Story, rispondi: () -
     // I pezzi già pronti sono disegnati come la pagina.
     p.pezzi.forEachIndexed { i, x ->
         Box(
-            Modifier.fillMaxWidth().clickable(onClickLabel = "Riprendi per correggere") { vm.penna(s.id) { it.ripesca(i) } }
+            Modifier.fillMaxWidth().clickable(onClickLabel = "Riprendi per correggere") {
+                vm.penna(s.id) { it.ripesca(i) }
+                // Chi riprende un pezzo vuole correggerlo: casella attiva e tastiera già su.
+                fuoco.requestFocus()
+                tastiera?.show()
+            }
                 .heightIn(min = 48.dp, max = 112.dp).clipToBounds().padding(horizontal = 6.dp, vertical = 6.dp)
         ) { Narrato(Penna.vesti(x), false, 16) }
     }
@@ -457,7 +467,7 @@ private fun Scrittura(u: Stato, vm: CompanionViewModel, s: Story, rispondi: () -
                 scritto = v
                 if (cambiato) vm.penna(s.id) { it.copy(bozza = v.text) }
             },
-            Modifier.weight(1f).heightIn(min = 52.dp).semantics { contentDescription = p.modo.invito },
+            Modifier.weight(1f).heightIn(min = 52.dp).focusRequester(fuoco).semantics { contentDescription = p.modo.invito },
             textStyle = stile, maxLines = 6, cursorBrush = SolidColor(t.voce),
             visualTransformation = if (veste == Modo.PARLO) VestiParlato else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),

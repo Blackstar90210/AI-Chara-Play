@@ -2,6 +2,12 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.4.0-alpha.5] - 22.12.2026
+
+### Migliorato
+
+- **Telefono:** toccando un pezzo già pronto per correggerlo, la tastiera si apre da sola e si scrive dalla fine del testo.
+
 ## [2.4.0-alpha.4] - 22.12.2026
 
 ### Corretto
