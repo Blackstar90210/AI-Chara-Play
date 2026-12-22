@@ -51,8 +51,20 @@
 .pezzi{display:flex;flex-direction:column;gap:2px;padding-top:6px}
 .pezzi button{text-align:left;font:16px/1.45 var(--serif);padding:3px 8px;border-radius:6px}.pezzi button:hover{background:color-mix(in oklab,var(--ink) 7%,transparent)}
 .scrivi{display:flex;gap:12px;align-items:flex-end;padding-top:6px}
-.scrivi textarea{flex:1;border:0;outline:0;background:transparent;resize:none;font:18px/1.5 var(--serif);padding:8px 0 6px;height:62px;color:var(--ink)}
-.scrivi textarea::placeholder{color:var(--soft);opacity:1}
+/* La casella veste il testo come apparirà in pagina: lo specchio sotto il testo aggiunge le «virgolette» e dà l'altezza. */
+.casella{flex:1;min-width:0;max-height:150px;overflow:auto;border:1px solid transparent;border-radius:10px;font:18px/1.5 var(--serif)}
+.strati{display:grid;min-height:62px}
+.specchio,.casella textarea{grid-area:1/1;min-width:0;margin:0;padding:8px 14px 6px;font:inherit;white-space:pre-wrap;overflow-wrap:break-word}
+.specchio{color:transparent;pointer-events:none;user-select:none}
+.specchio div{position:relative}.specchio b,.specchio i{font:inherit;color:var(--ink)}
+.specchio b{position:absolute;right:100%}.specchio i{display:inline-block;width:0;white-space:nowrap}
+.casella textarea{width:100%;height:100%;border:0;outline:0;background:transparent;resize:none;overflow:hidden;color:var(--ink)}
+.casella textarea::placeholder{color:var(--soft);opacity:1}
+.casella[data-veste=agisco]{font-style:italic}.casella[data-veste=agisco] textarea{color:color-mix(in oklab,var(--ink) 78%,var(--carta))}
+.casella[data-veste=penso]{font-style:italic;border:1px dashed var(--riga);background:color-mix(in oklab,var(--ink) 4%,transparent)}
+.casella[data-veste=penso]::before{content:"Pensiero, lo vedi solo tu";display:block;padding:4px 14px 0;font:13px var(--sans);color:var(--soft)}
+.casella[data-veste=penso] .strati{min-height:44px}.casella[data-veste=penso] textarea{color:var(--soft)}
+.pezzi p{margin:0}.pezzi .pens{margin:0}
 .chiuso{display:flex;gap:14px;align-items:center;justify-content:space-between;padding:14px 0 6px;flex-wrap:wrap}
 .chiuso b{font:600 18px var(--serif)}.chiuso p{color:var(--soft);font-size:14px}
 .turno>.evento{grid-column:1/-1}.txt{min-height:1.68em}.txt .cur::after,.txt.vivo [data-f]:empty::after{content:"";display:inline-block;width:2px;height:1.05em;background:var(--ai);vertical-align:-.18em;margin-left:2px;animation:p .6s infinite alternate}

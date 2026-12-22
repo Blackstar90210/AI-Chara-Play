@@ -2,6 +2,14 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.4.0-alpha.3] - 22.12.2026
+### La casella di testo mostra quello che comparirà (PC Windows + Companion Android 15+ `versionCode = 27`)
+- **Parlo, Agisco, Penso:** premendo il tasto la casella cambia subito. «Parlo» mette le «virgolette» attorno al testo, «Agisco» lo scrive in corsivo, «Penso» lo racchiude nel riquadro «Pensiero, lo vedi solo tu».
+- Anche i pezzi già pronti, sopra la casella, hanno lo stesso aspetto che avranno in pagina.
+- Se scrivi tu i simboli, il programma non ne aggiunge altri e la casella resta com'è.
+- Un pensiero scritto su più righe va in pagina su una riga sola, e le sue parentesi spaiate diventano quadre.
+- Quello che riceve l'AI non cambia.
+
 ## [2.4.0-alpha.2] - 22.12.2026
 ### Recupero dell'archivio più sicuro (PC Windows + Companion Android 15+ `versionCode = 26`)
 - **Recupero di un archivio danneggiato:** se si interrompe a metà, per esempio perché un altro programma tiene occupato il file, tutto torna com'era. Nella `alpha.1`, in quel caso raro, potevano sparire gli ultimi messaggi.

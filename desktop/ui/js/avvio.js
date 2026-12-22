@@ -3,7 +3,7 @@ import { $, $$, h, se, si, grezzo, morfa, ponte, conSegni, fermo } from "./base.
 import { atm, riempi } from "./arte.js";
 import { S, affidaDisegno, disegna, avviso, guaio, pronti, siSveglia, penna, caricaTutto, novita, mettiProva, concludiCancellazioni } from "./stato.js";
 import { finestraAperta, chiudi, preparaFinestre, sipario } from "./finestre.js";
-import { vistaScena, dopoScena, azioniScena, cambiaModo, MODI } from "./scena.js";
+import { vistaScena, dopoScena, azioniScena, cambiaModo, aggiornaCampo, MODI } from "./scena.js";
 import { azioniTaccuino, cambiTaccuino } from "./taccuino.js";
 import { vistaLibreria, azioniLibreria, cambiLibreria } from "./libreria.js";
 import { azioniSchede, cambiSchede } from "./schede.js";
@@ -79,7 +79,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("input", e => {
   const n = e.target;
-  if (n.id === "scr") penna().bozza = n.value;
+  if (n.id === "scr") { penna().bozza = n.value; aggiornaCampo(n); }
   else if (n.id === "ed" && S.ed) S.ed.testo = n.value;
   else if (n.id === "stileMio") S.stileMio = n.value;
   else if (n.dataset.i && CAMBI[n.dataset.i]) CAMBI[n.dataset.i](n.value, n, "input");

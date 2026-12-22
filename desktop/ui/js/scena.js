@@ -46,6 +46,19 @@ export const MODI = {
   agisco: ["Agisco", "Che cosa fai?", "*", "*"],
   penso: ["Penso", "Che cosa pensi? Lo vedrai solo tu.", "((", "))"]
 };
+/* Il programma aggiunge i simboli solo all'invio: la casella mostra già il risultato. */
+const aggiunge = (modo, x) => modo === "penso" || !/[«»*]|\(\(/.test(x);
+const veste = (modo, x) => (aggiunge(modo, x) ? modo : "");
+function specchio(modo, x) {
+  const virgolette = veste(modo, x) === "parlo";
+  return h`${(x || MODI[modo][1]).split("\n").map(r => virgolette && r.trim() ? h`<div><b>«</b>${r}<i>»</i></div>` : h`<div>${r || "\u200b"}</div>`)}`;
+}
+export function aggiornaCampo(n) {
+  const casella = n.closest(".casella");
+  casella.dataset.veste = veste(S.modo, n.value);
+  morfa($("#specchio"), specchio(S.modo, n.value));
+  if (n.selectionEnd === n.value.length) casella.scrollTop = casella.scrollHeight;
+}
 function vestito(modo, x) {
   const righe = x.split(/\n+/).map(r => r.trim()).filter(Boolean);
   if (modo === "penso") {
@@ -55,7 +68,7 @@ function vestito(modo, x) {
     if (!pari || n) x1 = x1.replace(/\(/g, "[").replace(/\)/g, "]");
     return "((" + x1 + "))";
   }
-  if (/[«»*]|\(\(/.test(x)) return righe.join("\n");
+  if (!aggiunge(modo, x)) return righe.join("\n");
   const [, , a, b] = MODI[modo];
   return righe.map(r => a + r + b).join("\n");
 }
@@ -82,8 +95,8 @@ function vistaPenna(s) {
     <div class="risp" role="group" aria-label="Chi risponde"><span>Risponde</span>${compagni.length > 1 && h`<button class="t" data-a="mira" data-v="" aria-pressed="${si(!p.mira)}">chi vuole</button>`}${compagni.map(c => h`<button data-a="mira" data-v="${c.id}" aria-pressed="${si(p.mira === c.id || compagni.length === 1)}">${ritratto(c)}${nomeCorto(c.name)}</button>`)}</div>
     <button class="colpo" data-a="colpo" ${se(oc || !s.messages.length || !ricordi, "disabled")} title="${ricordi ? "Il Regista fa accadere qualcosa, partendo dai ricordi" : "Serve almeno un ricordo attivo nel taccuino"}">Colpo di scena</button></div>
     ${S.prova && h`<p class="taglio">Prova senza AI: le risposte sono finte. <button class="lnk" data-a="provaNo"><u>Torna alle AI vere</u></button></p>`}
-    <div class="pezzi">${p.pezzi.map(([m, x], i) => h`<button data-a="ripesca" data-i="${i}" title="Riprendi per correggere">${m === "parlo" ? h`«${x}»` : m === "agisco" ? h`<i>${x}</i>` : h`<i>(${x})</i>`}</button>`)}</div>
-    <div class="scrivi"><textarea id="scr" rows="2" aria-label="${MODI[S.modo][1]}" placeholder="${MODI[S.modo][1]}">${p.bozza}</textarea>${oc
+    <div class="pezzi">${p.pezzi.map(([m, x], i) => h`<button data-a="ripesca" data-i="${i}" title="Riprendi per correggere">${narrato(vestito(m, x))}</button>`)}</div>
+    <div class="scrivi"><div class="casella" data-veste="${veste(S.modo, p.bozza)}"><div class="strati"><div class="specchio" id="specchio" aria-hidden="true">${specchio(S.modo, p.bozza)}</div><textarea id="scr" rows="2" aria-label="${MODI[S.modo][1]}" placeholder="${MODI[S.modo][1]}">${p.bozza}</textarea></div></div>${oc
       ? h`<button class="btn" data-a="ferma" ${se(!vivoQui() && S.att[s.id] === "Interrompo…", "disabled")}>Ferma</button>`
       : h`<button class="btn" data-a="invia">In scena</button>`}</div>`;
 }

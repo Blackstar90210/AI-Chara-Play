@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
@@ -76,6 +77,12 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.TextUnit
+import it.lucamaiolini.aicharaplay.companion.Virgolette
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.lucamaiolini.aicharaplay.companion.CompanionViewModel
@@ -230,12 +237,7 @@ fun Narrato(testo: String, vivo: Boolean, corpo: Int) {
         capoversi.forEachIndexed { i, c ->
             when (c) {
                 is Capoverso.Pensiero -> Column(
-                    Modifier.fillMaxWidth().drawBehind {
-                        drawRoundRect(
-                            t.tenue.copy(alpha = .55f), cornerRadius = CornerRadius(10.dp.toPx()),
-                            style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 9f)))
-                        )
-                    }.padding(horizontal = 12.dp, vertical = 8.dp)
+                    Modifier.fillMaxWidth().tratteggio(t.tenue).padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text("Pensiero, lo vedi solo tu", fontSize = 13.sp, color = t.tenue)
                     Text(c.testo, style = stile.copy(fontStyle = FontStyle.Italic, fontSize = (corpo - 1).sp, color = t.tenue))
@@ -332,6 +334,32 @@ private fun Coda(u: Stato, vm: CompanionViewModel, s: Story, righe: List<Message
 
 // ---------------------------------------------------------------- penna
 
+private fun Modifier.tratteggio(colore: Color) = drawBehind {
+    drawRoundRect(
+        colore.copy(alpha = .55f), cornerRadius = CornerRadius(10.dp.toPx()),
+        style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 9f)))
+    )
+}
+
+/** Lo stesso aspetto che il testo avrà in pagina: azioni in corsivo sfumato, pensieri in corsivo tenue. */
+@Composable
+private fun stileVeste(veste: Modo?, corpo: TextUnit, riga: TextUnit): TextStyle {
+    val t = LocalTinte.current
+    return TextStyle(
+        fontFamily = FontFamily.Serif, fontSize = corpo, lineHeight = riga,
+        fontStyle = if (veste == Modo.AGISCO || veste == Modo.PENSO) FontStyle.Italic else FontStyle.Normal,
+        color = when (veste) { Modo.AGISCO -> t.inchiostro.copy(alpha = .78f); Modo.PENSO -> t.tenue; else -> t.inchiostro }
+    )
+}
+
+private val VestiParlato = VisualTransformation { testo ->
+    val v = Virgolette(testo.text)
+    TransformedText(AnnotatedString(v.mostrato), object : OffsetMapping {
+        override fun originalToTransformed(offset: Int) = v.verso(offset)
+        override fun transformedToOriginal(offset: Int) = v.indietro(offset)
+    })
+}
+
 @Composable
 private fun PennaInFondo(u: Stato, vm: CompanionViewModel, s: Story, rispondi: () -> Unit) {
     val t = LocalTinte.current
@@ -402,25 +430,29 @@ private fun Scrittura(u: Stato, vm: CompanionViewModel, s: Story, rispondi: () -
             Text(mira?.let { nomeCorto(it.name) } ?: "Chi vuole", Modifier.semantics { contentDescription = "Risponde: " + (mira?.name ?: "chi vuole") }, fontSize = 14.sp, color = t.tenue, maxLines = 1)
         }
     }
+    // I pezzi già pronti sono disegnati come la pagina.
     p.pezzi.forEachIndexed { i, x ->
-        Text(
-            when (x.modo) { Modo.PARLO -> "«${x.testo}»"; Modo.AGISCO -> x.testo; Modo.PENSO -> "(${x.testo})" },
-            Modifier.fillMaxWidth().clickable(onClickLabel = "Riprendi per correggere") { vm.penna(s.id) { it.ripesca(i) } }.heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 12.dp),
-            style = TextStyle(fontFamily = FontFamily.Serif, fontSize = 16.sp, lineHeight = 22.sp, fontStyle = if (x.modo == Modo.PARLO) FontStyle.Normal else FontStyle.Italic),
-            color = if (x.modo == Modo.PENSO) t.tenue else t.inchiostro, maxLines = 3, overflow = TextOverflow.Ellipsis
-        )
+        Box(
+            Modifier.fillMaxWidth().clickable(onClickLabel = "Riprendi per correggere") { vm.penna(s.id) { it.ripesca(i) } }
+                .heightIn(min = 48.dp, max = 112.dp).clipToBounds().padding(horizontal = 6.dp, vertical = 6.dp)
+        ) { Narrato(Penna.vesti(x), false, 16) }
     }
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-        val stile = TextStyle(fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 25.sp, color = t.inchiostro)
+        val veste = p.modo.takeIf { Penna.aggiunge(it, p.bozza) }
+        val stile = stileVeste(veste, 18.sp, 25.sp)
         BasicTextField(
             p.bozza, { v -> vm.penna(s.id) { it.copy(bozza = v) } },
             Modifier.weight(1f).heightIn(min = 52.dp).semantics { contentDescription = p.modo.invito },
             textStyle = stile, maxLines = 6, cursorBrush = SolidColor(t.voce),
+            visualTransformation = if (veste == Modo.PARLO) VestiParlato else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             decorationBox = { campo ->
-                Box(Modifier.padding(horizontal = 6.dp, vertical = 13.dp)) {
-                    if (p.bozza.isEmpty()) Text(p.modo.invito, style = stile, color = t.tenue)
-                    campo()
+                Column(if (veste == Modo.PENSO) Modifier.tratteggio(t.tenue) else Modifier) {
+                    if (veste == Modo.PENSO) Text("Pensiero, lo vedi solo tu", Modifier.padding(start = 8.dp, top = 6.dp), fontSize = 13.sp, color = t.tenue)
+                    Box(Modifier.padding(horizontal = 8.dp, vertical = if (veste == Modo.PENSO) 8.dp else 13.dp)) {
+                        if (p.bozza.isEmpty()) Text(if (veste == Modo.PARLO) "«${p.modo.invito}»" else p.modo.invito, style = stile, color = t.tenue)
+                        campo()
+                    }
                 }
             }
         )

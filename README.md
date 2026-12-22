@@ -6,7 +6,7 @@ Applicazione desktop **100% portatile e gratuita per Windows** (zero installazio
 > - **Desktop Windows (`AI-Chara-Play.exe`):** versione stabile **`v2.3.0`** con **Scudo Lingua Italiana anti-inglesismi**, **Auto-Lorebook frequente** e **«↻ Rigenera Memoria»**, **ottimizzazione RAM `llama-server`** (`--load-mode none`), **Gemma 4 26B-A4B Heretic** e fix risposte vuote (`--jinja`, `--reasoning off`), **blocco invio con AI spente e avvio rapido 1-clic**, **filtro build pre-release**, **compilazione Aspetto da immagini (Vision locale)**, **eventi dal Lorebook**, **«Salva nel Lorebook»**, stile **Erotico**, server Wi-Fi LAN QR+PIN, **Regia Pre-Turno «Coerenza Massima»** e **Pensieri Privati `((...))`**.
 > - **Companion Android (`android/`):** versione stabile **`v2.3.0`** (`.apk` nativo Kotlin + Jetpack Compose per Android 15+ / API 35+) con **logo ufficiale Windows**, **aggiornamento diretto da GitHub Releases** con verifica `SHA-256`, **avvio remoto AI sul PC via Wi-Fi locale**, abbinamento persistente, riconnessione automatica, eventi dal Lorebook, «Salva nel Lorebook» e stile Erotico.
 
-> **Anteprima in prova (`v2.4.0-alpha.2`, pre-release):** nuova interfaccia su PC e telefono, copie automatiche delle storie, «Torna qui» con Annulla e collegamento con il telefono cifrato. PC e telefono vanno aggiornati insieme. Dettagli in `CHANGELOG.md`.
+> **Anteprima in prova (`v2.4.0-alpha.3`, pre-release):** nuova interfaccia su PC e telefono, copie automatiche delle storie, «Torna qui» con Annulla e collegamento con il telefono cifrato. PC e telefono vanno aggiornati insieme. Dettagli in `CHANGELOG.md`.
 
 ---
 

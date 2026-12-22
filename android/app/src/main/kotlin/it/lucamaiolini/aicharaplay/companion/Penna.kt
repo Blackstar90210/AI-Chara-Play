@@ -40,6 +40,9 @@ data class Penna(
     fun componi(): String = tutti().joinToString("\n") { vesti(it) }
 
     companion object {
+        /** I simboli li aggiunge l'app, tranne quando chi scrive li ha già messi. */
+        fun aggiunge(modo: Modo, testo: String): Boolean = modo == Modo.PENSO || !(testo.any { it in "«»*" } || "((" in testo)
+
         /**
          * Aggiunge i simboli al testo. Un pensiero non deve mai chiudersi a metà e finire all'AI:
          * se ha parentesi doppie o spaiate, diventano quadre.
@@ -57,9 +60,42 @@ data class Penna(
                 val sicuro = if (pari && aperte == 0) x else x.replace('(', '[').replace(')', ']')
                 return "(($sicuro))"
             }
-            if (pezzo.testo.any { it in "«»*" } || "((" in pezzo.testo) return righe.joinToString("\n")
+            if (!aggiunge(pezzo.modo, pezzo.testo)) return righe.joinToString("\n")
             return righe.joinToString("\n") { pezzo.modo.apre + it + pezzo.modo.chiude }
         }
+    }
+}
+
+/** Il testo di «Parlo» come si vede mentre si scrive: ogni riga piena tra «virgolette», senza toccare quello scritto. */
+class Virgolette(private val testo: String) {
+    private val apre = mutableListOf<Int>()
+    private val chiude = mutableListOf<Int>()
+    val mostrato: String
+
+    init {
+        var inizio = 0
+        mostrato = testo.split('\n').joinToString("\n") { riga ->
+            val da = inizio
+            inizio += riga.length + 1
+            if (riga.isBlank()) riga else {
+                apre += da
+                chiude += da + riga.length
+                "«$riga»"
+            }
+        }
+    }
+
+    /** Dove cade a video il cursore che nel testo è in `o`: dopo «, prima di ». */
+    fun verso(o: Int): Int = o + apre.count { it <= o } + chiude.count { it < o }
+
+    fun indietro(t: Int): Int {
+        var da = 0
+        var a = testo.length
+        while (da < a) {
+            val meta = (da + a + 1) / 2
+            if (verso(meta) <= t) da = meta else a = meta - 1
+        }
+        return da
     }
 }
 
