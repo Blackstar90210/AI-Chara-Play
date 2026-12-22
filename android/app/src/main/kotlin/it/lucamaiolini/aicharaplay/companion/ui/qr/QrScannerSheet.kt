@@ -82,25 +82,25 @@ fun QrScannerSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Inquadra il QR Code sul PC",
+                text = "Inquadra il codice sul PC",
                 style = MaterialTheme.typography.titleLarge
             )
             Text(
-                text = "Scansione 100% locale e offline. Il QR contiene solo l'indirizzo del tuo PC sulla rete Wi-Fi.",
+                text = "Lo trovi in Quinte, poi Telefono. La lettura avviene qui sul telefono: nessuna immagine viene salvata o inviata.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             if (!hasCameraPermission) {
                 Text(
-                    text = "Serve il permesso Fotocamera per inquadrare il QR Code.",
+                    text = "Per inquadrare il codice serve il permesso di usare la fotocamera.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Button(
                     onClick = { launcher.launch(Manifest.permission.CAMERA) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Consenti fotocamera")
+                    Text("Consenti la fotocamera")
                 }
             } else if (cameraError != null) {
                 Text(
@@ -119,7 +119,7 @@ fun QrScannerSheet(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Inserisci indirizzo manualmente")
+                Text("Chiudi")
             }
         }
     }
@@ -186,7 +186,7 @@ private fun CameraQrPreviewBox(
                             analysis
                         )
                     } catch (e: Exception) {
-                        onError("Fotocamera non disponibile su questo dispositivo (${e.localizedMessage ?: "usa indirizzo manuale"}).")
+                        onError("La fotocamera non risponde. Chiudi e scrivi l'indirizzo a mano.")
                     }
                 }, ContextCompat.getMainExecutor(ctx))
                 previewView

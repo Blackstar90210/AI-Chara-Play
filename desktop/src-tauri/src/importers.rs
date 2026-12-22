@@ -526,9 +526,6 @@ fn parse_settings_from_json(val: Option<&Value>) -> StorySettings {
     if let Some(pre_turn) = json_opt_bool(obj, &["pre_turn_director"]) {
         settings.pre_turn_director = pre_turn;
     }
-    if let Some(dir_en) = json_opt_bool(obj, &["director_enabled"]) {
-        settings.director_enabled = dir_en;
-    }
     if let Some(lore_ev) = json_opt_bool(obj, &["lore_events_enabled"]) {
         settings.lore_events_enabled = lore_ev;
     }
@@ -577,6 +574,7 @@ fn parse_memory_from_json(val: Option<&Value>) -> Option<StoryMemory> {
         director_notes,
         locked_by_user,
         updated_at,
+        seen_until: None,
     })
 }
 
@@ -2053,6 +2051,7 @@ pub fn import_chat_file(
             director_notes: String::new(),
             locked_by_user: false,
             updated_at: utc_now_iso(),
+            seen_until: None,
         })
     } else {
         StoryMemory {
@@ -2060,6 +2059,7 @@ pub fn import_chat_file(
             director_notes: String::new(),
             locked_by_user: false,
             updated_at: utc_now_iso(),
+            seen_until: None,
         }
     };
 
@@ -2069,9 +2069,8 @@ pub fn import_chat_file(
         Vec::new()
     };
 
-    let mut settings = parsed.settings;
+    let settings = parsed.settings;
     if !parsed.is_lossless_v1 {
-        settings.director_enabled = db.get_director_enabled().unwrap_or(true);
     }
 
     db.import_story(ImportedStoryInsert {
@@ -2321,6 +2320,7 @@ mod tests {
                 content: "y".to_string(),
                 enabled: true,
                 always_active: false,
+                origin_message_id: None,
             }],
             messages: vec![
                 Message {
@@ -2336,6 +2336,8 @@ mod tests {
                             .to_string(),
                     ],
                     timestamp: "22:10".to_string(),
+                    interrupted: false,
+                    event_title: String::new(),
                 },
                 Message {
                     id: "m2".to_string(),
@@ -2347,8 +2349,11 @@ mod tests {
                     active_variant: 0,
                     variants: vec!["Avanzo lungo il molo.".to_string()],
                     timestamp: "22:11".to_string(),
+                    interrupted: false,
+                    event_title: String::new(),
                 },
             ],
+            message_count: 0,
         };
 
         for fmt in [ExportFormat::Md, ExportFormat::Txt, ExportFormat::Html] {

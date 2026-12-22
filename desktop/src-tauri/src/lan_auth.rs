@@ -16,6 +16,8 @@ pub const SESSION_TTL_SECONDS: i64 = 0;
 pub const MAX_PAIRED_DEVICES: usize = 32;
 pub const MAX_BEARER_TOKEN_LEN: usize = 256;
 pub const MAX_PIN_ATTEMPTS: u32 = 5;
+/// Dopo tanti errori, da qualunque indirizzo, gli abbinamenti si fermano finché sul PC non si cambia PIN.
+const MAX_PIN_FAILURES_TOTAL: u32 = 20;
 pub const LOCKOUT_SECONDS: i64 = 60;
 pub const MIN_ANDROID_SDK: u32 = 35;
 
@@ -84,7 +86,17 @@ struct LanAuthInner {
     pin_current: String,
     sessions: Vec<SessionRecord>,
     attempts: HashMap<String, AttemptRecord>,
+    /// Errori totali su questo PIN, da qualunque indirizzo arrivino.
+    pin_failures: u32,
     seq: u64,
+}
+
+fn pin_suspended() -> LanAuthError {
+    LanAuthError {
+        http_status: 429,
+        code: "PIN_SUSPENDED",
+        message: "Troppi PIN sbagliati. Sul PC apri Quinte, poi Telefono, e premi «Cambia PIN».".to_string(),
+    }
 }
 
 pub struct LanAuthManager {
@@ -444,13 +456,13 @@ fn hash_session_token(salt: &[u8; 16], token: &str) -> [u8; 32] {
     out
 }
 
-pub fn build_qr_payload(lan_ip: &str, port: u16) -> String {
-    format!("aicp://pair?host={lan_ip}&port={port}&v=2")
+/// `k` è l'impronta della chiave del PC: il telefono accetterà soltanto quella.
+pub fn build_qr_payload(lan_ip: &str, port: u16, fingerprint: &str) -> String {
+    format!("aicp://pair?host={lan_ip}&port={port}&v=3&k={fingerprint}")
 }
 
-/// Genera un QR Code SVG 100% offline contenente esclusivamente l'indirizzo LAN (mai il PIN).
-pub fn build_qr_svg(lan_ip: &str, port: u16) -> Result<String, String> {
-    let payload = build_qr_payload(lan_ip, port);
+/// Genera un QR Code SVG 100% offline con indirizzo LAN e impronta della chiave (mai il PIN).
+pub fn build_qr_svg(payload: &str) -> Result<String, String> {
     let code = QrCode::with_error_correction_level(payload.as_bytes(), EcLevel::M)
         .map_err(|e| format!("Errore generazione QR Code: {e}"))?;
     Ok(code
@@ -533,6 +545,7 @@ impl LanAuthManager {
                 pin_current: pin,
                 sessions: loaded_sessions,
                 attempts: HashMap::new(),
+                pin_failures: 0,
                 seq: 1,
             }),
         }
@@ -579,6 +592,7 @@ impl LanAuthManager {
             g.pin_current = pin;
             g.pin_mode = mode;
             g.attempts.clear();
+            g.pin_failures = 0;
         }
         Ok(())
     }
@@ -607,6 +621,13 @@ impl LanAuthManager {
             devices,
             count,
         )
+    }
+
+    pub fn pin_locked(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|g| g.pin_failures >= MAX_PIN_FAILURES_TOTAL)
+            .unwrap_or(false)
     }
 
     pub fn pin_mode(&self) -> String {
@@ -664,6 +685,10 @@ impl LanAuthManager {
             });
         }
 
+        if g.pin_failures >= MAX_PIN_FAILURES_TOTAL {
+            return Err(pin_suspended());
+        }
+
         if let Some(att) = g.attempts.get(&ip_key) {
             if att.locked_until_epoch > now_epoch {
                 let wait = (att.locked_until_epoch - now_epoch).max(1);
@@ -686,6 +711,10 @@ impl LanAuthManager {
         let matches = digits.len() == 6 && bool::from(candidate_hash.ct_eq(&g.pin_hash));
 
         if !matches {
+            g.pin_failures += 1;
+            if g.pin_failures >= MAX_PIN_FAILURES_TOTAL {
+                return Err(pin_suspended());
+            }
             let rec = g.attempts.entry(ip_key).or_default();
             rec.failures += 1;
             if rec.failures >= MAX_PIN_ATTEMPTS {
@@ -708,6 +737,7 @@ impl LanAuthManager {
         }
 
         g.attempts.remove(&ip_key);
+        g.pin_failures = 0;
         let seq = g.seq;
         g.seq += 1;
         let device_id = format!("dev_{}_{}", Utc::now().timestamp_millis(), seq);
@@ -964,12 +994,12 @@ mod tests {
     fn qr_svg_contains_only_pair_uri_and_never_pin() {
         let mgr = LanAuthManager::new();
         mgr.regenerate_pin(Some("741963")).unwrap();
-        let svg = build_qr_svg("192.168.1.50", 8780).expect("qr svg");
+        let svg = build_qr_svg(&build_qr_payload("192.168.1.50", 8780, "abc123")).expect("qr svg");
         assert!(svg.contains("<svg"));
         assert!(!svg.contains("741963"));
         assert_eq!(
-            build_qr_payload("192.168.1.50", 8780),
-            "aicp://pair?host=192.168.1.50&port=8780&v=2"
+            build_qr_payload("192.168.1.50", 8780, "abc123"),
+            "aicp://pair?host=192.168.1.50&port=8780&v=3&k=abc123"
         );
     }
 
@@ -1043,6 +1073,19 @@ mod tests {
             .authorize_bearer(local_ip, Some(&paired.session_token))
             .expect("bearer accepted");
         assert_eq!(auth.device_name, "Pixel 8 Emulator");
+
+        // Chi cambia indirizzo a ogni prova si ferma a 20 errori in tutto, anche con il PIN giusto
+        for i in 0..20u8 {
+            assert!(!mgr.pin_locked());
+            let ip = IpAddr::from([192, 168, 7, 10 + i]);
+            assert!(mgr.verify_pin_and_pair(ip, "000000", None, Some(35)).is_err());
+        }
+        assert!(mgr.pin_locked());
+        let other: IpAddr = IpAddr::from([192, 168, 8, 1]);
+        assert_eq!(mgr.verify_pin_and_pair(other, &pin, None, Some(35)).unwrap_err().code, "PIN_SUSPENDED");
+        assert!(mgr.authorize_bearer(local_ip, Some(&paired.session_token)).is_ok());
+        mgr.regenerate_pin(Some("123456")).unwrap();
+        assert!(mgr.verify_pin_and_pair(other, "123456", None, Some(35)).is_ok());
 
         // Disconnect device revokes session immediately
         assert!(mgr.disconnect_device(&paired.device_id));

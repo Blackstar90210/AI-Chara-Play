@@ -1,7 +1,8 @@
+use crate::downloads::{fetch_resumable, verify_sha256, Fetch};
 use crate::model_manager::available_disk_bytes;
 use crate::portable::path_to_display_string;
 use chrono::Utc;
-use futures_util::StreamExt;
+use std::sync::atomic::AtomicBool;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -11,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-use tokio::io::AsyncWriteExt;
 use zip::ZipArchive;
 
 pub const LLAMA_RELEASES_API: &str =
@@ -67,6 +67,8 @@ pub struct SelectedReleaseAsset {
     pub name: String,
     pub download_url: String,
     pub size_bytes: u64,
+    /// Impronta SHA-256 dichiarata da GitHub per il pacchetto.
+    pub sha256: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -214,6 +216,10 @@ pub fn select_windows_release_assets(releases: &[Value]) -> Option<SelectedRelea
                         name: name.to_string(),
                         download_url: url.to_string(),
                         size_bytes,
+                        sha256: a
+                            .get("digest")
+                            .and_then(|v| v.as_str())
+                            .and_then(crate::downloads::clean_sha256),
                     },
                 ));
             }
@@ -772,68 +778,47 @@ async fn download_runtime_asset(
     completed_assets_bytes: u64,
     expected_asset_bytes: u64,
     total_planned_bytes: u64,
+    expected_sha256: Option<&str>,
 ) -> Result<(u64, u64), String> {
     validate_llama_asset_url(url)?;
+    // È un programma da eseguire: senza l'impronta ufficiale non si installa.
+    let expected = expected_sha256.ok_or_else(|| {
+        "GitHub non dichiara l'impronta di sicurezza di questo motore: per prudenza non lo installo. Riprova più tardi.".to_string()
+    })?;
 
     let part = dest.with_extension("zip.part");
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("Errore di rete durante lo scaricamento: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!(
-            "Il server GitHub ha risposto con stato HTTP {}.",
-            resp.status()
-        ));
-    }
-
-    let content_len = resp.content_length().unwrap_or(0);
-    let total = if content_len > 0 {
-        content_len
-    } else {
-        expected_asset_bytes
-    };
-    let effective_planned_total = if expected_asset_bytes == 0 {
-        total_planned_bytes.saturating_add(total)
-    } else if content_len > 0 {
-        total_planned_bytes
-            .saturating_sub(expected_asset_bytes)
-            .saturating_add(content_len)
-    } else {
-        total_planned_bytes
-    };
-
-    let mut done: u64 = 0;
-    let mut out = tokio::fs::File::create(&part)
-        .await
-        .map_err(|e| format!("Impossibile creare file temporaneo: {e}"))?;
-
-    let mut stream = resp.bytes_stream();
+    let never_cancelled = AtomicBool::new(false);
     let mut last_emit = Instant::now();
-
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|e| format!("Errore lettura stream download: {e}"))?;
-        out.write_all(&chunk)
-            .await
-            .map_err(|e| format!("Errore scrittura file temporaneo: {e}"))?;
-        done += chunk.len() as u64;
-
-        if last_emit.elapsed() >= Duration::from_millis(250) {
-            let cumulative_downloaded = completed_assets_bytes.saturating_add(done);
-            let raw_elapsed = dl_started_at.elapsed().as_secs_f64();
-            let elapsed = raw_elapsed.max(0.1);
-            let speed_mb_s =
-                ((cumulative_downloaded as f64) / (1024.0 * 1024.0) / elapsed * 10.0).round()
-                    / 10.0;
-            let pct = if total > 0 {
-                let ratio = (done as f64 / total as f64).min(1.0);
-                Some((pct_start + ratio * (pct_end - pct_start)).round() as u8)
-            } else {
-                None
-            };
-            let metrics = RuntimeTransferMetrics {
+    let mut effective_planned_total = total_planned_bytes;
+    let outcome = fetch_resumable(client, url, &part, &never_cancelled, |done, declared| {
+        let total = if declared > 0 { declared } else { expected_asset_bytes };
+        effective_planned_total = total_planned_bytes
+            .saturating_sub(expected_asset_bytes)
+            .saturating_add(total);
+        if last_emit.elapsed() < Duration::from_millis(250) {
+            return;
+        }
+        last_emit = Instant::now();
+        let cumulative_downloaded = completed_assets_bytes.saturating_add(done);
+        let raw_elapsed = dl_started_at.elapsed().as_secs_f64();
+        let speed_mb_s = ((cumulative_downloaded as f64) / (1024.0 * 1024.0)
+            / raw_elapsed.max(0.1)
+            * 10.0)
+            .round()
+            / 10.0;
+        let pct = (total > 0).then(|| {
+            let ratio = (done as f64 / total as f64).min(1.0);
+            (pct_start + ratio * (pct_end - pct_start)).round() as u8
+        });
+        update_and_emit_job(
+            app_handle,
+            jobs,
+            job_id,
+            None,
+            pct,
+            None,
+            None,
+            Some(RuntimeTransferMetrics {
                 downloaded_mb: bytes_to_mb_tenths(cumulative_downloaded),
                 total_mb: bytes_to_mb_tenths(effective_planned_total),
                 speed_mb_s,
@@ -842,25 +827,14 @@ async fn download_runtime_asset(
                     effective_planned_total,
                     raw_elapsed,
                 ),
-            };
-            update_and_emit_job(
-                app_handle,
-                jobs,
-                job_id,
-                None,
-                pct,
-                None,
-                None,
-                Some(metrics),
-            );
-            last_emit = Instant::now();
-        }
-    }
-
-    out.flush()
-        .await
-        .map_err(|e| format!("Errore salvataggio file temporaneo: {e}"))?;
-    drop(out);
+            }),
+        );
+    })
+    .await?;
+    let Fetch::Done(done) = outcome else {
+        return Err("Scaricamento annullato.".to_string());
+    };
+    verify_sha256(&part, expected).await?;
 
     if dest.exists() {
         let _ = fs::remove_file(dest);
@@ -995,6 +969,7 @@ async fn run_install_worker(
                 completed_assets_bytes,
                 asset.size_bytes,
                 total_planned_bytes,
+                asset.sha256.as_deref(),
             )
             .await?;
 
@@ -1052,7 +1027,10 @@ async fn run_install_worker(
     }
     .await;
 
-    let _ = fs::remove_dir_all(&tmp_dir);
+    // In caso di errore la parte già scaricata resta: il prossimo tentativo riparte da lì.
+    if res.is_ok() {
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
 
     match res {
         Ok(tag) => {

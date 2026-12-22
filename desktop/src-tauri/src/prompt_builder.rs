@@ -4,6 +4,10 @@ use std::collections::BTreeSet;
 
 pub const DEFAULT_CONTEXT_BUDGET_TOKENS: usize = 8192;
 pub const DEFAULT_DIRECTOR_RECENT_TURNS: usize = 8;
+/// Quanti messaggi arretrati il Regista recupera in un solo passaggio.
+const DIRECTOR_CATCH_UP_TURNS: usize = 16;
+/// Testo massimo della cronologia per ogni passaggio: il Regista gira sulla CPU.
+const DIRECTOR_TRANSCRIPT_CHARS: usize = 7200;
 pub const DEFAULT_REGENERATE_DIRECTOR_TURNS: usize = 14;
 pub const DEFAULT_PRE_TURN_RECENT_TURNS: usize = 4;
 pub const DEFAULT_DIRECTOR_LORE_EVENT_ENTRIES: usize = 10;
@@ -625,10 +629,46 @@ pub fn repetition_preset(creativity: &str) -> (u32, f32, f32) {
     }
 }
 
+/// Fine del pensiero privato che comincia in `start` (dove c'è `((`).
+///
+/// Nel dubbio nasconde: se le parentesi non tornano (es. la faccina `:(`) vale la prima `))`;
+/// se `))` manca del tutto, il pensiero arriva fino a fine riga.
+fn private_thought_end(text: &str, start: usize) -> usize {
+    let bytes = text.as_bytes();
+    let mut j = start + 2;
+    let (mut thoughts, mut singles) = (1usize, 0usize);
+    while j < bytes.len() {
+        let doubled = bytes.get(j + 1) == Some(&bytes[j]);
+        match bytes[j] {
+            b'(' if doubled => {
+                thoughts += 1;
+                j += 1;
+            }
+            b'(' => singles += 1,
+            // Chiude prima la parentesi singola interna: `((testo (inciso)))`.
+            b')' if singles > 0 => singles -= 1,
+            b')' if doubled => {
+                thoughts -= 1;
+                j += 1;
+                if thoughts == 0 {
+                    return j + 1;
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    let rest = &text[start + 2..];
+    match (rest.find("))"), rest.find('\n')) {
+        (Some(close), _) => start + 2 + close + 2,
+        (None, Some(newline)) => start + 2 + newline,
+        (None, None) => text.len(),
+    }
+}
+
 /// Rimuove i blocchi di pensiero interiore privato `((...))` dai messaggi utente
 /// prima di inviarli all'AI Attore, all'AI Regista o alla scansione del Lorebook.
-/// Scanner lineare O(N): gestisce parentesi tonde singole interne (incluso `)))` a chiusura),
-/// eventuali doppie parentesi annidate `((...((...))...))`, e preserva intatte le `((` mai chiuse.
+/// La UI (`base.js`, `Testo.kt`) usa le stesse regole: quello che mostra come pensiero non parte mai.
 pub fn strip_private_thoughts(text: &str) -> String {
     if !text.contains("((") {
         return text.trim().to_string();
@@ -641,40 +681,8 @@ pub fn strip_private_thoughts(text: &str) -> String {
 
     while i < len {
         if i + 1 < len && bytes[i] == b'(' && bytes[i + 1] == b'(' {
-            // Cerca la chiusura `))` corrispondente tracciando profondità `((`/`))` e parentesi singole `(`/`)`.
-            let mut j = i + 2;
-            let mut thought_depth: usize = 1;
-            let mut single_paren_depth: usize = 0;
-            let mut closed_end: Option<usize> = None;
-
-            while j < len {
-                if j + 1 < len && bytes[j] == b'(' && bytes[j + 1] == b'(' {
-                    thought_depth += 1;
-                    j += 2;
-                } else if bytes[j] == b'(' {
-                    single_paren_depth += 1;
-                    j += 1;
-                } else if bytes[j] == b')' {
-                    if single_paren_depth > 0 {
-                        // Chiude prima la parentesi singola interna (gestisce correttamente `((testo (inciso)))`).
-                        single_paren_depth -= 1;
-                        j += 1;
-                    } else if j + 1 < len && bytes[j + 1] == b')' {
-                        thought_depth -= 1;
-                        j += 2;
-                        if thought_depth == 0 {
-                            closed_end = Some(j);
-                            break;
-                        }
-                    } else {
-                        j += 1;
-                    }
-                } else {
-                    j += 1;
-                }
-            }
-
-            if let Some(end_pos) = closed_end {
+            let end_pos = private_thought_end(text, i);
+            {
                 let after_close = &text[end_pos..];
                 // Se dopo il blocco privato c'è punteggiatura (es. `«Ciao» ((pensiero)).`), rimuovi spazio prima del blocco.
                 let next_is_punct = after_close
@@ -703,10 +711,6 @@ pub fn strip_private_thoughts(text: &str) -> String {
                 }
                 i = end_pos;
                 continue;
-            } else {
-                // `((` non chiusa: preserva il resto intatto senza troncare dialoghi o azioni.
-                out.push_str(&text[i..]);
-                break;
             }
         }
 
@@ -1599,6 +1603,16 @@ pub fn build_actor_prompt_for_turn(
     }
 
     history_msgs.reverse();
+    // Due messaggi dell'utente di fila (es. dopo una risposta mai arrivata) diventano un solo turno:
+    // i modelli a stretta alternanza rifiuterebbero la richiesta.
+    history_msgs.dedup_by(|next, prev| {
+        let same = next.role == "user" && prev.role == "user";
+        if same {
+            prev.content.push_str("\n\n");
+            prev.content.push_str(&next.content);
+        }
+        same
+    });
     // Quando la finestra scorrevole tronca i turni vecchi, assicura che la cronologia dopo `system`
     // riparta da un messaggio `user` (stretta alternanza Jinja per Cydonia / Mistral Small, anche dopo più eventi AI consecutivi).
     while history_truncated && history_msgs.len() >= 2 && history_msgs[0].role == "assistant" {
@@ -1702,6 +1716,25 @@ pub fn build_actor_prompt_for_turn(
 /// azzera le penalità presence/frequency e aggiunge un vincolo esplicito sull'italiano in coda.
 pub fn build_italian_retry_prompt(base: &BuiltPrompt, speaker_name: &str) -> BuiltPrompt {
     build_italian_retry_prompt_with_words(base, speaker_name, &[])
+}
+
+/// Chiede all'Attore di proseguire una risposta rimasta a metà, senza ricominciarla.
+pub fn build_continuation_prompt(base: &BuiltPrompt, speaker_name: &str) -> BuiltPrompt {
+    let mut next = base.clone();
+    let name = if speaker_name.trim().is_empty() {
+        "il personaggio"
+    } else {
+        speaker_name.trim()
+    };
+    next.messages.push(ChatMessage {
+        role: "user".to_string(),
+        content: format!(
+            "[Direttiva tecnica — NON è un'azione dell'interlocutore: il tuo ultimo messaggio si è interrotto a metà. \
+             Prosegui ESATTAMENTE dal punto in cui si è fermato, in lingua italiana e nello stesso stile di {name}, \
+             senza ripetere nulla di già scritto, senza ricominciare la frase e senza premesse. Poi concludi il turno.]"
+        ),
+    });
+    next
 }
 
 /// Costruisce un prompt di recupero quando la prima risposta dell'AI Attore è risultata vuota
@@ -2899,6 +2932,21 @@ pub fn build_director_prompt_with_scenario(
 /// Compone il prompt post-turno in italiano per l'AI Regista (CPU/RAM) in background,
 /// con supporto opzionale all'archiviazione automatica di elementi nel Lorebook guidata
 /// dagli archetipi e cliché dello stile letterario corrente.
+/// Messaggi da far leggere al Regista: gli ultimi, oppure prima quelli che si era perso
+/// (era occupato, spento o non ha risposto in tempo). Nessun turno resta fuori dal riassunto.
+pub fn director_window(story: &Story) -> std::ops::Range<usize> {
+    let len = story.messages.len();
+    let recent = len.saturating_sub(DEFAULT_DIRECTOR_RECENT_TURNS);
+    let first_unread = story
+        .memory
+        .seen_until
+        .as_deref()
+        .and_then(|id| story.messages.iter().position(|m| m.id == id))
+        .map(|pos| pos + 1);
+    let start = first_unread.map_or(recent, |first| first.min(recent));
+    start..len.min(start + DIRECTOR_CATCH_UP_TURNS)
+}
+
 pub fn build_director_prompt_full(
     story: &Story,
     scenario: Option<&Scenario>,
@@ -2906,6 +2954,7 @@ pub fn build_director_prompt_full(
     allow_auto_lore_archive: bool,
 ) -> Vec<ChatMessage> {
     let start = story.messages.len().saturating_sub(max_recent_turns);
+    let max_chars = (DIRECTOR_TRANSCRIPT_CHARS / (story.messages.len() - start).max(1)).min(900);
     let transcript = story.messages[start..]
         .iter()
         .map(|m| {
@@ -2924,10 +2973,10 @@ pub fn build_director_prompt_full(
                 if visible.is_empty() {
                     "*resta in silenzio, senza azioni visibili.*".to_string()
                 } else {
-                    truncate_chars(&visible, 900)
+                    truncate_chars(&visible, max_chars)
                 }
             } else {
-                truncate_chars(&clean_actor_output(raw, speaker), 900)
+                truncate_chars(&clean_actor_output(raw, speaker), max_chars)
             };
             format!("- {speaker}: {text}")
         })
@@ -3227,6 +3276,8 @@ mod tests {
             active_variant: 0,
             variants: vec![text.to_string()],
             timestamp: "12:00".to_string(),
+            interrupted: false,
+            event_title: String::new(),
         }
     }
 
@@ -3244,6 +3295,7 @@ mod tests {
                 director_notes: "Ritmo teso.".to_string(),
                 locked_by_user: false,
                 updated_at: "2026-12-13T00:00:00Z".to_string(),
+                seen_until: None,
             },
             lorebook: vec![
                 LorebookEntry {
@@ -3253,6 +3305,7 @@ mod tests {
                     content: "Apre lo stipo.".to_string(),
                     enabled: true,
                     always_active: true,
+                    origin_message_id: None,
                 },
                 LorebookEntry {
                     id: "l_kw".to_string(),
@@ -3261,6 +3314,7 @@ mod tests {
                     content: "Del 1784.".to_string(),
                     enabled: true,
                     always_active: false,
+                    origin_message_id: None,
                 },
                 LorebookEntry {
                     id: "l_disabled".to_string(),
@@ -3269,12 +3323,14 @@ mod tests {
                     content: "Non deve apparire.".to_string(),
                     enabled: false,
                     always_active: true,
+                    origin_message_id: None,
                 },
             ],
             messages: vec![
                 sample_msg("m1", "assistant", "Elena", "Benvenuto."),
                 sample_msg("m2", "user", "Matteo", "Ho trovato il manoscritto antico."),
             ],
+            message_count: 0,
         }
     }
 
@@ -3424,6 +3480,25 @@ mod tests {
         let last = built.messages.last().expect("last message");
         assert!(last.content.contains("TURN_19"));
         assert!(built.estimated_input_tokens <= 2600);
+    }
+
+    #[test]
+    fn director_catches_up_on_the_turns_it_missed() {
+        let mut story = sample_story();
+        story.messages = (0..40)
+            .map(|i| sample_msg(&format!("m{i}"), "assistant", "Clara", &format!("«Battuta {i}.»")))
+            .collect();
+        // Storia vecchia, senza segno: come prima, gli ultimi otto.
+        assert_eq!(director_window(&story), 32..40);
+        // In pari: gli ultimi otto. Indietro: riparte dal primo turno non letto, a tappe.
+        story.memory.seen_until = Some("m38".to_string());
+        assert_eq!(director_window(&story), 32..40);
+        story.memory.seen_until = Some("m9".to_string());
+        assert_eq!(director_window(&story), 10..26);
+        story.memory.seen_until = Some("m25".to_string());
+        assert_eq!(director_window(&story), 26..40);
+        story.memory.seen_until = Some("tolto".to_string());
+        assert_eq!(director_window(&story), 32..40);
     }
 
     #[test]
@@ -3643,9 +3718,11 @@ mod tests {
             ""
         );
 
-        // Coppia non chiusa non tronca il messaggio
-        let unclosed = "((Dimenticata aperta «Ciao.»";
-        assert_eq!(strip_private_thoughts(unclosed), unclosed);
+        // Parentesi spaiate o dimenticate: nel dubbio il pensiero resta privato
+        assert_eq!(strip_private_thoughts("((Spero che non lo scopra :( )) «Ciao.»"), "«Ciao.»");
+        assert_eq!(strip_private_thoughts("((uno :( )) «Ciao» ((due)) *esce*"), "«Ciao» *esce*");
+        assert_eq!(strip_private_thoughts("((Dimenticata aperta\n«Ciao.»"), "«Ciao.»");
+        assert_eq!(strip_private_thoughts("«Ciao.» ((mai chiusa :("), "«Ciao.»");
     }
 
     #[test]
@@ -3659,6 +3736,7 @@ mod tests {
             content: "Contiene oggetti privati di Jeanne.".to_string(),
             enabled: true,
             always_active: false,
+            origin_message_id: None,
         });
         story.messages = vec![
             sample_msg("m1", "assistant", "Clara", "«Grazie, vado a fare una doccia.»"),

@@ -95,7 +95,9 @@ async fn acceptance_lan_server_pairing_auth_chat_sse_and_disconnect() {
     });
 
     let base = format!("http://127.0.0.1:{port}");
+    // La verifica della chiave del PC è provata a parte in lan_tls; qui contano i percorsi.
     let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
         .timeout(Duration::from_secs(10))
         .build()
         .unwrap();
@@ -110,7 +112,7 @@ async fn acceptance_lan_server_pairing_auth_chat_sse_and_disconnect() {
     assert!(enabled_status.enabled);
     assert!(enabled_status.running);
     assert!(enabled_status.active_port > 0);
-    let live_base = format!("http://127.0.0.1:{}", enabled_status.active_port);
+    let live_base = format!("https://127.0.0.1:{}", enabled_status.active_port);
 
     // GET / -> niente UI HTML, solo Android
     let root_resp = client.get(format!("{live_base}/")).send().await.unwrap();
@@ -125,7 +127,7 @@ async fn acceptance_lan_server_pairing_auth_chat_sse_and_disconnect() {
         .unwrap();
     assert_eq!(ping_ok.status(), reqwest::StatusCode::OK);
     let ping_json: Value = ping_ok.json().await.unwrap();
-    assert_eq!(ping_json["protocol"], "aicp-lan-v2");
+    assert_eq!(ping_json["protocol"], "aicp-lan-v3");
     assert_eq!(ping_json["min_android_sdk"], 35);
     assert_eq!(ping_json["android_only"], true);
 
@@ -432,8 +434,10 @@ async fn acceptance_lan_persistent_pairing_auto_start_and_server_paused_sse() {
 
     let enabled = lan.set_enabled(true).await.expect("enable lan");
     assert_eq!(enabled.active_port, chosen_port);
-    let live_base = format!("http://127.0.0.1:{chosen_port}");
+    let live_base = format!("https://127.0.0.1:{chosen_port}");
+    // La verifica della chiave del PC è provata a parte in lan_tls; qui contano i percorsi.
     let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
         .timeout(Duration::from_secs(10))
         .build()
         .unwrap();

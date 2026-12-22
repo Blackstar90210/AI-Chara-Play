@@ -1,3 +1,4 @@
+use ai_chara_play_lib::story_history::DirectorBase;
 use ai_chara_play_lib::commands::build_app_info;
 use ai_chara_play_lib::db::{DatabaseManager, MemoryUpdateInput};
 use ai_chara_play_lib::llama_orchestrator::{
@@ -328,9 +329,11 @@ async fn acceptance_prompt_builder_streaming_and_director_memory_pipeline() {
         &updated_story.memory.director_notes,
     )
     .unwrap();
+    let base = DirectorBase::from_story(&db.get_story("story_venezia_01").unwrap());
     let mem_saved = db
-        .apply_director_memory_update("story_venezia_01", &new_sum, &new_notes)
+        .apply_director_result("story_venezia_01", &base, &new_sum, &new_notes, None)
         .unwrap()
+        .memory
         .expect("memory updated");
     assert!(mem_saved.summary.contains("Elena ha chiesto a Matteo"));
 
@@ -344,9 +347,11 @@ async fn acceptance_prompt_builder_streaming_and_director_memory_pipeline() {
         },
     )
     .unwrap();
+    let base = DirectorBase::from_story(&db.get_story("story_venezia_01").unwrap());
     assert!(db
-        .apply_director_memory_update("story_venezia_01", "Overwrite", "Overwrite")
+        .apply_director_result("story_venezia_01", &base, "Overwrite", "Overwrite", None)
         .unwrap()
+        .memory
         .is_none());
 
     server.await.unwrap();

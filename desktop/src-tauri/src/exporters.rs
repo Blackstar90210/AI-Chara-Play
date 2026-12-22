@@ -468,7 +468,10 @@ mod tests {
                         .to_string(),
                 ],
                 timestamp: "12:00".to_string(),
+                interrupted: false,
+                event_title: String::new(),
             }],
+            message_count: 0,
         }
     }
 

@@ -365,6 +365,9 @@ pub struct StoryMemory {
     pub director_notes: String,
     pub locked_by_user: bool,
     pub updated_at: String,
+    /// Ultimo messaggio raccolto nel riassunto: se il Regista salta dei turni, riparte da qui.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_until: Option<String>,
 }
 
 impl Default for StoryMemory {
@@ -374,6 +377,7 @@ impl Default for StoryMemory {
             director_notes: String::new(),
             locked_by_user: false,
             updated_at: utc_now_iso(),
+            seen_until: None,
         }
     }
 }
@@ -386,6 +390,9 @@ pub struct LorebookEntry {
     pub content: String,
     pub enabled: bool,
     pub always_active: bool,
+    /// Messaggio da cui è nato il ricordo, se non è stato scritto dall'utente.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_message_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -416,6 +423,12 @@ pub struct Message {
     pub active_variant: usize,
     pub variants: Vec<String>,
     pub timestamp: String,
+    /// La versione attiva è rimasta a metà (interrotta dall'utente o da un errore).
+    #[serde(default)]
+    pub interrupted: bool,
+    /// Titolo del colpo di scena che ha generato il messaggio, se presente.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub event_title: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -430,6 +443,9 @@ pub struct Story {
     pub memory: StoryMemory,
     pub lorebook: Vec<LorebookEntry>,
     pub messages: Vec<Message>,
+    /// Numero reale di messaggi: negli elenchi `messages` contiene solo l'ultimo.
+    #[serde(default)]
+    pub message_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -561,6 +577,52 @@ impl DatabaseManager {
         }
     }
 
+    /// Sostituisce il file dell'archivio con `staged` e lo riapre. Se qualcosa va storto rimette
+    /// al suo posto l'archivio di prima.
+    pub fn replace_database_file(
+        &self,
+        db_path: &std::path::Path,
+        staged: &std::path::Path,
+    ) -> Result<(), String> {
+        let reopen = || -> Result<Connection, String> {
+            let conn = Connection::open(db_path)
+                .map_err(|e| format!("Impossibile riaprire l'archivio: {e}"))?;
+            configure_connection(&conn)?;
+            init_schema_conn(&conn)?;
+            Ok(conn)
+        };
+        self.with_conn(|conn| {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            // Chiude il file attuale lasciando temporaneamente un archivio vuoto in memoria.
+            *conn = Connection::open_in_memory()
+                .map_err(|e| format!("Impossibile preparare il ripristino: {e}"))?;
+            for suffix in ["-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{suffix}", db_path.display()));
+            }
+            let previous = db_path.with_extension("db.precedente");
+            let _ = std::fs::remove_file(&previous);
+            let swapped = std::fs::rename(db_path, &previous)
+                .and_then(|_| std::fs::rename(staged, db_path))
+                .map_err(|e| format!("Impossibile sostituire l'archivio: {e}"))
+                .and_then(|_| reopen());
+            match swapped {
+                Ok(new_conn) => {
+                    *conn = new_conn;
+                    let _ = std::fs::remove_file(&previous);
+                    Ok(())
+                }
+                Err(err) => {
+                    if previous.exists() {
+                        let _ = std::fs::remove_file(db_path);
+                        let _ = std::fs::rename(&previous, db_path);
+                    }
+                    *conn = reopen()?;
+                    Err(err)
+                }
+            }
+        })
+    }
+
     pub fn with_conn<T, F>(&self, f: F) -> Result<T, String>
     where
         F: FnOnce(&mut Connection) -> Result<T, String>,
@@ -585,8 +647,8 @@ impl DatabaseManager {
 
             if let Some(theme) = patch.theme {
                 let t = theme.trim().to_ascii_lowercase();
-                if t != "dark" && t != "light" {
-                    return Err("Tema non valido: scegli 'dark' oppure 'light'.".to_string());
+                if t != "dark" && t != "light" && t != "auto" {
+                    return Err("Tema non valido: scegli 'auto', 'dark' oppure 'light'.".to_string());
                 }
                 prefs.theme = t;
             }
@@ -742,24 +804,7 @@ impl DatabaseManager {
     }
 
     pub fn upsert_lan_paired_device(&self, dev: &StoredLanPairedDevice) -> Result<(), String> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT OR REPLACE INTO lan_paired_devices(
-                    device_id, device_name, client_ip, token_salt_hex, token_hash_hex, paired_at, last_seen_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    dev.device_id,
-                    dev.device_name,
-                    dev.client_ip,
-                    dev.token_salt_hex,
-                    dev.token_hash_hex,
-                    dev.paired_at,
-                    dev.last_seen_at,
-                ],
-            )
-            .map_err(|e| format!("Impossibile salvare il dispositivo abbinato: {e}"))?;
-            Ok(())
-        })
+        self.with_conn(|conn| upsert_lan_paired_device_conn(conn, dev))
     }
 
     pub fn touch_lan_paired_device(
@@ -1388,7 +1433,6 @@ impl DatabaseManager {
                 "Nuova Storia".to_string()
             };
 
-            let global_director = get_director_enabled_conn(&tx)?;
             let settings = StorySettings {
                 explicit_mode: scen.as_ref().map(|s| s.default_explicit).unwrap_or(false),
                 literary_style: scen
@@ -1399,7 +1443,7 @@ impl DatabaseManager {
                 pov: "third_person".to_string(),
                 response_length: "medium".to_string(),
                 creativity: "balanced".to_string(),
-                director_enabled: global_director,
+                director_enabled: true,
                 pre_turn_director: true,
                 lore_events_enabled: true,
                 lore_events_frequency: default_lore_events_frequency(),
@@ -1415,6 +1459,7 @@ impl DatabaseManager {
                 director_notes: "Seguire con precisione la voce dei personaggi e rispettare sempre i paletti impostati.".to_string(),
                 locked_by_user: false,
                 updated_at: now.clone(),
+                seen_until: None,
             };
 
             let active_ids_json = serde_json::to_string(&active_ids)
@@ -1530,7 +1575,7 @@ impl DatabaseManager {
                     .unwrap_or_else(|_| "medium".to_string()),
                 creativity: validate_creativity(&input.settings.creativity)
                     .unwrap_or_else(|_| "balanced".to_string()),
-                director_enabled: input.settings.director_enabled,
+                director_enabled: true,
                 pre_turn_director: input.settings.pre_turn_director,
                 lore_events_enabled: input.settings.lore_events_enabled,
                 lore_events_frequency: validate_lore_events_frequency(
@@ -1549,6 +1594,7 @@ impl DatabaseManager {
                 } else {
                     input.memory.updated_at
                 },
+                seen_until: None,
             };
 
             let active_ids_json = serde_json::to_string(&active_ids)
@@ -1777,9 +1823,6 @@ impl DatabaseManager {
             if let Some(creativity) = patch.creativity {
                 story.settings.creativity = validate_creativity(&creativity)?;
             }
-            if let Some(dir_en) = patch.director_enabled {
-                story.settings.director_enabled = dir_en;
-            }
             if let Some(pre_turn) = patch.pre_turn_director {
                 story.settings.pre_turn_director = pre_turn;
             }
@@ -1883,6 +1926,8 @@ impl DatabaseManager {
                 params![variants_json, msg.active_variant as i64, message_id, story_id],
             )
             .map_err(|e| format!("Impossibile modificare il messaggio: {e}"))?;
+            crate::story_history::mark_variant_complete(&tx, message_id, msg.active_variant)?;
+            msg.interrupted = false;
 
             tx.execute(
                 "UPDATE stories SET updated_at = ?1 WHERE id = ?2",
@@ -1902,65 +1947,11 @@ impl DatabaseManager {
         message_id: &str,
         variant_index: usize,
     ) -> Result<Message, String> {
-        self.with_conn(|conn| {
-            let mut msg = get_message_by_id_conn(conn, story_id, message_id)?
-                .ok_or_else(|| "Messaggio non trovato in questa storia.".to_string())?;
-
-            if variant_index >= msg.variants.len() {
-                return Err("Indice variante non valido.".to_string());
-            }
-
-            conn.execute(
-                "UPDATE messages SET active_variant = ?1 WHERE id = ?2 AND story_id = ?3",
-                params![variant_index as i64, message_id, story_id],
-            )
-            .map_err(|e| format!("Impossibile cambiare variante: {e}"))?;
-
-            msg.active_variant = variant_index;
-            Ok(msg)
-        })
+        self.switch_message_variant(story_id, message_id, variant_index)
     }
 
     pub fn rewind_story(&self, story_id: &str, to_message_id: &str) -> Result<Story, String> {
-        self.with_conn(|conn| {
-            let tx = conn
-                .transaction()
-                .map_err(|e| format!("Errore transazione SQLite: {e}"))?;
-
-            if get_story_by_id_conn(&tx, story_id)?.is_none() {
-                return Err("Storia non trovata.".to_string());
-            }
-
-            let target: Option<(i64, i64)> = tx
-                .query_row(
-                    "SELECT position, rowid FROM messages WHERE id = ?1 AND story_id = ?2",
-                    params![to_message_id, story_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()
-                .map_err(|e| format!("Errore ricerca messaggio di destinazione: {e}"))?;
-
-            let (target_pos, target_rowid) = target
-                .ok_or_else(|| "Messaggio di destinazione non trovato in questa storia.".to_string())?;
-
-            tx.execute(
-                "DELETE FROM messages WHERE story_id = ?1 AND (position > ?2 OR (position = ?2 AND rowid > ?3))",
-                params![story_id, target_pos, target_rowid],
-            )
-            .map_err(|e| format!("Impossibile riavvolgere la storia: {e}"))?;
-
-            tx.execute(
-                "UPDATE stories SET updated_at = ?1 WHERE id = ?2",
-                params![utc_now_iso(), story_id],
-            )
-            .map_err(|e| format!("Errore aggiornamento data storia: {e}"))?;
-
-            let updated = get_story_by_id_conn(&tx, story_id)?
-                .ok_or_else(|| "Storia non trovata dopo il rewind.".to_string())?;
-            tx.commit()
-                .map_err(|e| format!("Errore commit rewind: {e}"))?;
-            Ok(updated)
-        })
+        Ok(self.rewind_story_full(story_id, to_message_id)?.story)
     }
 
     // ------------------------------------------------------------------
@@ -1981,6 +1972,8 @@ impl DatabaseManager {
                 director_notes: input.director_notes,
                 locked_by_user: input.locked_by_user.unwrap_or(story.memory.locked_by_user),
                 updated_at: now.clone(),
+                // Gli appunti corretti a mano valgono fin qui: il Regista riparte da adesso.
+                seen_until: story.messages.last().map(|m| m.id.clone()),
             };
             let mem_json = serde_json::to_string(&next_mem)
                 .map_err(|e| format!("Errore serializzazione memoria: {e}"))?;
@@ -1990,6 +1983,7 @@ impl DatabaseManager {
                 params![mem_json, now, story_id],
             )
             .map_err(|e| format!("Impossibile salvare la memoria della storia: {e}"))?;
+            crate::story_history::keep_user_memory_on_rewrite(&tx, story_id, &mem_json)?;
 
             tx.commit()
                 .map_err(|e| format!("Errore commit memoria: {e}"))?;
@@ -2053,6 +2047,7 @@ impl DatabaseManager {
                 content,
                 enabled: input.enabled,
                 always_active: input.always_active,
+                origin_message_id: None,
             })
         })
     }
@@ -2096,7 +2091,7 @@ impl DatabaseManager {
             let content = input.content.trim().to_string();
 
             conn.execute(
-                "UPDATE lorebook_entries SET title = ?1, keywords_json = ?2, content = ?3, enabled = ?4, always_active = ?5 WHERE id = ?6 AND story_id = ?7",
+                "UPDATE lorebook_entries SET title = ?1, keywords_json = ?2, content = ?3, enabled = ?4, always_active = ?5, origin_variant = NULL WHERE id = ?6 AND story_id = ?7",
                 params![
                     title,
                     kw_json,
@@ -2116,6 +2111,7 @@ impl DatabaseManager {
                 content,
                 enabled: input.enabled,
                 always_active: input.always_active,
+                origin_message_id: None,
             })
         })
     }
@@ -2339,47 +2335,6 @@ impl DatabaseManager {
         })
     }
 
-    pub fn apply_director_memory_update(
-        &self,
-        story_id: &str,
-        summary: &str,
-        director_notes: &str,
-    ) -> Result<Option<StoryMemory>, String> {
-        self.with_conn(|conn| {
-            let tx = conn
-                .transaction()
-                .map_err(|e| format!("Errore transazione memoria Regista: {e}"))?;
-
-            let story = match get_story_by_id_conn(&tx, story_id)? {
-                Some(s) => s,
-                None => return Ok(None),
-            };
-            if story.memory.locked_by_user {
-                return Ok(None);
-            }
-
-            let now = utc_now_iso();
-            let next_mem = StoryMemory {
-                summary: summary.trim().to_string(),
-                director_notes: director_notes.trim().to_string(),
-                locked_by_user: false,
-                updated_at: now.clone(),
-            };
-            let mem_json = serde_json::to_string(&next_mem)
-                .map_err(|e| format!("Errore serializzazione memoria Regista: {e}"))?;
-
-            tx.execute(
-                "UPDATE stories SET memory_json = ?1, updated_at = ?2 WHERE id = ?3",
-                params![mem_json, now, story_id],
-            )
-            .map_err(|e| format!("Impossibile aggiornare la memoria Regista: {e}"))?;
-
-            tx.commit()
-                .map_err(|e| format!("Errore commit memoria Regista: {e}"))?;
-            Ok(Some(next_mem))
-        })
-    }
-
     /// Aggiorna forzatamente la memoria della storia su richiesta esplicita dell'utente («Rigenera Memoria»),
     /// preservando lo stato del blocco `locked_by_user`.
     pub fn force_apply_director_memory_update(
@@ -2402,6 +2357,7 @@ impl DatabaseManager {
                 director_notes: director_notes.trim().to_string(),
                 locked_by_user: story.memory.locked_by_user,
                 updated_at: now.clone(),
+                seen_until: story.messages.last().map(|m| m.id.clone()),
             };
             let mem_json = serde_json::to_string(&next_mem)
                 .map_err(|e| format!("Errore serializzazione memoria Regista: {e}"))?;
@@ -2827,10 +2783,30 @@ pub fn init_indexes_conn(conn: &Connection) -> Result<(), String> {
     .map_err(|e| format!("Impossibile creare gli indici SQLite: {e}"))
 }
 
+pub fn upsert_lan_paired_device_conn(conn: &Connection, dev: &StoredLanPairedDevice) -> Result<(), String> {
+    conn.execute(
+        "INSERT OR REPLACE INTO lan_paired_devices(
+            device_id, device_name, client_ip, token_salt_hex, token_hash_hex, paired_at, last_seen_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            dev.device_id,
+            dev.device_name,
+            dev.client_ip,
+            dev.token_salt_hex,
+            dev.token_hash_hex,
+            dev.paired_at,
+            dev.last_seen_at,
+        ],
+    )
+    .map(|_| ())
+    .map_err(|e| format!("Impossibile salvare il dispositivo abbinato: {e}"))
+}
+
 pub fn init_schema_conn(conn: &Connection) -> Result<(), String> {
     init_tables_conn(conn)?;
     ensure_installed_models_mmproj_column(conn)?;
-    init_indexes_conn(conn)
+    init_indexes_conn(conn)?;
+    crate::story_history::ensure_history_schema(conn)
 }
 
 fn ensure_installed_models_mmproj_column(conn: &Connection) -> Result<(), String> {
@@ -3050,6 +3026,7 @@ pub fn seed_if_empty_conn(conn: &mut Connection) -> Result<(), String> {
         director_notes: "Alternare gli interventi di Elena (elegante, enigmatica) e Lorenzo (pragmatico). Non attribuire mai azioni o pensieri a Matteo.".to_string(),
         locked_by_user: false,
         updated_at: now.clone(),
+        seen_until: None,
     })
     .map_err(|e| format!("Errore serializzazione memory story1: {e}"))?;
     tx.execute(
@@ -3087,6 +3064,7 @@ pub fn seed_if_empty_conn(conn: &mut Connection) -> Result<(), String> {
         director_notes: "Privilegiare ritmo intimo, sguardi, suoni della pioggia sul tetto del teatro.".to_string(),
         locked_by_user: false,
         updated_at: now.clone(),
+        seen_until: None,
     })
     .map_err(|e| format!("Errore serializzazione memory story2: {e}"))?;
     tx.execute(
@@ -3272,7 +3250,7 @@ pub fn get_preferences_conn(conn: &Connection) -> Result<UiPreferences, String> 
         if let Ok(stored) = serde_json::from_str::<StoredUiPreferences>(&json_str) {
             if let Some(t) = stored.theme {
                 let t_low = t.trim().to_ascii_lowercase();
-                if t_low == "dark" || t_low == "light" {
+                if t_low == "dark" || t_low == "light" || t_low == "auto" {
                     prefs.theme = t_low;
                 }
             }
@@ -3385,9 +3363,8 @@ pub fn parse_story_settings_lossy(raw: &str) -> StorySettings {
                 settings.creativity = v.to_string();
             }
         }
-        if let Some(v) = map.get("director_enabled").and_then(|v| v.as_bool()) {
-            settings.director_enabled = v;
-        }
+        // «director_enabled» della singola storia non si legge più: il Regista serve a tutte le storie
+        // e nessuna schermata permetterebbe di riaccenderlo.
         if let Some(v) = map.get("pre_turn_director").and_then(|v| v.as_bool()) {
             settings.pre_turn_director = v;
         }
@@ -3423,6 +3400,7 @@ pub fn parse_story_memory_lossy(raw: &str) -> StoryMemory {
                 memory.updated_at = v.to_string();
             }
         }
+        memory.seen_until = map.get("seen_until").and_then(|v| v.as_str()).map(str::to_string);
     }
     memory
 }
@@ -3689,7 +3667,7 @@ pub fn get_scenario_by_id_conn(conn: &Connection, scenario_id: &str) -> Result<O
 pub fn load_story_messages_conn(conn: &Connection, story_id: &str) -> Result<Vec<Message>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, COALESCE(role, 'assistant'), COALESCE(speaker_id, ''), COALESCE(speaker_name, 'Personaggio'), COALESCE(avatar_initials, 'AI'), COALESCE(avatar_accent, '#D4A359'), COALESCE(active_variant, 0), COALESCE(variants_json, '[\"\"]'), COALESCE(timestamp_label, '')
+            "SELECT id, COALESCE(role, 'assistant'), COALESCE(speaker_id, ''), COALESCE(speaker_name, 'Personaggio'), COALESCE(avatar_initials, 'AI'), COALESCE(avatar_accent, '#D4A359'), COALESCE(active_variant, 0), COALESCE(variants_json, '[\"\"]'), COALESCE(timestamp_label, ''), interrupted_json, event_title
              FROM messages WHERE story_id = ?1 ORDER BY position ASC, rowid ASC",
         )
         .map_err(|e| format!("Errore query messaggi: {e}"))?;
@@ -3725,6 +3703,9 @@ pub fn load_story_messages_conn(conn: &Connection, story_id: &str) -> Result<Vec
                 active_variant,
                 variants,
                 timestamp: r.get(8)?,
+                interrupted: crate::story_history::parse_interrupted(&r.get::<_, String>(9)?)
+                    .contains(&active_variant),
+                event_title: r.get(10)?,
             })
         })
         .map_err(|e| format!("Errore lettura messaggi: {e}"))?;
@@ -3742,7 +3723,7 @@ pub fn get_message_by_id_conn(
     message_id: &str,
 ) -> Result<Option<Message>, String> {
     conn.query_row(
-        "SELECT id, COALESCE(role, 'assistant'), COALESCE(speaker_id, ''), COALESCE(speaker_name, 'Personaggio'), COALESCE(avatar_initials, 'AI'), COALESCE(avatar_accent, '#D4A359'), COALESCE(active_variant, 0), COALESCE(variants_json, '[\"\"]'), COALESCE(timestamp_label, '')
+        "SELECT id, COALESCE(role, 'assistant'), COALESCE(speaker_id, ''), COALESCE(speaker_name, 'Personaggio'), COALESCE(avatar_initials, 'AI'), COALESCE(avatar_accent, '#D4A359'), COALESCE(active_variant, 0), COALESCE(variants_json, '[\"\"]'), COALESCE(timestamp_label, ''), interrupted_json, event_title
          FROM messages WHERE id = ?1 AND story_id = ?2",
         params![message_id, story_id],
         |r| {
@@ -3776,6 +3757,9 @@ pub fn get_message_by_id_conn(
                 active_variant,
                 variants,
                 timestamp: r.get(8)?,
+                interrupted: crate::story_history::parse_interrupted(&r.get::<_, String>(9)?)
+                    .contains(&active_variant),
+                event_title: r.get(10)?,
             })
         },
     )
@@ -3789,8 +3773,11 @@ pub fn load_story_lorebook_conn(
 ) -> Result<Vec<LorebookEntry>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, COALESCE(title, 'Voce Lorebook'), COALESCE(keywords_json, '[]'), COALESCE(content, ''), COALESCE(enabled, 1), COALESCE(always_active, 0)
-             FROM lorebook_entries WHERE story_id = ?1 ORDER BY rowid ASC",
+            "SELECT id, COALESCE(title, 'Voce Lorebook'), COALESCE(keywords_json, '[]'), COALESCE(content, ''), COALESCE(enabled, 1), COALESCE(always_active, 0), origin_message_id
+             FROM lorebook_entries l WHERE story_id = ?1
+               AND (l.origin_message_id IS NULL OR l.origin_variant IS NULL OR EXISTS (
+                    SELECT 1 FROM messages m WHERE m.id = l.origin_message_id AND m.active_variant = l.origin_variant))
+             ORDER BY rowid ASC",
         )
         .map_err(|e| format!("Errore query Lorebook: {e}"))?;
     let rows = stmt
@@ -3803,6 +3790,7 @@ pub fn load_story_lorebook_conn(
                 content: r.get(3)?,
                 enabled: r.get::<_, i64>(4)? != 0,
                 always_active: r.get::<_, i64>(5)? != 0,
+                origin_message_id: r.get(6)?,
             })
         })
         .map_err(|e| format!("Errore lettura Lorebook: {e}"))?;
@@ -3871,6 +3859,7 @@ pub fn list_stories_conn(conn: &Connection) -> Result<Vec<Story>, String> {
             settings: parse_story_settings_lossy(&settings_raw),
             memory: parse_story_memory_lossy(&memory_raw),
             lorebook,
+            message_count: messages.len(),
             messages,
         });
     }
@@ -3913,6 +3902,7 @@ pub fn get_story_by_id_conn(conn: &Connection, story_id: &str) -> Result<Option<
                 settings: parse_story_settings_lossy(&settings_raw),
                 memory: parse_story_memory_lossy(&memory_raw),
                 lorebook,
+                message_count: messages.len(),
                 messages,
             }))
         }
@@ -4373,6 +4363,7 @@ mod tests {
                 director_notes: "Note importate".to_string(),
                 locked_by_user: true,
                 updated_at: "2026-12-10T10:00:00Z".to_string(),
+                seen_until: None,
             },
             lorebook: vec![LorebookInput {
                 title: "Lanterna".to_string(),

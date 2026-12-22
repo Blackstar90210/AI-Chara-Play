@@ -1,21 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- La chat LAN comunica solo verso IP privati validati da PrivateLanPolicy -->
-    <base-config cleartextTrafficPermitted="true">
+    <!-- Nulla viaggia in chiaro: il PC di casa si riconosce dall'impronta del certificato (PinnedPc.kt),
+         gli aggiornamenti da GitHub usano le autorità di sistema. -->
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
-
-    <!-- L'aggiornamento app da GitHub Releases è consentito esclusivamente in HTTPS -->
-    <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="false">api.github.com</domain>
-        <domain includeSubdomains="false">github.com</domain>
-        <domain includeSubdomains="false">objects.githubusercontent.com</domain>
-        <domain includeSubdomains="false">release-assets.githubusercontent.com</domain>
-        <domain includeSubdomains="false">github-releases.githubusercontent.com</domain>
-        <trust-anchors>
-            <certificates src="system" />
-        </trust-anchors>
-    </domain-config>
 </network-security-config>

@@ -5,12 +5,18 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URI
 
+/** Il PC di casa: indirizzo e impronta del suo certificato, che lo rende riconoscibile. */
 data class LanEndpoint(
     val host: String,
-    val port: Int
+    val port: Int,
+    val fingerprint: String = ""
 ) {
     val baseUrl: String
-        get() = if (host.contains(":")) "http://[$host]:$port" else "http://$host:$port"
+        get() = if (host.contains(":")) "https://[$host]:$port" else "https://$host:$port"
+
+    /** Le stesse cinque quartine che il PC mostra in Quinte, Telefono, Senza fotocamera. */
+    val securityCode: String
+        get() = fingerprint.take(20).uppercase().chunked(4).joinToString(" ")
 }
 
 /**
@@ -66,11 +72,13 @@ object PrivateLanPolicy {
         return (first and 0xFE) == 0xFC
     }
 
+    fun isFingerprint(value: String): Boolean = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
+
     fun parseEndpointInput(rawInput: String): LanEndpoint? {
         val raw = rawInput.trim()
         if (raw.isEmpty()) return null
 
-        // Formato QR ufficiale: aicp://pair?host=192.168.1.42&port=8780&v=2
+        // Formato QR ufficiale: aicp://pair?host=192.168.1.42&port=8780&v=3&k=<impronta SHA-256>
         if (raw.startsWith("aicp://", ignoreCase = true)) {
             return runCatching {
                 val uri = URI(raw)
@@ -81,15 +89,17 @@ object PrivateLanPolicy {
                 }.toMap()
                 val host = params["host"]?.trim().orEmpty()
                 val port = params["port"]?.toIntOrNull() ?: return@runCatching null
-                if (port !in 1024..65535 || !isPrivateLanHost(host)) null else LanEndpoint(host, port)
+                val key = params["k"]?.lowercase().orEmpty()
+                if (key.isNotEmpty() && !isFingerprint(key)) return@runCatching null
+                if (port !in 1024..65535 || !isPrivateLanHost(host)) null else LanEndpoint(host, port, key)
             }.getOrNull()
         }
 
-        // Formato http://IP:PORT o IP:PORT
-        val normalized = if (raw.contains("://")) raw else "http://$raw"
+        // Formato https://IP:PORT o IP:PORT
+        val normalized = if (raw.contains("://")) raw else "https://$raw"
         return runCatching {
             val uri = URI(normalized)
-            if (!uri.scheme.equals("http", ignoreCase = true)) return@runCatching null
+            if (!uri.scheme.equals("https", ignoreCase = true)) return@runCatching null
             val host = uri.host?.trim()?.trimStart('[')?.trimEnd(']').orEmpty()
             val port = if (uri.port > 0) uri.port else 8780
             if (port !in 1024..65535 || !isPrivateLanHost(host)) null else LanEndpoint(host, port)

@@ -1,6 +1,6 @@
 [package]
 name = "ai_chara_play"
-version = "2.3.0"
+version = "2.4.0-alpha.1"
 description = "AI Chara-Play — Applicazione desktop nativa portatile per roleplay narrativo con Doppia AI locale"
 authors = ["Luca Maiolini"]
 edition = "2021"
@@ -23,7 +23,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 futures-util = "0.3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
@@ -32,6 +32,9 @@ axum = { version = "0.7", features = ["json"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 getrandom = "0.2"
 subtle = "2.6"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "server-auto", "service", "http1", "http2"] }
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

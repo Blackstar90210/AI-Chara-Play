@@ -2,11 +2,17 @@ package it.lucamaiolini.aicharaplay.companion.network
 
 import android.os.Build
 import it.lucamaiolini.aicharaplay.companion.security.LanEndpoint
+import it.lucamaiolini.aicharaplay.companion.security.PinnedTrustManager
 import it.lucamaiolini.aicharaplay.companion.security.PrivateLanPolicy
+import it.lucamaiolini.aicharaplay.companion.security.WrongPcException
+import it.lucamaiolini.aicharaplay.companion.security.readFingerprint
+import it.lucamaiolini.aicharaplay.companion.security.socketFactoryFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionSpec
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -18,7 +24,9 @@ import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 sealed interface LanSseMessage {
     data class Chat(val payload: ChatStreamEvent) : LanSseMessage
@@ -32,7 +40,7 @@ sealed interface LanSseMessage {
 }
 
 /**
- * Interceptor di sicurezza: impedisce qualsiasi connessione HTTP fuori dalla LAN privata.
+ * Interceptor di sicurezza: impedisce qualsiasi connessione fuori dalla LAN privata.
  */
 class PrivateLanOnlyInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -55,32 +63,56 @@ class LanApiClient {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .addInterceptor(PrivateLanOnlyInterceptor())
-        .addNetworkInterceptor(PrivateLanOnlyInterceptor())
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .build()
+    /** Un client per ogni PC conosciuto: accetta solo il certificato con quell'impronta. */
+    private val clients = ConcurrentHashMap<String, OkHttpClient>()
 
-    private val sseClient: OkHttpClient = OkHttpClient.Builder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .addInterceptor(PrivateLanOnlyInterceptor())
-        .addNetworkInterceptor(PrivateLanOnlyInterceptor())
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+    private fun clientFor(endpoint: LanEndpoint): OkHttpClient = clients.getOrPut(endpoint.fingerprint) {
+        val trust = PinnedTrustManager(endpoint.fingerprint)
+        OkHttpClient.Builder()
+            .sslSocketFactory(socketFactoryFor(trust), trust)
+            // Il certificato è riconosciuto dall'impronta esatta: il nome non aggiunge nulla.
+            .hostnameVerifier { _, _ -> true }
+            .connectionSpecs(listOf(ConnectionSpec.RESTRICTED_TLS))
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor(PrivateLanOnlyInterceptor())
+            .addNetworkInterceptor(PrivateLanOnlyInterceptor())
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
 
-    private fun validateEndpoint(endpoint: LanEndpoint) {
+    /** Legge l'impronta di un PC scritto a mano, senza inviargli nulla. */
+    suspend fun fingerprint(endpoint: LanEndpoint): String = withContext(Dispatchers.IO) {
+        validateEndpoint(endpoint, needsFingerprint = false)
+        try {
+            readFingerprint(endpoint)
+        } catch (e: IOException) {
+            throw connectionError(endpoint, e)
+        }
+    }
+
+    private fun validateEndpoint(endpoint: LanEndpoint, needsFingerprint: Boolean = true) {
         if (!PrivateLanPolicy.isPrivateLanHost(endpoint.host)) {
-            throw LanApiException(
-                httpCode = 403,
-                errorCode = "LAN_FORBIDDEN_ORIGIN",
-                message = "Indirizzo non consentito: inserisci solo un IP privato della rete Wi-Fi locale."
+            throw LanApiException(403, "LAN_FORBIDDEN_ORIGIN", "Si può usare solo un indirizzo della rete Wi-Fi di casa.")
+        }
+        if (needsFingerprint && !PrivateLanPolicy.isFingerprint(endpoint.fingerprint)) {
+            throw LanApiException(0, WRONG_PC, "Manca il codice di sicurezza del PC: ricollegalo con il QR.")
+        }
+    }
+
+    private fun connectionError(endpoint: LanEndpoint, e: IOException): LanApiException {
+        val causes = generateSequence<Throwable>(e) { it.cause }
+        return when {
+            causes.any { it is WrongPcException } -> LanApiException(
+                0, WRONG_PC, "A questo indirizzo risponde un PC diverso da quello collegato. Se hai cambiato PC, ricollegalo con il QR."
+            )
+            e is SSLException -> LanApiException(
+                0, "OLD_PC", "Il PC risponde, ma senza cifratura. Aggiorna AI Chara-Play anche sul PC."
+            )
+            else -> LanApiException(
+                0, OFFLINE, "Il PC non risponde su ${endpoint.host}. Controlla che sia acceso, con AI Chara-Play aperto e sulla stessa rete Wi-Fi."
             )
         }
     }
@@ -112,12 +144,9 @@ class LanApiClient {
             else -> reqBuilder.method(method, reqBody)
         }
 
-        val client = if (readTimeoutSeconds != null) {
-            httpClient.newBuilder()
-                .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
-                .build()
-        } else {
-            httpClient
+        val base = clientFor(endpoint)
+        val client = if (readTimeoutSeconds == null) base else {
+            base.newBuilder().readTimeout(readTimeoutSeconds, TimeUnit.SECONDS).build()
         }
 
         try {
@@ -128,7 +157,7 @@ class LanApiClient {
                     throw LanApiException(
                         httpCode = resp.code,
                         errorCode = parsedErr?.error ?: "HTTP_${resp.code}",
-                        message = parsedErr?.message ?: "Errore HTTP ${resp.code} dal PC."
+                        message = parsedErr?.message?.replace(CODE_PREFIX, "") ?: "Il PC ha risposto con un errore (${resp.code})."
                     )
                 }
                 json.decodeFromString<T>(raw)
@@ -136,11 +165,9 @@ class LanApiClient {
         } catch (e: LanApiException) {
             throw e
         } catch (e: IOException) {
-            throw LanApiException(
-                httpCode = 0,
-                errorCode = "CONNECTION_ERROR",
-                message = "Impossibile raggiungere il PC su ${endpoint.host}:${endpoint.port}. Verifica che AI Chara-Play e il Wi-Fi siano attivi."
-            )
+            throw connectionError(endpoint, e)
+        } catch (_: SerializationException) {
+            throw LanApiException(0, "BAD_REPLY", "Il PC ha risposto in un modo che l'app non capisce. Porta PC e telefono alla stessa versione.")
         }
     }
 
@@ -325,12 +352,30 @@ class LanApiClient {
         token: String,
         storyId: String,
         messageId: String
-    ): Story = executeJson(
+    ): RewindResult = executeJson(
         endpoint,
         "/api/v2/lan/stories/$storyId/rewind",
         method = "POST",
         token = token,
         bodyJson = json.encodeToString(mapOf("message_id" to messageId))
+    )
+
+    suspend fun undoRewind(endpoint: LanEndpoint, token: String, storyId: String): Story =
+        executeJson(endpoint, "/api/v2/lan/stories/$storyId/rewind/undo", method = "POST", token = token)
+
+    /** Riprende la risposta rimasta a metà, o fa rispondere chi non ha ancora risposto. */
+    suspend fun continueStory(
+        endpoint: LanEndpoint,
+        token: String,
+        storyId: String,
+        targetCharacterId: String? = null,
+        useSimulation: Boolean? = null
+    ): ChatStartResult = executeJson(
+        endpoint,
+        "/api/v2/lan/stories/$storyId/continue",
+        method = "POST",
+        token = token,
+        bodyJson = json.encodeToString(StartStoryInput(targetCharacterId, useSimulation))
     )
 
     suspend fun stopGeneration(endpoint: LanEndpoint, token: String, storyId: String) {
@@ -423,7 +468,9 @@ class LanApiClient {
             .get()
             .build()
 
-        return EventSources.createFactory(sseClient).newEventSource(
+        return EventSources.createFactory(clientFor(endpoint).newBuilder()
+            // Il PC manda un battito ogni 15 secondi: se tace a lungo si è spento di colpo.
+            .readTimeout(40, TimeUnit.SECONDS).build()).newEventSource(
             req,
             object : EventSourceListener() {
                 override fun onOpen(eventSource: EventSource, response: Response) {
@@ -445,7 +492,9 @@ class LanApiClient {
                             json.decodeFromString<StoryUpdatedEvent>(data)
                         }.getOrNull()?.let { onEvent(LanSseMessage.StoryUpdated(it.storyId, it.reason)) }
 
-                        "stories_changed" -> onEvent(LanSseMessage.StoriesChanged("changed"))
+                        "stories_changed" -> onEvent(
+                            LanSseMessage.StoriesChanged(runCatching { json.decodeFromString<SessionRevokedEvent>(data).reason }.getOrNull().orEmpty())
+                        )
 
                         "ai_status" -> runCatching {
                             json.decodeFromString<DualAiInfo>(data)
@@ -473,21 +522,32 @@ class LanApiClient {
 
                 override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                     val code = response?.code ?: 0
+                    val problem = (t as? IOException)?.let { connectionError(endpoint, it).message }
                     when (code) {
                         401 -> onEvent(
                             LanSseMessage.SessionRevoked(
-                                "Dispositivo scollegato dal PC. Ripeti l'abbinamento con il PIN."
+                                "Il PC ha scollegato questo telefono. Collegalo di nuovo con il QR."
                             )
                         )
                         403 -> onEvent(
                             LanSseMessage.ServerPaused(
-                                "Collegamento Wi-Fi spento sul PC. L'abbinamento resta salvato."
+                                "Sul PC il collegamento con il telefono è spento. Riaccendilo in Quinte."
                             )
                         )
-                        else -> onEvent(LanSseMessage.Disconnected(t?.message))
+                        else -> onEvent(LanSseMessage.Disconnected(problem))
                     }
                 }
             }
         )
+    }
+
+    companion object {
+        /** Il PC non risponde: si può riprovare più tardi. */
+        const val OFFLINE = "CONNECTION_ERROR"
+
+        /** Risponde un certificato diverso: non si riprova da soli. */
+        const val WRONG_PC = "WRONG_PC"
+
+        private val CODE_PREFIX = Regex("^[A-Z][A-Z_]+:\\s*")
     }
 }

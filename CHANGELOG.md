@@ -2,6 +2,35 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.4.0-alpha.1] - 22.12.2026
+### Nuova interfaccia, storie al sicuro e telefono cifrato (PC Windows + Companion Android 15+ `versionCode = 25`)
+**Importante:** aggiorna insieme PC e telefono, poi ricollega il telefono una volta sola con il nuovo QR e il PIN. Le storie, i personaggi e i modelli restano al loro posto.
+
+**Nuova interfaccia su PC e telefono**
+- Tre luoghi: **Libreria** (storie, personaggi, luoghi), **Scena** (la pagina da leggere e scrivere), **Quinte** (motori, telefono, copie, aggiornamenti).
+- Ogni stile letterario ha la sua stanza illustrata, con i suoi colori; luce della pagina Giorno, Notte o automatica.
+- La penna ha tre modi, **Parlo**, **Agisco**, **Penso**: i simboli li mette il programma. Quello che scrivi con Penso non raggiunge mai l'AI, nemmeno con parentesi spaiate.
+- Il **Taccuino** raccoglie chi è in scena, i ricordi e il tono del racconto. **Cala il sipario** copre tutto con un gesto (F9 sul PC).
+
+**Storie al sicuro**
+- **Copia automatica** delle storie una volta al giorno e prima di ogni aggiornamento dell'archivio, con ripristino dalle Quinte; se l'archivio si rovina, il programma propone di ripartire dall'ultima copia buona.
+- **Torna qui** toglie anche i ricordi nati dopo quel punto e rimette riassunto e situazione com'erano; si può annullare.
+- Una risposta interrotta resta salvata e si può **far continuare**. Se il Regista salta qualche turno (era occupato o spento), al passaggio dopo recupera quelli che si era perso, così il riassunto non resta con dei buchi.
+- Le eliminazioni si possono annullare per qualche secondo.
+- Nelle storie in cui era stato spento il Regista, ora torna acceso: serve sempre, e nessuna schermata permetteva più di riaccenderlo.
+
+**Collegamento con il telefono**
+- Tutto il traffico tra PC e telefono è **cifrato** (TLS 1.3) e il telefono accetta solo il PC il cui codice di sicurezza arriva dal QR o è stato confrontato a mano.
+- Se il PC sparisce, la storia aperta resta leggibile finché l'app è aperta e puoi scrivere lo stesso: l'app tiene da parte un messaggio per storia, che parte quando il PC torna. Se nel frattempo la storia è cambiata, chiede prima.
+- Le copie delle storie non contengono la chiave del collegamento né i telefoni abbinati: ripristinarne una non fa rientrare un telefono scollegato.
+- Dopo 20 PIN sbagliati in tutto, nessun nuovo telefono si collega finché sul PC non premi «Cambia PIN»; un dispositivo muto o troppo insistente non può più bloccare il collegamento.
+- **Sipario automatico** con impronta o blocco del telefono, e **Niente schermate** contro foto e registrazioni dello schermo.
+
+**Sotto il cofano**
+- Registro dei motori AI per capire perché un avvio fallisce, senza mai scrivere il testo delle storie; avviso sul telefono se sul PC manca un modello.
+- Lo scaricamento dei modelli riprende da dove si era fermato e controlla il file prima di usarlo; il motore AI si installa solo se la sua impronta di sicurezza coincide.
+- Interfaccia PC divisa in moduli, senza dipendenze esterne e con le stesse protezioni di prima.
+
 ## [2.3.0] - 20.12.2026
 ### Release Ufficiale Stabile (`Latest`, PC Windows + Companion Android 15+ `versionCode = 24`)
 Promozione definitiva del ciclo `v2.3.0-alpha.1` → `v2.3.0-alpha.9`, approvata dal CEO:

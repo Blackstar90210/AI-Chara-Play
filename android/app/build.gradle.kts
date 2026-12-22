@@ -19,8 +19,8 @@ android {
     applicationId = "it.lucamaiolini.aicharaplay.companion"
     minSdk = 35
     targetSdk = 36
-    versionCode = 24
-    versionName = "2.3.0"
+    versionCode = 25
+    versionName = "2.4.0-alpha.1"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -96,6 +96,8 @@ dependencies {
   implementation(libs.zxing.core)
 
   testImplementation(libs.junit)
+  testImplementation(libs.okhttp.tls)
+  testImplementation(libs.okhttp.mockwebserver)
   testImplementation(libs.kotlinx.coroutines.test)
 
   androidTestImplementation(libs.androidx.test.core)

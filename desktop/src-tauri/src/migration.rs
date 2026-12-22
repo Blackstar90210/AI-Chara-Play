@@ -208,6 +208,7 @@ fn upgrade_v1_schema_columns(conn: &Connection) -> Result<(), String> {
     )?;
 
     init_indexes_conn(conn)?;
+    crate::story_history::ensure_history_schema(conn)?;
 
     Ok(())
 }
@@ -765,6 +766,17 @@ pub fn open_and_migrate(portable: &PortablePaths) -> Result<(Connection, Migrati
             })?;
 
         if user_version >= 2 {
+            if table_columns(&conn, "story_snapshots")?.is_empty() {
+                // Prima apertura con la versione nuova: si salva lo stato di prima, poi si aggiorna.
+                crate::backups::create_backup_from(
+                    &conn,
+                    &portable.backups_dir,
+                    crate::backups::BackupReason::Aggiornamento,
+                )
+                .map_err(|e| {
+                    format!("Prima di aggiornare l'archivio serve una copia di sicurezza, ma non è riuscita. Controlla che ci sia spazio libero sul disco e riapri il programma. {e}")
+                })?;
+            }
             configure_connection(&conn)?;
             init_schema_conn(&conn)?;
             let counts = count_records_conn(&conn)?;

@@ -1,6 +1,7 @@
+use crate::engine_log::EngineLog;
 use crate::db::{DatabaseManager, LorebookEntry, LorebookInput, StoryMemory};
 use crate::prompt_builder::{
-    build_director_prompt_full, build_regenerate_director_memory_prompt, count_assistant_messages,
+    build_director_prompt_full, director_window, build_regenerate_director_memory_prompt, count_assistant_messages,
     detect_english_drift, parse_auto_lore_entry_from_value, parse_extracted_lore_entry,
     parse_pre_turn_analysis_with_lore, should_consider_auto_lore_archive,
     strip_hidden_director_notes, strip_private_thoughts, BuiltPrompt, ChatMessage, PreTurnAnalysis,
@@ -608,6 +609,7 @@ struct InstancesPair {
 struct StoryLoreEventState {
     last_event_assistant_count: Option<usize>,
     last_auto_lore_assistant_count: Option<usize>,
+    director_failures: u8,
     recent_lore_ids: Vec<String>,
 }
 
@@ -631,6 +633,8 @@ pub struct DualAIOrchestrator {
     director_updating: AtomicBool,
     http_client: reqwest::Client,
     job_object: Option<WindowsJobObject>,
+    actor_log: Arc<EngineLog>,
+    director_log: Arc<EngineLog>,
 }
 
 impl Drop for DualAIOrchestrator {
@@ -712,9 +716,31 @@ impl DualAIOrchestrator {
             director_updating: AtomicBool::new(false),
             http_client,
             job_object: WindowsJobObject::new_kill_on_close(),
+            actor_log: Arc::new(EngineLog::default()),
+            director_log: Arc::new(EngineLog::default()),
         };
         orch.sync_metadata();
         orch
+    }
+
+    fn logs_dir(&self) -> PathBuf {
+        self.runtime_dir
+            .parent()
+            .unwrap_or(&self.runtime_dir)
+            .join("data")
+            .join("logs")
+    }
+
+    /// Riserva la storia per una modifica: rifiuta se l'AI ci sta scrivendo proprio adesso.
+    pub fn reserve_story(self: &Arc<Self>, story_id: &str) -> Result<GenerationGuard, String> {
+        self.begin_generation(story_id).map_err(|_| {
+            "STORY_BUSY: La scena si sta ancora scrivendo: interrompi la risposta o aspetta che finisca."
+                .to_string()
+        })
+    }
+
+    pub fn is_any_story_generating(&self) -> bool {
+        self.cancel_flags.lock().map(|m| !m.is_empty()).unwrap_or(false)
     }
 
     pub fn sync_metadata(&self) {
@@ -775,10 +801,8 @@ impl DualAIOrchestrator {
         if !dir_enabled {
             director.status = "disabled".to_string();
             director.mem_estimated_mb = 0;
-        } else if updating {
+        } else if updating && director.status == "ready" {
             director.status = "updating".to_string();
-        } else if director.status == "ready" {
-            director.status = "ready".to_string();
         }
 
         DualAiStatusSnapshot {
@@ -909,7 +933,7 @@ impl DualAIOrchestrator {
             self.stop_role("director");
             if let Ok(mut pair) = self.instances.lock() {
                 pair.director.status = "disabled".to_string();
-                pair.director.status_message = "AI Regista disattivata dall'utente.".to_string();
+                pair.director.status_message = "Il Regista è spento.".to_string();
                 return Ok(pair.director.snapshot());
             }
         }
@@ -1007,11 +1031,19 @@ impl DualAIOrchestrator {
         cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         win32_proc::apply_no_window_flags(&mut cmd);
 
+        let (log, log_role) = if role == "actor" {
+            (&self.actor_log, "attore")
+        } else {
+            (&self.director_log, "regista")
+        };
         let child = match cmd.spawn() {
-            Ok(c) => {
+            Ok(mut c) => {
+                if let Some(stderr) = c.stderr.take() {
+                    log.follow(log_role, stderr, self.logs_dir());
+                }
                 if let Some(ref job) = self.job_object {
                     job.assign_child(&c);
                 }
@@ -1071,6 +1103,9 @@ impl DualAIOrchestrator {
             inst.status_message = caps.ready_status_message();
             Ok(inst.snapshot())
         } else {
+            // Lascia al diario il tempo di raccogliere le ultime righe prima di spiegare il guasto.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let reason = log.explain(role);
             self.stop_role(role);
             let mut pair = self
                 .instances
@@ -1082,8 +1117,10 @@ impl DualAIOrchestrator {
                 &mut pair.director
             };
             inst.status = "error".to_string();
-            inst.status_message =
-                "Il modello non ha risposto in tempo durante il caricamento.".to_string();
+            inst.status_message = reason.unwrap_or_else(|| {
+                "Il modello non è partito: riprova o scegline un altro dalla pagina dei modelli."
+                    .to_string()
+            });
             Ok(inst.snapshot())
         }
     }
@@ -1260,6 +1297,28 @@ impl DualAIOrchestrator {
             .and_then(|map| map.get(story_id).and_then(|s| s.last_auto_lore_assistant_count))
     }
 
+    /// Conta i tentativi falliti di fila del Regista; un risultato buono azzera il conto.
+    fn record_director_attempt(&self, story_id: &str, ok: bool) {
+        if let Ok(mut map) = self.lore_event_states.lock() {
+            let entry = map.entry(story_id.to_string()).or_default();
+            entry.director_failures = if ok { 0 } else { entry.director_failures.saturating_add(1) };
+        }
+    }
+
+    /// I messaggi da leggere adesso. Se un gruppo di arretrati fallisce sempre, il Regista
+    /// passa agli ultimi: meglio saltarne qualcuno che lasciare fermi gli appunti.
+    fn director_reading(&self, story: &crate::db::Story) -> std::ops::Range<usize> {
+        let stuck = self
+            .lore_event_states
+            .lock()
+            .is_ok_and(|map| map.get(&story.id).is_some_and(|s| s.director_failures >= 3));
+        if stuck || story.memory.locked_by_user {
+            story.messages.len().saturating_sub(DEFAULT_DIRECTOR_RECENT_TURNS)..story.messages.len()
+        } else {
+            director_window(story)
+        }
+    }
+
     fn record_auto_lore_archive(&self, story_id: &str, assistant_count: usize) {
         if let Ok(mut map) = self.lore_event_states.lock() {
             let entry = map.entry(story_id.to_string()).or_default();
@@ -1356,6 +1415,7 @@ impl DualAIOrchestrator {
         Some(analysis)
     }
 
+    /// Aggiorna riassunto e appunti dopo un turno. Un turno perso si recupera al passaggio dopo.
     pub async fn run_director_memory_update(&self, story_id: &str) -> DirectorMemoryUpdateOutcome {
         let mut outcome = DirectorMemoryUpdateOutcome::default();
         if !self.db.get_director_enabled().unwrap_or(true) {
@@ -1406,68 +1466,90 @@ impl DualAIOrchestrator {
                 .ok()
                 .and_then(|list| list.into_iter().find(|s| s.id == sid))
         });
-        let messages = build_director_prompt_full(
-            &story,
-            scenario.as_ref(),
-            DEFAULT_DIRECTOR_RECENT_TURNS,
-            allow_auto_lore,
-        );
-
-        let max_tokens = if allow_auto_lore { 720 } else { 520 };
-        let Ok(raw_content) = post_director_json_with_fallback(
-            &self.http_client,
-            &director_url,
-            &messages,
-            max_tokens,
-            0.16,
-            Duration::from_secs(55),
-            "Regista",
-        )
-        .await
-        else {
-            return outcome;
-        };
-
-        let fallback_speaker = story
-            .messages
-            .iter()
-            .rev()
-            .find(|m| !m.speaker_name.trim().is_empty())
-            .map(|m| m.speaker_name.as_str())
-            .unwrap_or("Scena");
-
-        let Some((new_summary, new_notes, maybe_lore_input)) =
-            extract_director_memory_and_lore_json(
-                &raw_content,
-                &story.memory.summary,
-                &story.memory.director_notes,
-                &story.lorebook,
-                fallback_speaker,
-            )
-        else {
-            return outcome;
-        };
-
-        if !story.memory.locked_by_user {
-            if let Ok(Some(_)) = self
-                .db
-                .apply_director_memory_update(story_id, &new_summary, &new_notes)
-            {
-                outcome.memory_updated = true;
+        // Di norma basta un passaggio; se il Regista era rimasto indietro recupera a tappe,
+        // dal turno più vecchio, e gli eventuali altri arretrati al turno successivo.
+        for _ in 0..MAX_DIRECTOR_PASSES {
+            let Ok(mut story) = self.db.get_story(story_id) else {
+                return outcome;
+            };
+            if story.memory.locked_by_user && !allow_auto_lore {
+                break;
             }
-        }
+            let window = self.director_reading(&story);
+            let mut caught_up = window.end == story.messages.len();
+            story.messages.truncate(window.end);
+            let allow_auto_lore = allow_auto_lore && caught_up;
+            let base = crate::story_history::DirectorBase::from_story(&story);
 
-        let new_has_hidden_barrier = {
-            let trimmed = new_notes.trim();
-            !trimmed.is_empty() && strip_hidden_director_notes(trimmed) != trimmed
-        };
-        if allow_auto_lore && !new_has_hidden_barrier {
-            let current_assistant_turns = count_assistant_messages(&story);
-            if let Some(lore_input) = maybe_lore_input {
-                if let Ok(created_entry) = self.db.create_lorebook_entry(story_id, lore_input) {
-                    self.record_auto_lore_archive(story_id, current_assistant_turns);
-                    outcome.auto_saved_lore = Some(created_entry);
+            let messages = build_director_prompt_full(
+                &story,
+                scenario.as_ref(),
+                window.len(),
+                allow_auto_lore,
+            );
+
+            let max_tokens = if allow_auto_lore { 720 } else { 520 };
+            let Ok(raw_content) = post_director_json_with_fallback(
+                &self.http_client,
+                &director_url,
+                &messages,
+                max_tokens,
+                0.16,
+                Duration::from_secs(55),
+                "Regista",
+            )
+            .await
+            else {
+                self.record_director_attempt(story_id, false);
+                return outcome;
+            };
+
+            let fallback_speaker = story
+                .messages
+                .iter()
+                .rev()
+                .find(|m| !m.speaker_name.trim().is_empty())
+                .map(|m| m.speaker_name.as_str())
+                .unwrap_or("Scena");
+
+            let Some((new_summary, new_notes, maybe_lore_input)) =
+                extract_director_memory_and_lore_json(
+                    &raw_content,
+                    &story.memory.summary,
+                    &story.memory.director_notes,
+                    &story.lorebook,
+                    fallback_speaker,
+                )
+            else {
+                self.record_director_attempt(story_id, false);
+                return outcome;
+            };
+            self.record_director_attempt(story_id, true);
+
+            let new_has_hidden_barrier = {
+                let trimmed = new_notes.trim();
+                !trimmed.is_empty() && strip_hidden_director_notes(trimmed) != trimmed
+            };
+            let lore = maybe_lore_input.filter(|_| allow_auto_lore && !new_has_hidden_barrier);
+            // Il Regista può aver ragionato a lungo: il risultato vale solo se la storia non è cambiata.
+            if let Ok(applied) =
+                self.db
+                    .apply_director_result(story_id, &base, &new_summary, &new_notes, lore)
+            {
+                outcome.memory_updated |= applied.memory.is_some();
+                if applied.memory.is_none() {
+                    caught_up = true;
                 }
+                if applied.lore.is_some() {
+                    self.record_auto_lore_archive(story_id, count_assistant_messages(&story));
+                }
+                outcome.auto_saved_lore = applied.lore;
+            } else {
+                break;
+            }
+
+            if caught_up {
+                break;
             }
         }
 
@@ -1484,7 +1566,7 @@ impl DualAIOrchestrator {
     pub async fn regenerate_director_memory_fresh(&self, story_id: &str) -> Result<StoryMemory, String> {
         if !self.db.get_director_enabled().unwrap_or(false) {
             return Err(
-                "DIRECTOR_NOT_READY: L'AI Regista in RAM è disattivata. Attivala dal Pannello Regia (oppure attiva la Prova simulata)."
+                "DIRECTOR_NOT_READY: Il Regista è spento. Alza il sipario, oppure usa «Prova senza AI»."
                     .to_string(),
             );
         }
@@ -1494,7 +1576,7 @@ impl DualAIOrchestrator {
             };
             if !pair.director.is_process_alive() || pair.director.status != "ready" {
                 return Err(
-                    "DIRECTOR_NOT_READY: L'AI Regista in RAM non è ancora avviata. Avviala dal Pannello Regia (oppure attiva la Prova simulata)."
+                    "DIRECTOR_NOT_READY: Il Regista non è ancora pronto. Alza il sipario, oppure usa «Prova senza AI»."
                         .to_string(),
                 );
             }
@@ -1513,7 +1595,7 @@ impl DualAIOrchestrator {
             }
             if Instant::now() >= acquire_deadline {
                 return Err(
-                    "L'AI Regista sta ancora completando un'operazione in memoria: riprova tra un attimo."
+                    "Il Regista sta ancora prendendo appunti: riprova tra un attimo."
                         .to_string(),
                 );
             }
@@ -1573,7 +1655,7 @@ impl DualAIOrchestrator {
 
         if best_summary.trim().is_empty() && best_notes.trim().is_empty() {
             return Err(
-                "L'AI Regista non ha restituito una memoria valida in italiano. Riprova tra un attimo."
+                "Il Regista non è riuscito a riscrivere gli appunti in italiano. Riprova tra un attimo."
                     .to_string(),
             );
         }
@@ -1615,7 +1697,7 @@ impl DualAIOrchestrator {
     ) -> Result<LorebookInput, String> {
         if !self.db.get_director_enabled().unwrap_or(false) {
             return Err(
-                "DIRECTOR_NOT_READY: L'AI Regista in RAM è disattivata. Attivala dal Pannello Regia (oppure attiva la Prova simulata)."
+                "DIRECTOR_NOT_READY: Il Regista è spento. Alza il sipario, oppure usa «Prova senza AI»."
                     .to_string(),
             );
         }
@@ -1625,7 +1707,7 @@ impl DualAIOrchestrator {
             };
             if !pair.director.is_process_alive() || pair.director.status != "ready" {
                 return Err(
-                    "DIRECTOR_NOT_READY: L'AI Regista in RAM non è ancora avviata. Avviala dal Pannello Regia (oppure attiva la Prova simulata)."
+                    "DIRECTOR_NOT_READY: Il Regista non è ancora pronto. Alza il sipario, oppure usa «Prova senza AI»."
                         .to_string(),
                 );
             }
@@ -1643,7 +1725,7 @@ impl DualAIOrchestrator {
             }
             if Instant::now() >= acquire_deadline {
                 return Err(
-                    "L'AI Regista sta ancora completando un'operazione in memoria: riprova tra un attimo."
+                    "Il Regista sta ancora prendendo appunti: riprova tra un attimo."
                         .to_string(),
                 );
             }
@@ -1715,7 +1797,7 @@ impl DualAIOrchestrator {
                         && Path::new(m.mmproj_path.trim()).is_file()
                 })
                 .ok_or_else(|| {
-                    "Nessun modello Vision installato. Apri «Modelli AI» → «Analisi Immagini (Vision)» e scarica un modello visivo."
+                    "Per leggere le immagini serve un modello visivo: scaricalo in Quinte."
                         .to_string()
                 })?;
             let _ = self.db.set_active_model(&found.id, "vision");
@@ -1729,14 +1811,14 @@ impl DualAIOrchestrator {
         let mmproj_trimmed = vision_model.mmproj_path.trim();
         if mmproj_trimmed.is_empty() || !Path::new(mmproj_trimmed).is_file() {
             return Err(
-                "Manca il file modulo visivo (mmproj) per questo modello Vision. Apri «Modelli AI» per completare o riscaricare il modello."
+                "Al modello visivo manca un pezzo (mmproj): in Quinte scaricalo di nuovo."
                     .to_string(),
             );
         }
         let mmproj_path = PathBuf::from(mmproj_trimmed);
 
         let binary = find_llama_server_binary(&self.runtime_dir, "vision").ok_or_else(|| {
-            "Motore GPU (llama-server CUDA) non trovato in runtime/. Installalo prima da «Modelli AI»."
+            "Manca il motore per la scheda video: installalo in Quinte."
                 .to_string()
         })?;
 
@@ -2032,7 +2114,7 @@ fn sync_single_instance(
     if !enabled {
         if !inst.is_process_alive() {
             inst.status = "disabled".to_string();
-            inst.status_message = "AI Regista disattivata dall'utente.".to_string();
+            inst.status_message = "Il Regista è spento.".to_string();
         }
         return;
     }
@@ -2065,7 +2147,7 @@ fn sync_single_instance(
             if binary.is_some() {
                 inst.status = "missing_model".to_string();
                 inst.status_message =
-                    "Nessun modello selezionato. Scarica o importa un file .gguf da Modelli AI."
+                    "Nessun modello scelto: scaricane uno in Quinte o aggiungi il tuo file .gguf."
                         .to_string();
             } else {
                 inst.status = "missing_runtime".to_string();
@@ -2110,6 +2192,34 @@ pub fn parse_sse_line(raw_line: &str) -> SseLineResult {
     }
 }
 
+/// Attesa massima per l'inizio di una risposta (lettura di storie lunghe compresa).
+const FIRST_ANSWER_TIMEOUT: Duration = Duration::from_secs(240);
+/// Tappe massime di recupero per ogni aggiornamento del Regista.
+const MAX_DIRECTOR_PASSES: usize = 3;
+/// Silenzio massimo tra una parola e l'altra prima di considerare il motore bloccato.
+const SILENCE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Attende `work`, ma si ferma subito se l'utente interrompe (`Ok(None)`) o se scade il tempo (`Err`).
+async fn until_cancelled<F: std::future::Future>(
+    work: F,
+    cancel_flag: &AtomicBool,
+    timeout: Duration,
+) -> Result<Option<F::Output>, String> {
+    let cancelled = async {
+        while !cancel_flag.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = cancelled => Ok(None),
+        out = work => Ok(Some(out)),
+        _ = tokio::time::sleep(timeout) => Err(
+            "Il motore dell'Attore è rimasto in silenzio troppo a lungo: prova a riavviarlo.".to_string(),
+        ),
+    }
+}
+
 pub async fn stream_chat_completion_from_url<F>(
     http_client: &reqwest::Client,
     url: &str,
@@ -2139,24 +2249,24 @@ where
         }
     }
 
-    let mut resp = http_client
-        .post(url)
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| format!("Errore connessione a llama-server Attore: {e}"))?;
+    let first = http_client.post(url).json(&payload).send();
+    let Some(sent) = until_cancelled(first, cancel_flag, FIRST_ANSWER_TIMEOUT).await? else {
+        return Ok(String::new());
+    };
+    let mut resp =
+        sent.map_err(|_| "Il motore dell'Attore non risponde: prova a riavviarlo.".to_string())?;
 
     // Fallback per build legacy di llama-server che rifiutano `chat_template_kwargs` con 400/422.
     if resp.status().as_u16() == 400 || resp.status().as_u16() == 422 {
         if let Some(obj) = payload.as_object_mut() {
             obj.remove("chat_template_kwargs");
         }
-        resp = http_client
-            .post(url)
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|e| format!("Errore connessione a llama-server Attore (fallback): {e}"))?;
+        let second = http_client.post(url).json(&payload).send();
+        let Some(sent) = until_cancelled(second, cancel_flag, FIRST_ANSWER_TIMEOUT).await? else {
+            return Ok(String::new());
+        };
+        resp = sent
+            .map_err(|_| "Il motore dell'Attore non risponde: prova a riavviarlo.".to_string())?;
     }
 
     if !resp.status().is_success() {
@@ -2175,15 +2285,20 @@ where
         if cancel_flag.load(Ordering::SeqCst) {
             break;
         }
-        let next_chunk = stream.next().await;
+        // Il primo pezzo può richiedere la lettura di una storia lunga, i successivi arrivano in fretta.
+        let patience = if full_text.is_empty() {
+            FIRST_ANSWER_TIMEOUT
+        } else {
+            SILENCE_TIMEOUT
+        };
+        let Some(next_chunk) = until_cancelled(stream.next(), cancel_flag, patience).await? else {
+            break;
+        };
         let Some(chunk_res) = next_chunk else {
             break;
         };
-        if cancel_flag.load(Ordering::SeqCst) {
-            break;
-        }
-
-        let chunk = chunk_res.map_err(|e| format!("Errore stream risposta AI: {e}"))?;
+        let chunk = chunk_res
+            .map_err(|_| "Il motore dell'Attore si è fermato mentre scriveva.".to_string())?;
         line_buf.extend_from_slice(&chunk);
 
         while let Some(pos) = line_buf.iter().position(|&b| b == b'\n') {
@@ -2820,14 +2935,16 @@ mod tests {
             extract_director_memory_json(&raw, &story.memory.summary, &story.memory.director_notes)
                 .unwrap();
 
+        let base = crate::story_history::DirectorBase::from_story(&story);
         let updated = db
-            .apply_director_memory_update("story_venezia_01", &s, &n)
+            .apply_director_result("story_venezia_01", &base, &s, &n, None)
             .unwrap()
+            .memory
             .expect("updated when unlocked");
         assert_eq!(updated.summary, "Riassunto aggiornato dalla Regista.");
         assert_eq!(updated.director_notes, "Nota regia nuova.");
 
-        // Now lock memory -> apply_director_memory_update must NOT overwrite
+        // Con la memoria bloccata dall'utente il Regista non deve mai sovrascrivere.
         db.update_memory(
             "story_venezia_01",
             crate::db::MemoryUpdateInput {
@@ -2837,12 +2954,37 @@ mod tests {
             },
         )
         .unwrap();
+        let base =
+            crate::story_history::DirectorBase::from_story(&db.get_story("story_venezia_01").unwrap());
         let skipped = db
-            .apply_director_memory_update("story_venezia_01", "Altro", "Altro")
+            .apply_director_result("story_venezia_01", &base, "Altro", "Altro", None)
             .unwrap();
-        assert!(skipped.is_none());
+        assert!(skipped.memory.is_none());
 
         server.await.unwrap();
+    }
+
+    #[test]
+    fn unreadable_backlog_does_not_freeze_the_notes() {
+        let db = seeded_db_arc();
+        let orch = DualAIOrchestrator::new(std::env::temp_dir().join("aicp_backlog_rt"), Arc::clone(&db));
+        let mut story = db.get_story("story_venezia_01").unwrap();
+        let model = story.messages[0].clone();
+        story.messages = (0..40)
+            .map(|i| {
+                let mut m = model.clone();
+                m.id = format!("m{i}");
+                m
+            })
+            .collect();
+        story.memory.seen_until = Some("m1".into());
+        assert_eq!(orch.director_reading(&story).start, 2);
+        for _ in 0..3 {
+            orch.record_director_attempt(&story.id, false);
+        }
+        assert_eq!(orch.director_reading(&story), 32..40);
+        orch.record_director_attempt(&story.id, true);
+        assert_eq!(orch.director_reading(&story).start, 2);
     }
 
     #[test]

@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -39,8 +40,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import it.lucamaiolini.aicharaplay.companion.BuildConfig
-import it.lucamaiolini.aicharaplay.companion.ui.components.SalottoPanelCard
-import it.lucamaiolini.aicharaplay.companion.ui.theme.SalottoColors
 import it.lucamaiolini.aicharaplay.companion.updater.AppUpdateStatus
 import it.lucamaiolini.aicharaplay.companion.updater.AppUpdateUiState
 import it.lucamaiolini.aicharaplay.companion.updater.GitHubUpdatePolicy
@@ -103,7 +102,7 @@ fun UpdatesDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
                             text = "Includi pre-release (alpha / rc)",
                             style = MaterialTheme.typography.bodyMedium
@@ -135,7 +134,7 @@ fun UpdatesDialog(
                 // Scheda release rilevata
                 val rel = updateState.latestRelease
                 if (rel != null && updateState.updateAvailable) {
-                    SalottoPanelCard(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -252,13 +251,13 @@ fun UpdatesDialog(
                         Icon(
                             imageVector = Icons.Rounded.Security,
                             contentDescription = null,
-                            tint = SalottoColors.StatusOk,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "SHA-256 verificato: ${verifiedSha.take(16)}…",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = SalottoColors.StatusOk
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -361,7 +360,7 @@ fun UpdatesDialog(
 private fun StatusMessageRow(updateState: AppUpdateUiState) {
     val (icon, tint) = when (updateState.status) {
         AppUpdateStatus.UP_TO_DATE, AppUpdateStatus.READY_TO_INSTALL ->
-            Icons.Rounded.CheckCircle to SalottoColors.StatusOk
+            Icons.Rounded.CheckCircle to MaterialTheme.colorScheme.primary
         AppUpdateStatus.UPDATE_AVAILABLE, AppUpdateStatus.PERMISSION_REQUIRED ->
             Icons.Rounded.SystemUpdate to MaterialTheme.colorScheme.primary
         AppUpdateStatus.ERROR ->

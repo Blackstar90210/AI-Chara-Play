@@ -333,7 +333,8 @@ fn acceptance_migrates_full_v1_ai_chara_play_db_with_zero_data_loss() {
     assert_eq!(story.settings.pov, "first_person");
     assert_eq!(story.settings.response_length, "long");
     assert_eq!(story.settings.creativity, "vivid");
-    assert!(!story.settings.director_enabled);
+    // Il Regista spento per singola storia non esiste più: torna sempre acceso.
+    assert!(story.settings.director_enabled);
     assert_eq!(story.memory.summary, "Smarrito nella selva.");
     assert_eq!(story.memory.director_notes, "Tono solenne.");
     assert!(story.memory.locked_by_user);

@@ -1,11 +1,15 @@
+pub mod backups;
 pub mod chat_service;
 pub mod commands;
 pub mod db;
+pub mod downloads;
+pub mod engine_log;
 pub mod events_hub;
 pub mod exporters;
 pub mod importers;
 pub mod lan_auth;
 pub mod lan_server;
+pub mod lan_tls;
 pub mod llama_orchestrator;
 pub mod migration;
 pub mod model_manager;
@@ -14,6 +18,7 @@ pub mod prompt_builder;
 pub mod runtime_manager;
 pub mod simulator;
 pub mod single_instance;
+pub mod story_history;
 pub mod updater;
 
 use commands::AppState;
@@ -26,29 +31,24 @@ pub const MAIN_WINDOW_LABEL: &str = "main";
 pub const MAIN_WINDOW_TITLE: &str = "AI Chara-Play — Salotto Letterario";
 
 #[cfg(windows)]
+fn message_box(title: &str, message: &str, style: u32) -> i32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW;
+
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (title, message) = (wide(title), wide(message));
+    unsafe { MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), style) }
+}
+
+#[cfg(windows)]
 fn show_fatal_error_dialog(title: &str, message: &str) {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-    use std::ptr;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK};
+    message_box(title, message, MB_OK | MB_ICONERROR);
+}
 
-    let title_wide: Vec<u16> = OsStr::new(title)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let msg_wide: Vec<u16> = OsStr::new(message)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    unsafe {
-        MessageBoxW(
-            ptr::null_mut(),
-            msg_wide.as_ptr(),
-            title_wide.as_ptr(),
-            MB_OK | MB_ICONERROR,
-        );
-    }
+#[cfg(windows)]
+fn ask_yes_no(title: &str, message: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONWARNING, MB_YESNO};
+    message_box(title, message, MB_YESNO | MB_ICONWARNING) == IDYES
 }
 
 #[cfg(not(windows))]
@@ -56,9 +56,38 @@ fn show_fatal_error_dialog(title: &str, message: &str) {
     eprintln!("[{title}] {message}");
 }
 
+#[cfg(not(windows))]
+fn ask_yes_no(_title: &str, _message: &str) -> bool {
+    false
+}
+
 fn fatal_startup_exit(message: &str) -> ! {
     show_fatal_error_dialog("AI Chara-Play — Errore di avvio", message);
     std::process::exit(1);
+}
+
+/// L'archivio non si apre: se c'è una copia valida propone di ripartire da lì.
+fn recover_or_exit(
+    paths: &PortablePaths,
+    err: &str,
+) -> (DatabaseManager, db::MigrationReport) {
+    if let Some(when) = backups::latest_valid_label(&paths.backups_dir) {
+        let question = format!(
+            "L'archivio delle storie non si apre.\n\nPosso ripartire dalla copia di sicurezza del {when}. \
+             L'archivio attuale non viene cancellato: resta nella cartella «data».\n\nRipristino la copia?\n\nDettagli: {err}"
+        );
+        if ask_yes_no("AI Chara-Play — Archivio danneggiato", &question) {
+            let retried = backups::recover_latest(&paths.backups_dir, &paths.db_path)
+                .and_then(|_| DatabaseManager::open_and_migrate(paths));
+            match retried {
+                Ok(pair) => return pair,
+                Err(e) => fatal_startup_exit(&format!("Il ripristino non è riuscito: {e}")),
+            }
+        }
+    }
+    fatal_startup_exit(&format!(
+        "Impossibile inizializzare o migrare l'archivio locale SQLite.\nI file esistenti non sono stati modificati.\n\nDettagli: {err}"
+    ))
 }
 
 /// Avvia l'applicazione desktop nativa AI Chara-Play con profilo WebView2 portatile e SQLite locale.
@@ -78,10 +107,10 @@ pub fn run() {
 
     let (db_manager, migration_report) = match DatabaseManager::open_and_migrate(&portable_paths) {
         Ok(pair) => pair,
-        Err(err) => fatal_startup_exit(&format!(
-            "Impossibile inizializzare o migrare l'archivio locale SQLite.\nI file esistenti non sono stati modificati.\n\nDettagli: {err}"
-        )),
+        Err(err) => recover_or_exit(&portable_paths, &err),
     };
+    // Toglie i resti di una chiusura improvvisa: le risposte lasciate a metà restano, segnate come tali.
+    let _ = db_manager.cleanup_after_restart();
 
     let webview_data_dir = portable_paths.webview_data_dir.clone();
 
@@ -114,6 +143,17 @@ pub fn run() {
                 let lan = std::sync::Arc::clone(&state.lan);
                 tauri::async_runtime::spawn(async move {
                     lan.maybe_auto_start().await;
+                });
+                // Copia di sicurezza del giorno: all'avvio e, se il programma resta aperto, dopo mezzanotte.
+                let (db, dir) = (
+                    std::sync::Arc::clone(&state.db),
+                    state.portable.backups_dir.clone(),
+                );
+                std::thread::spawn(move || loop {
+                    if let Err(err) = backups::ensure_daily_backup(&db, &dir) {
+                        eprintln!("Copia di sicurezza non riuscita: {err}");
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(1800));
                 });
             }
             Ok(())
@@ -153,6 +193,11 @@ pub fn run() {
             commands::edit_message,
             commands::set_message_variant,
             commands::rewind_story,
+            commands::undo_rewind,
+            commands::continue_story,
+            commands::list_backups,
+            commands::create_backup,
+            commands::restore_backup,
             commands::update_memory,
             commands::list_lorebook,
             commands::create_lorebook_entry,

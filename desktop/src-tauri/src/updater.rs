@@ -2876,6 +2876,7 @@ mod tests {
         assert!(embedded.iter().any(|r| r.version == "2.2.0"));
         assert!(embedded.iter().any(|r| r.version == "2.2.0-alpha.3"));
         assert!(embedded.iter().any(|r| r.version == "2.3.0"));
+        assert!(embedded.iter().any(|r| r.version == "2.4.0-alpha.1"));
 
         // Con CHANGELOG.md su disco -> legge quello su disco
         fs::write(

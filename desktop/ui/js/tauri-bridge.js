@@ -103,18 +103,24 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.3.0",
+        current_version: "2.4.0-alpha.1",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.3.0",
+        latest_version: "2.4.0-alpha.1",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         include_prereleases: false,
         local_history: [
+          {
+            version: "2.4.0-alpha.1",
+            name: "v2.4.0-alpha.1 — Nuova interfaccia, storie al sicuro e telefono cifrato",
+            published_at: "22.12.2026",
+            highlights: ["Interfaccia rifatta su PC e Android, copie automatiche delle storie, Torna qui con Annulla, collegamento cifrato con il telefono."]
+          },
           {
             version: "2.3.0",
             name: "v2.3.0 — Release Stabile (PC Windows + Companion Android 15+)",
@@ -1023,8 +1029,8 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.3.0",
-      phase: "Fase 7 — Release Stabile v2.3.0 (PC Windows + Companion Android 15+)",
+      version: "2.4.0-alpha.1",
+      phase: "Pre-release v2.4.0-alpha.1",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",
       paths: {
@@ -1214,7 +1220,7 @@
       return invokeRequired("update_preferences", { patch: patch || {} });
     }
     var p = patch || {};
-    if (p.theme === "dark" || p.theme === "light") {
+    if (p.theme === "dark" || p.theme === "light" || p.theme === "auto") {
       mockStore.preferences.theme = p.theme;
     }
     if (p.font_family === "serif" || p.font_family === "sans") {
@@ -1508,6 +1514,10 @@
     var copy = clone(mockStore.stories);
     copy.sort(function (a, b) {
       return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+    });
+    copy.forEach(function (s) {
+      s.message_count = s.messages.length;
+      s.messages = s.messages.slice(-1);
     });
     return copy;
   }
@@ -1826,9 +1836,94 @@
     if (idx < 0) {
       throw new Error("Messaggio di destinazione non trovato.");
     }
-    story.messages = story.messages.slice(0, idx + 1);
+    fallbackUndo[storyId] = clone(story);
+    var kept = story.messages.slice(0, idx + 1);
+    var removed = story.messages.length - kept.length;
+    var keptIds = kept.map(function (m) { return m.id; });
+    var loreBefore = story.lorebook.length;
+    story.lorebook = story.lorebook.filter(function (e) {
+      return !e.origin_message_id || keptIds.indexOf(e.origin_message_id) !== -1;
+    });
+    story.messages = kept;
     story.updated_at = nowIso();
-    return clone(story);
+    return {
+      story: clone(story),
+      removed_messages: removed,
+      removed_memories: loreBefore - story.lorebook.length,
+      memory_restored: true
+    };
+  }
+
+  async function undoRewind(storyId) {
+    if (isTauriRuntime()) {
+      return invokeRequired("undo_rewind", { storyId: storyId });
+    }
+    var i = mockStore.stories.findIndex(function (s) { return s.id === storyId; });
+    if (i < 0 || !fallbackUndo[storyId]) {
+      throw new Error("Non c'è più niente da annullare.");
+    }
+    mockStore.stories[i] = fallbackUndo[storyId];
+    delete fallbackUndo[storyId];
+    return clone(mockStore.stories[i]);
+  }
+
+  async function continueStory(storyId, targetCharacterId, useSimulation) {
+    if (isTauriRuntime()) {
+      return invokeRequired("continue_story", {
+        storyId: storyId,
+        targetCharacterId: targetCharacterId || null,
+        useSimulation: Boolean(useSimulation)
+      });
+    }
+    var story = mockStore.stories.find(function (s) { return s.id === storyId; });
+    var last = story && story.messages[story.messages.length - 1];
+    if (!last) {
+      throw new Error("Storia non trovata.");
+    }
+    if (last.role === "assistant" && last.interrupted) {
+      last.interrupted = false;
+      var before = last.variants[last.active_variant];
+      runFallbackStreamingReply(story, last, before + " *Riprese da dove si era fermata, senza perdere il filo.* «Dicevo: adesso tocca a te.»", false, "");
+      return { story_id: story.id, message_id: last.id, story: null, message: null };
+    }
+    var speaker = mockStore.characters.find(function (c) {
+      return c.id === (targetCharacterId || story.active_character_ids[0]);
+    }) || mockStore.characters[0];
+    var msg = {
+      id: nextId("msg_a"), role: "assistant", speaker_id: speaker.id, speaker_name: speaker.name,
+      avatar_initials: speaker.avatar_initials, avatar_accent: speaker.avatar_accent,
+      active_variant: 0, variants: [""], timestamp: nowHm()
+    };
+    story.messages.push(msg);
+    runFallbackStreamingReply(story, msg, buildSimulatedReply(story, speaker.name, "", story.messages.length), false, "");
+    return { story_id: story.id, message_id: msg.id, story: clone(story), message: null };
+  }
+
+  /* Copie di sicurezza */
+  var fallbackUndo = {};
+  var fallbackBackups = [
+    { file_name: "storie_20261222-130500_giornaliera.db", created_at: nowIso(), reason: "giornaliera", size_bytes: 1048576, story_count: 2, message_count: 6 },
+    { file_name: "storie_20261220-182000_aggiornamento.db", created_at: "2026-12-20T18:20:00", reason: "aggiornamento", size_bytes: 1040000, story_count: 2, message_count: 4 }
+  ];
+
+  async function listBackups() {
+    return isTauriRuntime() ? invokeRequired("list_backups", {}) : clone(fallbackBackups);
+  }
+
+  async function createBackup() {
+    if (isTauriRuntime()) {
+      return invokeRequired("create_backup", {});
+    }
+    var b = { file_name: nextId("storie") + ".db", created_at: nowIso(), reason: "manuale", size_bytes: 1048576, story_count: mockStore.stories.length, message_count: 6 };
+    fallbackBackups.unshift(b);
+    return clone(b);
+  }
+
+  async function restoreBackup(fileName) {
+    if (isTauriRuntime()) {
+      return invokeRequired("restore_backup", { fileName: fileName });
+    }
+    return clone(fallbackBackups.find(function (b) { return b.file_name === fileName; }));
   }
 
   async function updateMemory(storyId, input) {
@@ -3320,6 +3415,7 @@
       variants: [""],
       timestamp: nowHm()
     };
+    aiMsg.event_title = chosen.title || "Voce Lorebook";
     story.messages.push(aiMsg);
     emitFallbackEvent("chat_stream_event", {
       event: "director_status",
@@ -3495,6 +3591,7 @@
     if (entry) {
       clearInterval(entry.timer);
       delete fallbackStreamState[storyId];
+      entry.message.interrupted = true;
       emitFallbackEvent("chat_stream_event", {
         type: "message_done",
         story_id: storyId,
@@ -3770,8 +3867,9 @@
     interfaces: [
       { name: "Wi-Fi", ip: "192.168.1.42", kind: "wifi", is_preferred: true }
     ],
-    lan_url: "http://192.168.1.42:8780",
-    qr_payload: "aicp://pair?host=192.168.1.42&port=8780&v=2",
+    lan_url: "https://192.168.1.42:8780",
+    security_code: "3F9A 11C7 E02B 84D5 6A10",
+    qr_payload: "aicp://pair?host=192.168.1.42&port=8780&v=3&k=" + "3f9a11c7e02b84d56a10".padEnd(64, "0"),
     qr_svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21' width='184' height='184'><rect width='21' height='21' fill='#ffffff'/><rect x='2' y='2' width='5' height='5' fill='#121114'/><rect x='14' y='2' width='5' height='5' fill='#121114'/><rect x='2' y='14' width='5' height='5' fill='#121114'/><rect x='9' y='9' width='3' height='3' fill='#121114'/></svg>",
     pin_display: "482-915",
     pin_mode: "temporary",
@@ -3820,8 +3918,8 @@
     fallbackLanState.active_port = fallbackLanState.port_mode === "manual"
       ? fallbackLanState.manual_port
       : 8780;
-    fallbackLanState.lan_url = "http://" + fallbackLanState.selected_interface_ip + ":" + fallbackLanState.active_port;
-    fallbackLanState.qr_payload = "aicp://pair?host=" + fallbackLanState.selected_interface_ip + "&port=" + fallbackLanState.active_port + "&v=2";
+    fallbackLanState.lan_url = "https://" + fallbackLanState.selected_interface_ip + ":" + fallbackLanState.active_port;
+    fallbackLanState.qr_payload = "aicp://pair?host=" + fallbackLanState.selected_interface_ip + "&port=" + fallbackLanState.active_port + "&v=3&k=" + "3f9a11c7e02b84d56a10".padEnd(64, "0");
     emitFallbackEvent("lan_state_changed", clone(fallbackLanState));
     return clone(fallbackLanState);
   }
@@ -3831,8 +3929,8 @@
       return invokeRequired("set_lan_interface", { ip: ip });
     }
     fallbackLanState.selected_interface_ip = String(ip || "192.168.1.42");
-    fallbackLanState.lan_url = "http://" + fallbackLanState.selected_interface_ip + ":" + fallbackLanState.active_port;
-    fallbackLanState.qr_payload = "aicp://pair?host=" + fallbackLanState.selected_interface_ip + "&port=" + fallbackLanState.active_port + "&v=2";
+    fallbackLanState.lan_url = "https://" + fallbackLanState.selected_interface_ip + ":" + fallbackLanState.active_port;
+    fallbackLanState.qr_payload = "aicp://pair?host=" + fallbackLanState.selected_interface_ip + "&port=" + fallbackLanState.active_port + "&v=3&k=" + "3f9a11c7e02b84d56a10".padEnd(64, "0");
     emitFallbackEvent("lan_state_changed", clone(fallbackLanState));
     return clone(fallbackLanState);
   }
@@ -3938,6 +4036,11 @@
     editMessage: editMessage,
     setMessageVariant: setMessageVariant,
     rewindStory: rewindStory,
+    undoRewind: undoRewind,
+    continueStory: continueStory,
+    listBackups: listBackups,
+    createBackup: createBackup,
+    restoreBackup: restoreBackup,
 
     updateMemory: updateMemory,
     regenerateDirectorMemory: regenerateDirectorMemory,

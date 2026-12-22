@@ -1,3 +1,4 @@
+use crate::chat_service::{continue_story_shared, rewind_story_shared, undo_rewind_shared};
 use crate::chat_service::{
     extract_lorebook_event_from_message_shared, regenerate_chat_variant_shared,
     regenerate_director_memory_shared, send_chat_message_shared, start_story_with_ai_shared,
@@ -15,6 +16,7 @@ use crate::lan_auth::{
     AuthorizedSession, LanAuthError, LanAuthManager, LanInterfaceInfo, PairedDeviceView,
     DEFAULT_LAN_PORT, MIN_ANDROID_SDK, MIN_MANUAL_PORT,
 };
+use crate::lan_tls::LanIdentity;
 use crate::llama_orchestrator::DualAIOrchestrator;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -27,13 +29,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
-const LAN_CONFIG_PREF_KEY: &str = "lan_config";
-const LAN_PROTOCOL: &str = "aicp-lan-v2";
+pub(crate) const LAN_CONFIG_PREF_KEY: &str = "lan_config";
+const LAN_PROTOCOL: &str = "aicp-lan-v3";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredLanConfig {
@@ -79,8 +81,14 @@ pub struct LanStatus {
     pub lan_url: String,
     pub qr_payload: String,
     pub qr_svg: String,
+    /// Codice da confrontare sul telefono quando ci si collega senza QR.
+    #[serde(default)]
+    pub security_code: String,
     pub pin_display: String,
     pub pin_mode: String,
+    /// Troppi PIN sbagliati: nessun nuovo telefono finché non si cambia PIN.
+    #[serde(default)]
+    pub pin_locked: bool,
     pub active_devices: Vec<PairedDeviceView>,
     pub active_sessions: usize,
     pub last_error: Option<String>,
@@ -104,6 +112,7 @@ pub struct LanServerManager {
     auth: Arc<LanAuthManager>,
     runtime: Mutex<LanRuntimeState>,
     lifecycle_lock: tokio::sync::Mutex<()>,
+    identity: OnceLock<LanIdentity>,
 }
 
 #[derive(Clone)]
@@ -134,7 +143,20 @@ impl LanServerManager {
                 last_error: None,
             }),
             lifecycle_lock: tokio::sync::Mutex::new(()),
+            identity: OnceLock::new(),
         })
+    }
+
+    fn identity(&self) -> Result<&LanIdentity, String> {
+        if let Some(identity) = self.identity.get() {
+            return Ok(identity);
+        }
+        let created = LanIdentity::load_or_create(&self.db)?;
+        Ok(self.identity.get_or_init(|| created))
+    }
+
+    fn fingerprint(&self) -> String {
+        self.identity().map(LanIdentity::fingerprint).unwrap_or_default()
     }
 
     pub fn status(&self) -> LanStatus {
@@ -156,9 +178,16 @@ impl LanServerManager {
                 DEFAULT_LAN_PORT
             }
         });
-        let lan_url = format!("http://{selected_ip}:{effective_port}");
-        let qr_payload = build_qr_payload(&selected_ip, effective_port);
-        let qr_svg = build_qr_svg(&selected_ip, effective_port).unwrap_or_default();
+        let lan_url = format!("https://{selected_ip}:{effective_port}");
+        let fingerprint = self.fingerprint();
+        // Senza impronta niente QR: un collegamento non verificabile non va mai proposto.
+        let (qr_payload, qr_svg, security_code) = if fingerprint.is_empty() {
+            Default::default()
+        } else {
+            let payload = build_qr_payload(&selected_ip, effective_port, &fingerprint);
+            let svg = build_qr_svg(&payload).unwrap_or_default();
+            (payload, svg, crate::lan_tls::security_code(&fingerprint))
+        };
         let (pin_display, pin_mode, active_devices, active_sessions) =
             self.auth.snapshot_for_desktop();
 
@@ -174,7 +203,9 @@ impl LanServerManager {
             lan_url,
             qr_payload,
             qr_svg,
+            security_code,
             pin_display,
+            pin_locked: self.auth.pin_locked(),
             pin_mode,
             active_devices,
             active_sessions,
@@ -378,6 +409,7 @@ impl LanServerManager {
             .map_err(|e| format!("Impossibile leggere la porta del server LAN: {e}"))?
             .port();
 
+        self.identity()?;
         self.auth.set_enabled(true);
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
 
@@ -399,15 +431,11 @@ impl LanServerManager {
             g.last_error = None;
         }
 
+        let server = Arc::clone(self);
         spawn_handle.spawn(async move {
-            let srv = axum::serve(
-                listener,
-                router.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .with_graceful_shutdown(async move {
-                let _ = shutdown_rx.await;
-            });
-            let _ = srv.await;
+            if let Ok(identity) = server.identity() {
+                let _ = crate::lan_tls::serve(listener, router, identity, shutdown_rx).await;
+            }
         });
 
         Ok(())
@@ -528,6 +556,8 @@ fn build_lan_router(ctx: HttpContext) -> Router {
             post(handle_set_message_variant),
         )
         .route("/api/v2/lan/stories/:id/rewind", post(handle_rewind_story))
+        .route("/api/v2/lan/stories/:id/rewind/undo", post(handle_undo_rewind))
+        .route("/api/v2/lan/stories/:id/continue", post(handle_continue_story))
         .route("/api/v2/lan/stories/:id/stop", post(handle_stop_story))
         .route("/api/v2/lan/stories/:id/memory", put(handle_update_memory))
         .route(
@@ -571,6 +601,8 @@ fn domain_error_response(err: String) -> Response {
         (StatusCode::CONFLICT, "ACTOR_NOT_READY")
     } else if err.starts_with("DIRECTOR_NOT_READY:") {
         (StatusCode::CONFLICT, "DIRECTOR_NOT_READY")
+    } else if err.starts_with("STORY_BUSY:") {
+        (StatusCode::CONFLICT, "STORY_BUSY")
     } else {
         (StatusCode::BAD_REQUEST, "REQUEST_ERROR")
     };
@@ -664,6 +696,7 @@ async fn handle_pair(
     State(ctx): State<HttpContext>,
     Json(body): Json<PairRequest>,
 ) -> Response {
+    let was_locked = ctx.auth.pin_locked();
     match ctx.auth.verify_pin_and_pair(
         addr.ip(),
         &body.pin,
@@ -688,7 +721,13 @@ async fn handle_pair(
             }))
             .into_response()
         }
-        Err(err) => auth_error_response(err),
+        Err(err) => {
+            // Le Quinte avvisano una volta sola, quando gli abbinamenti si fermano per troppi errori.
+            if !was_locked && ctx.auth.pin_locked() {
+                ctx.server.notify_desktop_status();
+            }
+            auth_error_response(err)
+        }
     }
 }
 
@@ -749,7 +788,7 @@ async fn handle_bootstrap(
         Ok(v) => v,
         Err(e) => return domain_error_response(e),
     };
-    let stories = match ctx.db.list_stories() {
+    let stories = match ctx.db.list_story_cards() {
         Ok(v) => v,
         Err(e) => return domain_error_response(e),
     };
@@ -866,10 +905,15 @@ async fn handle_start_ai(
         let db = Arc::clone(&ctx.db);
         let events = Arc::clone(&ctx.events);
         tokio::spawn(async move {
-            let _ = orch.start_role("actor").await;
+            let failed = orch.start_role("actor").await.err();
             let dir_en = db.get_director_enabled().unwrap_or(true);
-            let post_snap = orch.status_snapshot();
-            events.emit_ai_status(build_dual_ai_info(dir_en, Some(&post_snap)));
+            let mut info = build_dual_ai_info(dir_en, Some(&orch.status_snapshot()));
+            // Senza un modello attivo il motore resta a riposo: il telefono deve sapere perché.
+            if let Some(reason) = failed {
+                info.actor_status = "error".to_string();
+                info.actor_status_message = reason;
+            }
+            events.emit_ai_status(info);
         });
     }
 
@@ -878,17 +922,22 @@ async fn handle_start_ai(
         let db = Arc::clone(&ctx.db);
         let events = Arc::clone(&ctx.events);
         tokio::spawn(async move {
-            let _ = orch.start_role("director").await;
+            let failed = orch.start_role("director").await.err();
             let dir_en = db.get_director_enabled().unwrap_or(true);
-            let post_snap = orch.status_snapshot();
-            events.emit_ai_status(build_dual_ai_info(dir_en, Some(&post_snap)));
+            let mut info = build_dual_ai_info(dir_en, Some(&orch.status_snapshot()));
+            // Senza un modello attivo il motore resta a riposo: il telefono deve sapere perché.
+            if let Some(reason) = failed {
+                info.director_status = "error".to_string();
+                info.director_status_message = reason;
+            }
+            events.emit_ai_status(info);
         });
     }
 
     let message = match (actor_needs_start, director_needs_start) {
-        (true, true) => "Avvio di entrambe le AI sul PC in corso (GPU VRAM + CPU/RAM).",
-        (true, false) => "Avvio dell'AI Attore (GPU VRAM) sul PC in corso.",
-        (false, true) => "Avvio dell'AI Regista (CPU/RAM) sul PC in corso.",
+        (true, true) => "Attore e Regista si stanno preparando sul PC.",
+        (true, false) => "L'Attore si sta preparando sul PC.",
+        (false, true) => "Il Regista si sta preparando sul PC.",
         (false, false) => "I motori AI richiesti sono già attivi e pronti sul PC.",
     };
 
@@ -913,7 +962,7 @@ async fn handle_list_stories(
     if let Err(resp) = require_auth(&ctx, addr, &headers) {
         return resp;
     }
-    match ctx.db.list_stories() {
+    match ctx.db.list_story_cards() {
         Ok(list) => Json(list).into_response(),
         Err(e) => domain_error_response(e),
     }
@@ -961,7 +1010,10 @@ async fn handle_delete_story(
     if let Err(resp) = require_auth(&ctx, addr, &headers) {
         return resp;
     }
-    let res: Result<DeleteResult, String> = ctx.db.delete_story(&id);
+    let res: Result<DeleteResult, String> = ctx
+        .orchestrator
+        .reserve_story(&id)
+        .and_then(|_reserved| ctx.db.delete_story(&id));
     match res {
         Ok(del) => {
             ctx.events.emit_stories_changed("story_deleted");
@@ -1139,7 +1191,10 @@ async fn handle_edit_message(
     if let Err(resp) = require_auth(&ctx, addr, &headers) {
         return resp;
     }
-    let res: Result<Message, String> = ctx.db.edit_message(&id, &msg_id, &body.content);
+    let res: Result<Message, String> = ctx
+        .orchestrator
+        .reserve_story(&id)
+        .and_then(|_reserved| ctx.db.edit_message(&id, &msg_id, &body.content));
     match res {
         Ok(msg) => {
             ctx.events.emit_story_updated(&id, "message_edited");
@@ -1164,7 +1219,11 @@ async fn handle_set_message_variant(
     if let Err(resp) = require_auth(&ctx, addr, &headers) {
         return resp;
     }
-    match ctx.db.set_message_variant(&id, &msg_id, body.variant_index) {
+    let res = ctx
+        .orchestrator
+        .reserve_story(&id)
+        .and_then(|_reserved| ctx.db.set_message_variant(&id, &msg_id, body.variant_index));
+    match res {
         Ok(msg) => {
             ctx.events.emit_story_updated(&id, "variant_switched");
             Json(msg).into_response()
@@ -1188,14 +1247,47 @@ async fn handle_rewind_story(
     if let Err(resp) = require_auth(&ctx, addr, &headers) {
         return resp;
     }
-    match ctx.db.rewind_story(&id, &body.message_id) {
-        Ok(story) => {
-            let assistant_count = crate::prompt_builder::count_assistant_messages(&story);
-            ctx.orchestrator
-                .reset_lore_event_after_rewind(&id, assistant_count);
-            ctx.events.emit_story_updated(&id, "story_rewound");
-            Json(story).into_response()
-        }
+    match rewind_story_shared(&ctx.db, &ctx.orchestrator, &ctx.events, &id, &body.message_id) {
+        Ok(result) => Json(result).into_response(),
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_undo_rewind(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    match undo_rewind_shared(&ctx.db, &ctx.orchestrator, &ctx.events, &id) {
+        Ok(story) => Json(story).into_response(),
+        Err(e) => domain_error_response(e),
+    }
+}
+
+async fn handle_continue_story(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<StartStoryLanBody>>,
+) -> Response {
+    if let Err(resp) = require_auth(&ctx, addr, &headers) {
+        return resp;
+    }
+    let req = body.map(|b| b.0).unwrap_or_default();
+    match continue_story_shared(
+        Arc::clone(&ctx.db),
+        Arc::clone(&ctx.orchestrator),
+        Arc::clone(&ctx.events),
+        &id,
+        req.target_character_id.as_deref(),
+        req.use_simulation,
+    ) {
+        Ok(res) => Json(res).into_response(),
         Err(e) => domain_error_response(e),
     }
 }

@@ -471,6 +471,40 @@ pub fn regenerate_simulated_variant(
     })
 }
 
+/// Prova simulata di «Fai continuare»: completa la risposta a metà o scrive quella mancante.
+pub fn continue_simulated_story(
+    db: &DatabaseManager,
+    story_id: &str,
+    target_character_id: Option<&str>,
+) -> Result<Message, String> {
+    let story = db.get_story(story_id)?;
+    let last = story
+        .messages
+        .last()
+        .ok_or_else(|| "La storia non è ancora iniziata.".to_string())?;
+    let text = last.variants.get(last.active_variant).cloned().unwrap_or_default();
+    if last.role == "user" {
+        let speaker = db.pick_speaker_for_story(story_id, target_character_id)?;
+        let reply = build_simulated_reply(&story, &speaker, &text, story.messages.len() + 1);
+        return db.append_message(
+            story_id,
+            "assistant",
+            &speaker.id,
+            &speaker.name,
+            &speaker.avatar_initials,
+            &speaker.avatar_accent,
+            &reply,
+        );
+    }
+    if !last.interrupted {
+        return Err("L'ultima risposta è già completa: tocca a te.".to_string());
+    }
+    let full = format!("{} …e la scena riprende da dove si era fermata.", text.trim_end());
+    db.save_variant_progress(story_id, &last.id, last.active_variant, &full, false)?;
+    db.with_conn(|conn| get_message_by_id_conn(conn, story_id, &last.id))?
+        .ok_or_else(|| "Messaggio non trovato in questa storia.".to_string())
+}
+
 pub fn trigger_simulated_lore_event(
     db: &DatabaseManager,
     story_id: &str,
@@ -683,7 +717,7 @@ pub fn extract_simulated_lorebook_from_message(
     let keywords = crate::prompt_builder::derive_keywords_from_text(&title, &visible, speaker);
     let content = format!("Evento emerso dal turno di {speaker}: {snippet}{ellipsis}");
 
-    db.create_lorebook_entry(
+    db.create_lore_from_message(
         story_id,
         crate::db::LorebookInput {
             title,
@@ -692,6 +726,7 @@ pub fn extract_simulated_lorebook_from_message(
             enabled: true,
             always_active: false,
         },
+        message_id,
     )
 }
 

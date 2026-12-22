@@ -11,16 +11,16 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 data class SavedLanSession(
-    val host: String,
-    val port: Int,
+    val endpoint: LanEndpoint,
     val sessionToken: String,
     val deviceId: String
 )
 
+/** Come si legge: luce della pagina (auto, giorno, notte), carattere e grandezza. */
 data class ReaderVisualPrefs(
-    val darkTheme: Boolean = true,
+    val luce: String = "auto",
     val serifFont: Boolean = true,
-    val fontSizeSp: Int = 17
+    val fontSizeSp: Int = 18
 )
 
 /**
@@ -73,7 +73,8 @@ class SecureTokenStore(context: Context) {
     }
 
     fun saveSession(session: SavedLanSession) {
-        val payload = "${session.host}\n${session.port}\n${session.sessionToken}\n${session.deviceId}"
+        val payload = listOf(session.endpoint.host, session.endpoint.port, session.sessionToken, session.deviceId, session.endpoint.fingerprint)
+            .joinToString("\n")
         val enc = encrypt(payload)
         prefs.edit().putString(KEY_SESSION_BLOB, enc).apply()
     }
@@ -88,11 +89,16 @@ class SecureTokenStore(context: Context) {
         val token = lines[2].trim()
         val deviceId = lines[3].trim()
         if (!PrivateLanPolicy.isPrivateLanHost(host) || port !in 1024..65535 || token.isEmpty()) return null
-        return SavedLanSession(host, port, token, deviceId)
+        val fingerprint = lines.getOrNull(4)?.trim().orEmpty()
+        if (!PrivateLanPolicy.isFingerprint(fingerprint)) return null
+        return SavedLanSession(LanEndpoint(host, port, fingerprint), token, deviceId)
     }
 
+    /** Un abbinamento fatto prima della cifratura non è più valido: va rifatto una volta. */
+    fun hasOutdatedSession(): Boolean = prefs.contains(KEY_SESSION_BLOB) && loadSession() == null
+
     fun clearSession() {
-        prefs.edit().remove(KEY_SESSION_BLOB).apply()
+        prefs.edit().remove(KEY_SESSION_BLOB).remove(KEY_QUEUE_BLOB).apply()
     }
 
     fun saveLastEndpoint(endpoint: LanEndpoint) {
@@ -112,21 +118,38 @@ class SecureTokenStore(context: Context) {
         }
     }
 
+    /** I messaggi scritti mentre il PC non c'era restano cifrati finché non partono. */
+    fun saveQueue(json: String?) {
+        prefs.edit().putString(KEY_QUEUE_BLOB, json?.let(::encrypt)).apply()
+    }
+
+    fun loadQueue(): String? = prefs.getString(KEY_QUEUE_BLOB, null)?.let(::decrypt)
+
     fun saveReaderPrefs(reader: ReaderVisualPrefs) {
         prefs.edit()
-            .putBoolean(KEY_DARK_THEME, reader.darkTheme)
+            .putString(KEY_LIGHT, reader.luce)
             .putBoolean(KEY_SERIF_FONT, reader.serifFont)
             .putInt(KEY_FONT_SIZE, reader.fontSizeSp.coerceIn(14, 24))
             .apply()
     }
 
     fun loadReaderPrefs(): ReaderVisualPrefs {
+        val luce = prefs.getString(KEY_LIGHT, null)
+            ?: if (prefs.contains(KEY_DARK_THEME)) (if (prefs.getBoolean(KEY_DARK_THEME, true)) "notte" else "giorno") else "auto"
         return ReaderVisualPrefs(
-            darkTheme = prefs.getBoolean(KEY_DARK_THEME, true),
+            luce = luce,
             serifFont = prefs.getBoolean(KEY_SERIF_FONT, true),
-            fontSizeSp = prefs.getInt(KEY_FONT_SIZE, 17).coerceIn(14, 24)
+            fontSizeSp = prefs.getInt(KEY_FONT_SIZE, 18).coerceIn(14, 24)
         )
     }
+
+    var autoCurtain: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_CURTAIN, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_CURTAIN, value).apply()
+
+    var blockScreenshots: Boolean
+        get() = prefs.getBoolean(KEY_BLOCK_SCREENSHOTS, true)
+        set(value) = prefs.edit().putBoolean(KEY_BLOCK_SCREENSHOTS, value).apply()
 
     fun saveIncludePrereleases(include: Boolean) {
         prefs.edit().putBoolean(KEY_INCLUDE_PRERELEASES, include).apply()
@@ -148,6 +171,10 @@ class SecureTokenStore(context: Context) {
         private const val GCM_IV_LEN = 12
 
         private const val KEY_SESSION_BLOB = "session_blob_v1"
+        private const val KEY_QUEUE_BLOB = "queue_blob_v1"
+        private const val KEY_LIGHT = "reader_light"
+        private const val KEY_AUTO_CURTAIN = "auto_curtain"
+        private const val KEY_BLOCK_SCREENSHOTS = "block_screenshots"
         private const val KEY_LAST_HOST = "last_host"
         private const val KEY_LAST_PORT = "last_port"
         private const val KEY_DARK_THEME = "reader_dark_theme"

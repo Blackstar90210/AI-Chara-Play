@@ -1,10 +1,13 @@
+use crate::backups::{BackupInfo, BackupReason};
+use crate::chat_service::{continue_story_shared, rewind_story_shared, undo_rewind_shared};
+use crate::story_history::RewindResult;
 use crate::chat_service::{
     extract_lorebook_event_from_message_shared, regenerate_chat_variant_shared,
     regenerate_director_memory_shared, send_chat_message_shared, start_story_with_ai_shared,
     trigger_lore_event_shared,
 };
 #[cfg(test)]
-use crate::chat_service::{prepare_real_start_story_with_ai, start_story_with_ai_sim_core};
+use crate::chat_service::start_story_with_ai_sim_core;
 use crate::db::{
     Character, CharacterInput, DatabaseManager, DeleteResult, InstalledModel, LorebookEntry,
     LorebookInput, MemoryUpdateInput, Message, MigrationReport, Persona, PersonaInput, Scenario,
@@ -331,6 +334,8 @@ pub struct ChatStreamEvent {
     pub lore_event_cliche: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lore_event_summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interrupted: Option<bool>,
 }
 
 pub fn detect_hardware_info() -> HardwareInfo {
@@ -410,12 +415,12 @@ pub fn build_dual_ai_info_with_starting(
     let mut info = build_dual_ai_info(director_enabled, dual_ai_snapshot);
     if starting_actor && info.actor_status != "ready" {
         info.actor_status = "starting".to_string();
-        info.actor_status_message = "Avvio AI Attore (GPU VRAM) in corso...".to_string();
+        info.actor_status_message = "L'Attore si sta preparando…".to_string();
     }
     if starting_director && info.director_status != "ready" {
         info.director_enabled = true;
         info.director_status = "starting".to_string();
-        info.director_status_message = "Avvio AI Regista (CPU/RAM) in corso...".to_string();
+        info.director_status_message = "Il Regista si sta preparando…".to_string();
     }
     info
 }
@@ -730,7 +735,7 @@ pub fn delete_scenario(
 
 #[tauri::command]
 pub fn list_stories(state: State<'_, AppState>) -> Result<Vec<Story>, String> {
-    state.db.list_stories()
+    state.db.list_story_cards()
 }
 
 #[tauri::command]
@@ -764,6 +769,7 @@ pub fn delete_story(
     story_id: String,
     state: State<'_, AppState>,
 ) -> Result<DeleteResult, String> {
+    let _reserved = state.orchestrator.reserve_story(&story_id)?;
     let res = state.db.delete_story(&story_id)?;
     state.events.emit_stories_changed("story_deleted");
     Ok(res)
@@ -798,6 +804,7 @@ pub fn edit_message(
     content: String,
     state: State<'_, AppState>,
 ) -> Result<Message, String> {
+    let _reserved = state.orchestrator.reserve_story(&story_id)?;
     let msg = state.db.edit_message(&story_id, &message_id, &content)?;
     state.events.emit_story_updated(&story_id, "message_edited");
     Ok(msg)
@@ -810,6 +817,7 @@ pub fn set_message_variant(
     variant_index: usize,
     state: State<'_, AppState>,
 ) -> Result<Message, String> {
+    let _reserved = state.orchestrator.reserve_story(&story_id)?;
     let msg = state
         .db
         .set_message_variant(&story_id, &message_id, variant_index)?;
@@ -822,14 +830,76 @@ pub fn rewind_story(
     story_id: String,
     to_message_id: String,
     state: State<'_, AppState>,
-) -> Result<Story, String> {
-    let story = state.db.rewind_story(&story_id, &to_message_id)?;
-    let assistant_count = crate::prompt_builder::count_assistant_messages(&story);
-    state
-        .orchestrator
-        .reset_lore_event_after_rewind(&story_id, assistant_count);
-    state.events.emit_story_updated(&story_id, "story_rewound");
-    Ok(story)
+) -> Result<RewindResult, String> {
+    rewind_story_shared(&state.db, &state.orchestrator, &state.events, &story_id, &to_message_id)
+}
+
+/// Annulla l'ultimo «Torna qui», se la storia non è ancora proseguita.
+#[tauri::command]
+pub fn undo_rewind(story_id: String, state: State<'_, AppState>) -> Result<Story, String> {
+    undo_rewind_shared(&state.db, &state.orchestrator, &state.events, &story_id)
+}
+
+/// Fa proseguire una risposta rimasta a metà o scrive quella mai arrivata.
+#[tauri::command]
+pub fn continue_story(
+    story_id: String,
+    target_character_id: Option<String>,
+    use_simulation: Option<bool>,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ChatStartResult, String> {
+    state.events.attach_app_handle(app_handle);
+    continue_story_shared(
+        Arc::clone(&state.db),
+        Arc::clone(&state.orchestrator),
+        Arc::clone(&state.events),
+        &story_id,
+        target_character_id.as_deref(),
+        use_simulation,
+    )
+}
+
+// ======================================================================
+// Copie di sicurezza
+// ======================================================================
+
+#[tauri::command]
+pub async fn list_backups(state: State<'_, AppState>) -> Result<Vec<BackupInfo>, String> {
+    let dir = state.portable.backups_dir.clone();
+    tokio::task::spawn_blocking(move || crate::backups::list_backups(&dir))
+        .await
+        .map_err(|e| format!("Errore lettura copie di sicurezza: {e}"))
+}
+
+#[tauri::command]
+pub async fn create_backup(state: State<'_, AppState>) -> Result<BackupInfo, String> {
+    let (db, dir) = (Arc::clone(&state.db), state.portable.backups_dir.clone());
+    tokio::task::spawn_blocking(move || {
+        crate::backups::create_backup(&db, &dir, BackupReason::Manuale)
+    })
+    .await
+    .map_err(|e| format!("Errore copia di sicurezza: {e}"))?
+}
+
+#[tauri::command]
+pub async fn restore_backup(
+    file_name: String,
+    state: State<'_, AppState>,
+) -> Result<BackupInfo, String> {
+    if state.orchestrator.is_any_story_generating() {
+        return Err("Una scena si sta ancora scrivendo: aspetta che finisca, poi riprova.".to_string());
+    }
+    let (db, paths) = (Arc::clone(&state.db), state.portable.clone());
+    let info = tokio::task::spawn_blocking(move || {
+        crate::backups::restore_backup(&db, &paths.backups_dir, &paths.db_path, &file_name)
+    })
+    .await
+    .map_err(|e| format!("Errore ripristino: {e}"))??;
+    let _ = state.models.scan_models_directory();
+    state.orchestrator.sync_metadata();
+    state.events.emit_stories_changed("backup_restored");
+    Ok(info)
 }
 
 // ======================================================================
@@ -1439,6 +1509,20 @@ async fn execute_staged_update_and_exit(
         return Err(err);
     }
 
+    // Prima di cambiare versione si mette sempre al sicuro una copia delle storie.
+    let backup = tokio::task::spawn_blocking({
+        let (db, dir) = (Arc::clone(&state.db), state.portable.backups_dir.clone());
+        move || crate::backups::create_backup(&db, &dir, BackupReason::Aggiornamento)
+    })
+    .await
+    .map_err(|e| format!("Errore copia di sicurezza: {e}"))?;
+    if let Err(err) = backup {
+        if cleanup_work_on_error {
+            let _ = std::fs::remove_dir_all(&work_dir);
+        }
+        return Err(format!("Aggiornamento fermato: senza una copia delle storie non procedo. {err}"));
+    }
+
     state.lan.stop_sync();
     state.orchestrator.shutdown_sync();
     state.db.checkpoint_wal();
@@ -1631,7 +1715,7 @@ mod tests {
 
         assert_eq!(json["app_name"], "AI Chara-Play");
         assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(json["version"], "2.3.0");
+        assert_eq!(json["version"], "2.4.0-alpha.1");
         assert_eq!(json["runtime_mode"], "tauri-native-portable");
         assert_eq!(
             json["phase"],
@@ -1766,7 +1850,7 @@ mod tests {
         paths.ensure_directories().expect("ensure directories");
         let (db, _) = DatabaseManager::open_and_migrate(&paths).expect("open db");
         let db = Arc::new(db);
-        let orch = DualAIOrchestrator::new(paths.runtime_dir.clone(), Arc::clone(&db));
+        let orch = Arc::new(DualAIOrchestrator::new(paths.runtime_dir.clone(), Arc::clone(&db)));
 
         let empty_story = db
             .create_story(StoryCreateInput {
@@ -1779,9 +1863,16 @@ mod tests {
         assert!(empty_story.messages.is_empty());
 
         // Real AI path when actor is not ready must return ACTOR_NOT_READY without mutating DB
-        let real_err = prepare_real_start_story_with_ai(&db, &orch, &empty_story.id, None)
-            .expect_err("must require ready actor");
-        assert!(real_err.starts_with("ACTOR_NOT_READY:"));
+        let real_err = start_story_with_ai_shared(
+            Arc::clone(&db),
+            Arc::clone(&orch),
+            Arc::new(SharedEventHub::new()),
+            &empty_story.id,
+            None,
+            None,
+        )
+        .expect_err("must require ready AI");
+        assert!(real_err.contains("_NOT_READY:"));
         assert!(db
             .get_story(&empty_story.id)
             .expect("get story")

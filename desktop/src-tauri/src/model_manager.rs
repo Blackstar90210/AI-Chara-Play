@@ -1,9 +1,9 @@
+use crate::downloads::{fetch_resumable, verify_sha256, Fetch};
 use crate::db::{new_id, DatabaseManager, InstalledModel};
 use crate::portable::path_to_display_string;
 pub use crate::portable::{browse_win32_file, browse_win32_file_with_owner, BrowseFileResult};
 use crate::runtime_manager::{build_https_only_client, compute_eta_seconds};
 use chrono::Utc;
-use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -13,7 +13,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-use tokio::io::AsyncWriteExt;
 
 pub const GGUF_MAGIC: &[u8; 4] = b"GGUF";
 pub const EVENT_MODEL_DOWNLOAD_PROGRESS: &str = "model_download_progress";
@@ -842,7 +841,12 @@ impl ModelManager {
         }
 
         let expected_bytes = (spec.size_gb * 1024.0 * 1024.0 * 1024.0) as u64;
-        let required_bytes = expected_bytes.saturating_add(DISK_SAFETY_MARGIN_BYTES);
+        let already_there = fs::metadata(self.models_dir.join(format!("{}.part", spec.filename)))
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let required_bytes = expected_bytes
+            .saturating_sub(already_there)
+            .saturating_add(DISK_SAFETY_MARGIN_BYTES);
         let free_bytes = available_disk_bytes(&self.models_dir)?;
         if free_bytes < required_bytes {
             let needed_gb = required_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
@@ -953,92 +957,80 @@ async fn download_single_gguf_file(
     started_at: Instant,
     cancel_flag: &Arc<AtomicBool>,
 ) -> Result<(bool, u64), String> {
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("Errore di rete durante il download: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!(
-            "Il server ha risposto con stato HTTP {}.",
-            resp.status()
-        ));
-    }
-
-    let content_len = resp.content_length().unwrap_or(0);
-    if content_len > 0 {
-        let updated_total = byte_offset.saturating_add(content_len).max(estimated_total_bytes);
-        if let Ok(mut guard) = jobs.lock() {
-            if let Some(j) = guard.get_mut(job_id) {
-                j.total_bytes = updated_total;
-            }
-        }
-    }
-
-    let mut out = tokio::fs::File::create(part)
-        .await
-        .map_err(|e| format!("Impossibile creare file temporaneo .part: {e}"))?;
-
-    let mut stream = resp.bytes_stream();
-    let mut last_emit = Instant::now();
-    let mut file_bytes: u64 = 0;
-
-    while let Some(chunk_res) = stream.next().await {
-        if cancel_flag.load(Ordering::SeqCst) {
-            drop(out);
-            let _ = fs::remove_file(part);
-            return Ok((true, 0));
-        }
-
-        let chunk = chunk_res.map_err(|e| format!("Errore lettura dati modello: {e}"))?;
-        out.write_all(&chunk)
+    // Impronta ufficiale del modello, letta prima di iniziare; senza, resta il controllo GGUF.
+    let expected_sha = crate::downloads::huggingface_sha256(url).await?;
+    // Già completo da un tentativo precedente (es. mancava solo il modulo visivo): non si riscarica.
+    if let (Some(expected), true) = (expected_sha.clone(), dest.is_file()) {
+        let path = dest.to_path_buf();
+        let same = tokio::task::spawn_blocking(move || crate::updater::compute_sha256(&path))
             .await
-            .map_err(|e| format!("Errore scrittura file modello: {e}"))?;
-
-        file_bytes += chunk.len() as u64;
+            .ok()
+            .and_then(Result::ok)
+            .is_some_and(|actual| actual.eq_ignore_ascii_case(&expected));
+        if same {
+            return Ok((false, fs::metadata(dest).map(|m| m.len()).unwrap_or(0)));
+        }
+    }
+    if expected_sha.is_none() {
+        // Senza impronta non si può sapere se il pezzo già scaricato appartiene allo stesso file.
+        let _ = fs::remove_file(part);
+    }
+    let already_there = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    let mut last_emit = Instant::now();
+    let outcome = fetch_resumable(client, url, part, cancel_flag, |file_bytes, file_total| {
         let combined_bytes = byte_offset.saturating_add(file_bytes);
         let raw_elapsed = started_at.elapsed().as_secs_f64();
-        let elapsed = raw_elapsed.max(0.1);
-        let speed = ((combined_bytes as f64) / (1024.0 * 1024.0) / elapsed * 10.0).round() / 10.0;
-
-        let maybe_snapshot = if let Ok(mut guard) = jobs.lock() {
-            if let Some(j) = guard.get_mut(job_id) {
-                j.downloaded_bytes = combined_bytes;
-                j.speed_mb_s = speed;
-                j.eta_seconds = compute_eta_seconds(combined_bytes, j.total_bytes, raw_elapsed);
-                if j.total_bytes > 0 {
-                    let pct = ((combined_bytes as f64 / j.total_bytes as f64) * 100.0).floor() as u8;
-                    j.percent = pct.min(99);
-                }
-                Some(j.clone())
-            } else {
-                None
+        // La velocità conta solo i dati scaricati adesso, non quelli ripresi da prima.
+        let fresh = combined_bytes.saturating_sub(already_there);
+        let speed = ((fresh as f64) / (1024.0 * 1024.0) / raw_elapsed.max(0.1) * 10.0).round() / 10.0;
+        let snapshot = jobs.lock().ok().and_then(|mut guard| {
+            let j = guard.get_mut(job_id)?;
+            if file_total > 0 {
+                j.total_bytes = byte_offset.saturating_add(file_total).max(estimated_total_bytes);
             }
-        } else {
-            None
-        };
-
+            j.downloaded_bytes = combined_bytes;
+            j.speed_mb_s = speed;
+            j.eta_seconds = compute_eta_seconds(
+                fresh,
+                j.total_bytes.saturating_sub(already_there),
+                raw_elapsed,
+            );
+            if j.total_bytes > 0 {
+                let pct = ((combined_bytes as f64 / j.total_bytes as f64) * 100.0).floor() as u8;
+                j.percent = pct.min(99);
+            }
+            Some(j.clone())
+        });
         if last_emit.elapsed() >= Duration::from_millis(300) {
-            if let Some(ref snap) = maybe_snapshot {
+            last_emit = Instant::now();
+            if let Some(snap) = snapshot {
                 emit_model_download_progress(
                     app_handle,
-                    snap,
+                    &snap,
                     &format!("Scaricamento {} ({}%)", label, snap.percent),
                 );
             }
-            last_emit = Instant::now();
         }
-    }
+    })
+    .await?;
 
-    out.flush()
-        .await
-        .map_err(|e| format!("Errore salvataggio file modello: {e}"))?;
-    drop(out);
+    let file_bytes = match outcome {
+        Fetch::Done(bytes) => bytes,
+        Fetch::Cancelled => {
+            let _ = fs::remove_file(part);
+            return Ok((true, 0));
+        }
+    };
 
-    if cancel_flag.load(Ordering::SeqCst) {
-        let _ = fs::remove_file(part);
-        return Ok((true, 0));
+    if let Some(expected) = expected_sha {
+        if let Some(snap) = jobs.lock().ok().and_then(|g| g.get(job_id).cloned()) {
+            emit_model_download_progress(
+                app_handle,
+                &snap,
+                "Controllo che il file sia arrivato integro…",
+            );
+        }
+        verify_sha256(part, &expected).await?;
     }
 
     if !has_gguf_magic(part) {
@@ -1182,10 +1174,7 @@ async fn run_model_download_worker(
             }
         }
         Err(err) => {
-            let _ = fs::remove_file(&part);
-            if let Some((_, ref mm_part)) = mm_paths {
-                let _ = fs::remove_file(mm_part);
-            }
+            // La parte già scaricata resta sul disco: il prossimo tentativo riparte da lì.
             if let Ok(mut guard) = jobs.lock() {
                 if let Some(j) = guard.get_mut(&job_id) {
                     j.eta_seconds = None;

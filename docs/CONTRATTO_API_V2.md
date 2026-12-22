@@ -1,6 +1,6 @@
 # AI Chara-Play v2.0 — Contratto API & Architettura Nativa
 
-**Versione contratto:** `2.3.0` (Release stabile: Scudo Lingua Italiana, Auto-Lorebook, Rigenera Memoria, blocco invio con AI spente + avvio remoto Wi-Fi LAN `/api/v2/lan/ai/start`, ottimizzazione RAM `llama-server`, Gemma 4 26B-A4B & fix `--jinja`/`--reasoning off`, updater diretto GitHub su Android, filtro pre-release, logo ufficiale Windows su Android)  
+**Versione contratto:** `2.4.0-alpha.1` (collegamento cifrato `aicp-lan-v3`, copie di sicurezza, «Torna qui» annullabile, «Fai continuare»; vedi §12. Base `2.3.0`: Scudo Lingua Italiana, Auto-Lorebook, Rigenera Memoria, blocco invio con AI spente + avvio remoto Wi-Fi LAN `/api/v2/lan/ai/start`, ottimizzazione RAM `llama-server`, Gemma 4 26B-A4B & fix `--jinja`/`--reasoning off`, updater diretto GitHub su Android, filtro pre-release, logo ufficiale Windows su Android)  
 **Responsabile Backend:** Dario (`dario-motore-ai_locale`)  
 **Destinatari:** Viola (`desktop/ui/`), Divisione Android (`android/`), Pietro (QA), Maria Grazia (Sicurezza)
 
@@ -25,7 +25,7 @@ AI Chara-Play v2.0 è un'applicazione **100% portatile per Windows** (eseguibile
 │  │ Android .apk (solo Wi-Fi LAN)│◄─►│ - SQLite locale (rusqlite)      │ │
 │  │ QR Code + PIN (Fase 5)       │   │ - Orchestratore Doppia AI       │ │
 │  └──────────────────────────────┘   │ - Server HTTP/SSE axum (Fase 5) │ │
-│     HTTP/SSE solo RFC 1918 / ULA    └───────┬────────────────┬────────┘ │
+│     HTTPS/SSE solo RFC 1918 / ULA   └───────┬────────────────┬────────┘ │
 └─────────────────────────────────────────────┼────────────────┼──────────┘
                                               │                │
                          http://127.0.0.1:8771│                │http://127.0.0.1:8772
@@ -43,8 +43,8 @@ AI Chara-Play v2.0 è un'applicazione **100% portatile per Windows** (eseguibile
 - La finestra principale `"main"` è creata dal backend Rust con `decorations(false)`, `resizable(true)`, `shadow(true)` e barra del titolo personalizzata coerente col design **Salotto Letterario** (`#121114`).
 - Tutti i dati di WebView2 vengono confinati in `data/webview2/` dentro la cartella portatile tramite `.data_directory(...)`, senza sporcare `%AppData%`.
 
-### 1.2 Canale Companion Android `.apk` (HTTP/SSE Locale `axum` — Fase 5)
-- Per collegare lo smartphone Android (`.apk` nativo) o un browser mobile di fallback, il backend esporrà su richiesta un server **HTTP/SSE locale (`axum`)** legato **esclusivamente** alla rete Wi-Fi privata:
+### 1.2 Canale Companion Android `.apk` (HTTPS/SSE Locale `axum` — Fase 5)
+- Per collegare lo smartphone Android (`.apk` nativo) o un browser mobile di fallback, il backend esporrà su richiesta un server **HTTPS/SSE locale (`axum`, TLS)** legato **esclusivamente** alla rete Wi-Fi privata:
   - Reti autorizzate: **RFC 1918** (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), **IPv6 ULA** (`fc00::/7`) e loopback (`127.0.0.1` / `::1`).
   - Ogni richiesta proveniente da indirizzi non privati viene rifiutata con `403 Forbidden`.
   - Abbinamento obbligatorio tramite **QR Code + PIN temporaneo** e scambio di **token di sessione** a scadenza.
@@ -403,7 +403,9 @@ Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente l
 - **Filtro IP privato obbligatorio:** sono consentite solo connessioni da reti private RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), IPv6 ULA (`fc00::/7`) e loopback (`127.0.0.1` / `::1`, usata anche dal ponte emulatore `10.0.2.2`). Qualsiasi altro indirizzo riceve `403 Forbidden` (`LAN_FORBIDDEN_ORIGIN`).
 - **Autenticazione obbligatoria su tutti gli endpoint protetti (incluso loopback):** ogni chiamata alle API dati/chat richiede `Authorization: Bearer <session_token>` ottenuto via `/api/v2/lan/pair`.
 - **Persistenza sicura dei dispositivi abbinati (`lan_paired_devices`):** gli smartphone abbinati sono salvati in SQLite memorizzando **esclusivamente salt casuale e impronta crittografica SHA-256** del token (mai token in chiaro né su disco né in RAM; verifica `subtle::ConstantTimeEq`, massimo 32 dispositivi). Nessuna scadenza automatica (`expires_in_seconds: 0`): restano abbinati tra i riavvii del PC, lo spegnimento del Wi-Fi e la rigenerazione del PIN finché non vengono revocati esplicitamente via **Disconnetti** dal PC o **Scollega** da Android.
-- **PIN a 6 cifre + Anti brute-force:** il QR Code contiene **solo** `aicp://pair?host=<LAN_IP>&port=<PORT>&v=2` (mai il PIN). Dopo **5 tentativi errati** dallo stesso IP, l'accesso viene bloccato per **60 secondi** (`429 PIN_RATE_LIMITED`).
+- **PIN a 6 cifre + Anti brute-force:** il QR Code contiene **solo** `aicp://pair?host=<LAN_IP>&port=<PORT>&v=3&k=<impronta SHA-256 del certificato>` (mai il PIN). Dopo **5 tentativi errati** dallo stesso IP, l'accesso viene bloccato per **60 secondi** (`429 PIN_RATE_LIMITED`). Dopo **20 errori totali** sullo stesso PIN, da qualunque indirizzo, gli abbinamenti si fermano (`429 PIN_SUSPENDED`, `LanStatus.pin_locked = true`) finché dal PC non si cambia PIN o si riavvia; i telefoni già abbinati continuano a funzionare.
+- **Limiti di connessione:** solo HTTP/1.1 su TLS 1.3, al massimo 16 collegamenti per indirizzo e 128 in tutto; chi resta muto per 30 secondi viene chiuso, il corpo di una richiesta deve arrivare entro 20 secondi (`408`) e non superare 1 MiB (`413`).
+- **Copie di sicurezza:** non contengono mai la chiave del collegamento né i telefoni abbinati; il ripristino conserva quelli attuali.
 - **Gestione porta:** modalità selezionabile **Porta Automatica** (preferisce `8780` con fallback su porta libera `8780..8799` o OS ephemeral) oppure **Porta Manuale** (`1024..65535`).
 - **Zero segreti nei log:** PIN, hash, salt, token Bearer e trascrizioni reali non vengono mai stampati nei log.
 
@@ -423,11 +425,11 @@ Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente l
 - **Evento Tauri `"lan_state_changed"`:** emesso ad ogni cambio stato server, pairing, disconnessione o aggiornamento sessioni (`LanStatus`).
 - **Evento Tauri `"stories_changed"`:** `{ story_id?: string, reason: string }` — notifica la UI desktop quando una storia/messaggio/impostazione viene creata o modificata dall'app Android (e alimenta anche il canale SSE verso Android quando le modifiche arrivano dal Desktop).
 
-### 10.3 Endpoint HTTP & SSE LAN (`/api/v2/lan/...`)
+### 10.3 Endpoint HTTPS & SSE LAN (`/api/v2/lan/...`)
 
 #### Endpoint di abbinamento (senza Bearer token, solo IP privato + server acceso)
 - `GET /` → `404 Not Found` JSON `{"error":"ANDROID_COMPANION_ONLY","message":"..."}` (nessuna UI web).
-- `GET /api/v2/lan/ping` → `{ app_name, version, protocol: "aicp-lan-v2", min_android_sdk: 35, requires_pin: true, pin_mode }`.
+- `GET /api/v2/lan/ping` → `{ app_name, version, protocol: "aicp-lan-v3", min_android_sdk: 35, requires_pin: true, pin_mode }`.
 - `POST /api/v2/lan/pair` (`{ pin, device_name?, android_sdk? }`) → `200 OK` `{ session_token, device_id, expires_in_seconds: 0, server_version, app_name }` | `401 PIN_REQUIRED` | `429 PIN_RATE_LIMITED`.
 
 #### Endpoint protetti (`Authorization: Bearer <session_token>`)
@@ -447,7 +449,9 @@ Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente l
 - `POST /api/v2/lan/stories/{id}/messages/{msg_id}/lorebook` (`{ use_simulation? }`) → `LorebookEntry` (salva il fumetto come nuova voce Lorebook tramite l'AI Regista; `401` senza Bearer token, `409` se la Regista non è pronta, `404` se storia/messaggio non esistono, `400` per messaggi vuoti o di soli pensieri privati).
 - `PATCH /api/v2/lan/stories/{id}/messages/{msg_id}` (`{ content }`) → `Message`.
 - `POST /api/v2/lan/stories/{id}/messages/{msg_id}/variant` (`{ variant_index }`) → `Message`.
-- `POST /api/v2/lan/stories/{id}/rewind` (`{ message_id }`) → `Story`.
+- `POST /api/v2/lan/stories/{id}/rewind` (`{ message_id }`) → `{ story, removed_messages, removed_memories, memory_restored }`.
+- `POST /api/v2/lan/stories/{id}/rewind/undo` → `Story` (rimette turni, ricordi e appunti dell'ultimo «Torna qui»).
+- `POST /api/v2/lan/stories/{id}/continue` (`{ target_character_id?, use_simulation? }`) → `ChatStartResult` (completa una risposta interrotta o risponde all'ultimo turno rimasto senza risposta).
 - `POST /api/v2/lan/stories/{id}/stop` → `{ stopped: bool }`.
 - `PUT /api/v2/lan/stories/{id}/memory` (`MemoryUpdateInput`) → `StoryMemory`.
 - `POST /api/v2/lan/stories/{id}/memory/regenerate` (`{ use_simulation? }`) → `StoryMemory` (rigenera da zero la Memoria Regia in italiano pulito; `401` senza Bearer token, `409` se la Regista non è pronta, `404` se la storia non esiste).
@@ -476,3 +480,14 @@ Il server LAN integrato in `AI-Chara-Play.exe` (`axum`) serve **esclusivamente l
   - `import_local_model({ filePath, role, displayName?, mmprojPath? })` → supporta anche `role: "vision"` con rilevamento automatico o selezione manuale del file `mmproj*.gguf`.
   - `activate_model({ modelId, role: "vision" })` → seleziona il modello Vision attivo per le analisi su richiesta senza lasciarlo residente in VRAM.
 - **Evento Tauri `"vision_extraction_progress"`:** `{ stage, message }` (`pausing_actor`, `starting_vision`, `analyzing`, `restoring_actor`).
+
+---
+
+## 12. Novità `v2.4.0-alpha.1`
+
+- **Cifratura LAN (`aicp-lan-v3`):** il server accetta solo TLS con un certificato autofirmato creato sul PC al primo avvio e conservato in `data/`. Il QR porta l'impronta (`k`); `LanStatus.security_code` ne mostra le prime 20 cifre in cinque quartine, da confrontare a mano quando non si usa la fotocamera. Chi arriva in chiaro riceve `426 UPDATE_REQUIRED`.
+- **Elenchi leggeri:** `bootstrap`, `list_stories` e `GET /stories` portano per ogni storia **solo l'ultimo messaggio** più `message_count`; la storia intera si chiede con `get_story` / `GET /stories/{id}`.
+- **Campi nuovi:** `Message.interrupted`, `Message.event_title`, `LorebookEntry.origin_message_id`.
+- **Comandi Tauri nuovi:** `undo_rewind`, `continue_story`, `list_backups`, `create_backup`, `restore_backup`.
+- **Stato `director_status: "updating"`:** il Regista è acceso e sta aggiornando gli appunti; l'invio di un nuovo turno resta permesso.
+- **Avvio remoto fallito:** se `/ai/start` non riesce ad avviare un motore, l'evento `ai_status` lo segnala con `*_status: "error"` oppure `"missing_model"` / `"missing_runtime"` e il motivo in `*_status_message`.

@@ -148,7 +148,8 @@ data class LorebookEntry(
     val keywords: List<String> = emptyList(),
     val content: String = "",
     val enabled: Boolean = true,
-    @SerialName("always_active") val alwaysActive: Boolean = false
+    @SerialName("always_active") val alwaysActive: Boolean = false,
+    @SerialName("origin_message_id") val originMessageId: String? = null
 )
 
 @Serializable
@@ -170,8 +171,12 @@ data class Message(
     @SerialName("avatar_accent") val avatarAccent: String = "#D4A359",
     @SerialName("active_variant") val activeVariant: Int = 0,
     val variants: List<String> = emptyList(),
-    val timestamp: String = ""
-)
+    val timestamp: String = "",
+    val interrupted: Boolean = false,
+    @SerialName("event_title") val eventTitle: String = ""
+) {
+    val testo: String get() = variants.getOrNull(activeVariant) ?: variants.lastOrNull().orEmpty()
+}
 
 @Serializable
 data class Story(
@@ -184,7 +189,19 @@ data class Story(
     val settings: StorySettings = StorySettings(),
     val memory: StoryMemory = StoryMemory(),
     val lorebook: List<LorebookEntry> = emptyList(),
-    val messages: List<Message> = emptyList()
+    val messages: List<Message> = emptyList(),
+    @SerialName("message_count") val messageCount: Int = 0
+) {
+    /** Negli elenchi il PC manda solo l'ultimo messaggio, con il numero totale a parte. */
+    val turni: Int get() = maxOf(messageCount, messages.size)
+}
+
+@Serializable
+data class RewindResult(
+    val story: Story,
+    @SerialName("removed_messages") val removedMessages: Int = 0,
+    @SerialName("removed_memories") val removedMemories: Int = 0,
+    @SerialName("memory_restored") val memoryRestored: Boolean = false
 )
 
 @Serializable
@@ -277,6 +294,7 @@ data class ChatStreamEvent(
     @SerialName("activated_lore_ids") val activatedLoreIds: List<String>? = null,
     val code: String? = null,
     val message: String? = null,
+    val interrupted: Boolean? = null,
     @SerialName("is_regeneration") val isRegeneration: Boolean? = null,
     @SerialName("lore_event_title") val loreEventTitle: String? = null,
     @SerialName("lore_event_cliche") val loreEventCliche: String? = null,
@@ -299,20 +317,3 @@ class LanApiException(
     val errorCode: String,
     override val message: String
 ) : Exception(message)
-
-data class LiteraryStyleOption(
-    val id: String,
-    val label: String,
-    val hint: String
-)
-
-val LITERARY_STYLES: List<LiteraryStyleOption> = listOf(
-    LiteraryStyleOption("classico", "Classico", "Prosa elegante, ritmo posato e dettagli atmosferici."),
-    LiteraryStyleOption("gotico", "Gotico", "Ombre, luci fioche, tensione psicologica e mistero."),
-    LiteraryStyleOption("noir", "Noir", "Frasi asciutte, dialoghi taglienti e segreti."),
-    LiteraryStyleOption("fantasy_epico", "Fantasy Epico", "Tono solenne, senso del mondo ed evocazione."),
-    LiteraryStyleOption("intimista", "Intimista", "Sguardi, silenzi, sfumature emotive e vicinanza."),
-    LiteraryStyleOption("contemporaneo", "Contemporaneo", "Italiano naturale, moderno e dialoghi diretti."),
-    LiteraryStyleOption("erotico", "Erotico", "Tensione sensuale e desiderio; esplicitezza regolata dalla Modalità Esplicita."),
-    LiteraryStyleOption("personalizzato", "Personalizzato", "Istruzioni personalizzate scritte per la storia.")
-)
