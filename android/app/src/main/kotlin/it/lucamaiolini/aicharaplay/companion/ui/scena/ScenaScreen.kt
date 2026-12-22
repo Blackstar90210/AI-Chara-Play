@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -66,11 +67,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
@@ -405,6 +408,10 @@ private fun SiparioChiuso(u: Stato, vm: CompanionViewModel) = Column(Modifier.pa
     }
 }
 
+/** Un testo rimesso dal programma (un pezzo ripreso, un messaggio da correggere) si continua dal fondo. */
+internal fun inFondo(campo: TextFieldValue, testo: String): TextFieldValue =
+    if (campo.text == testo) campo else TextFieldValue(testo, TextRange(testo.length))
+
 @Composable
 private fun Scrittura(u: Stato, vm: CompanionViewModel, s: Story, rispondi: () -> Unit) {
     val t = LocalTinte.current
@@ -440,8 +447,16 @@ private fun Scrittura(u: Stato, vm: CompanionViewModel, s: Story, rispondi: () -
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
         val veste = p.modo.takeIf { Penna.aggiunge(it, p.bozza) }
         val stile = stileVeste(veste, 18.sp, 25.sp)
+        var scritto by remember(s.id) { mutableStateOf(TextFieldValue()) }
+        val valore = inFondo(scritto, p.bozza)
+        SideEffect { scritto = valore }
         BasicTextField(
-            p.bozza, { v -> vm.penna(s.id) { it.copy(bozza = v) } },
+            valore, { v ->
+                // La casella avvisa anche se si sposta solo il cursore: la bozza si tocca quando cambia il testo.
+                val cambiato = v.text != scritto.text
+                scritto = v
+                if (cambiato) vm.penna(s.id) { it.copy(bozza = v.text) }
+            },
             Modifier.weight(1f).heightIn(min = 52.dp).semantics { contentDescription = p.modo.invito },
             textStyle = stile, maxLines = 6, cursorBrush = SolidColor(t.voce),
             visualTransformation = if (veste == Modo.PARLO) VestiParlato else VisualTransformation.None,

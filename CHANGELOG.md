@@ -2,6 +2,12 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.4.0-alpha.4] - 22.12.2026
+
+### Corretto
+
+- **Telefono:** riprendendo un pezzo, o un messaggio in attesa, il cursore ora è in fondo al testo e non più all'inizio: con la tastiera aperta si continua a scrivere da lì.
+
 ## [2.4.0-alpha.3] - 22.12.2026
 ### La casella di testo mostra quello che comparirà (PC Windows + Companion Android 15+ `versionCode = 27`)
 - **Parlo, Agisco, Penso:** premendo il tasto la casella cambia subito. «Parlo» mette le «virgolette» attorno al testo, «Agisco» lo scrive in corsivo, «Penso» lo racchiude nel riquadro «Pensiero, lo vedi solo tu».
