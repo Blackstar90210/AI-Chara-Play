@@ -1,16 +1,16 @@
-# AI Chara-Play v2.3.0 — Edizione Nativa Portatile
+# AI Chara-Play v2.4.0 — Edizione Nativa Portatile
 
 Applicazione desktop **100% portatile e gratuita per Windows** (zero installazione, zero file `.bat`, zero Python) per roleplay narrativo in italiano con **Doppia AI locale** (**Attore in VRAM GPU** + **Regista in RAM/CPU** via `llama.cpp`), database locale privato, interfaccia letteraria curata (**Salotto Letterario**) e **App Companion Android 15+ (`.apk`)** sulla sola rete Wi-Fi di casa.
 
-> **Release Stabile Ufficiale (`v2.3.0`):**
-> - **Desktop Windows (`AI-Chara-Play.exe`):** versione stabile **`v2.3.0`** con **Scudo Lingua Italiana anti-inglesismi**, **Auto-Lorebook frequente** e **«↻ Rigenera Memoria»**, **ottimizzazione RAM `llama-server`** (`--load-mode none`), **Gemma 4 26B-A4B Heretic** e fix risposte vuote (`--jinja`, `--reasoning off`), **blocco invio con AI spente e avvio rapido 1-clic**, **filtro build pre-release**, **compilazione Aspetto da immagini (Vision locale)**, **eventi dal Lorebook**, **«Salva nel Lorebook»**, stile **Erotico**, server Wi-Fi LAN QR+PIN, **Regia Pre-Turno «Coerenza Massima»** e **Pensieri Privati `((...))`**.
-> - **Companion Android (`android/`):** versione stabile **`v2.3.0`** (`.apk` nativo Kotlin + Jetpack Compose per Android 15+ / API 35+) con **logo ufficiale Windows**, **aggiornamento diretto da GitHub Releases** con verifica `SHA-256`, **avvio remoto AI sul PC via Wi-Fi locale**, abbinamento persistente, riconnessione automatica, eventi dal Lorebook, «Salva nel Lorebook» e stile Erotico.
-
-> **Anteprima in prova (`v2.4.0-alpha.5`, pre-release):** nuova interfaccia su PC e telefono, copie automatiche delle storie, «Torna qui» con Annulla e collegamento con il telefono cifrato. PC e telefono vanno aggiornati insieme. Dettagli in `CHANGELOG.md`.
+> **Release Stabile Ufficiale (`v2.4.0`):**
+> - **Desktop Windows (`AI-Chara-Play.exe`):** nuova interfaccia in tre luoghi (**Libreria**, **Scena**, **Quinte**), penna con **Parlo**, **Agisco** e **Penso**, **copie automatiche delle storie**, **«Torna qui»** con Annulla, Doppia AI locale, Lorebook e **Scudo Lingua Italiana**.
+> - **Companion Android (`android/`):** `.apk` nativo per Android 15+ con la stessa interfaccia, collegamento **cifrato** con il PC sulla sola rete Wi-Fi di casa e aggiornamento da GitHub Releases con verifica `SHA-256`.
+>
+> **Chi arriva dalla `v2.3.0`:** aggiorna insieme PC e telefono, poi ricollega il telefono una volta sola. Dettagli in `CHANGELOG.md`.
 
 ---
 
-## Perché AI Chara-Play v2.3.0
+## Perché AI Chara-Play v2.4.0
 
 - **Vero eseguibile portatile:** estrai la cartella dello `.zip` dove preferisci e fai doppio clic su `AI-Chara-Play.exe`. Tutti i tuoi dati restano dentro la stessa cartella (`data/`, `models/`, `runtime/`).
 - **Privacy totale, zero cloud, zero telemetria:** storie, personaggi, memorie e impostazioni non lasciano mai il tuo PC.
@@ -20,7 +20,7 @@ Applicazione desktop **100% portatile e gratuita per Windows** (zero installazio
 
 ## Avvio rapido su Windows (3 passi)
 
-1. Scarica l'ultimo pacchetto portatile dalla pagina **Releases** (`AI-Chara-Play-v2.3.0-win64-portable.zip`) e verifica, se vuoi, l'impronta nel file `.sha256`.
+1. Scarica l'ultimo pacchetto portatile dalla pagina **Releases** (`AI-Chara-Play-v2.4.0-win64-portable.zip`) e verifica, se vuoi, l'impronta nel file `.sha256`.
 2. Estrai tutto in una cartella a tua scelta (es. `D:\AI-Chara-Play\`), assicurandoti di lasciare `WebView2Loader.dll` accanto a `AI-Chara-Play.exe`.
 3. Avvia **`AI-Chara-Play.exe`**, apri **Modelli AI** in alto a destra per scaricare il motore locale `llama-server` e scegliere o importare un modello `.gguf`, poi crea una storia o premi **Cedi la prima mossa all'AI**.
 
@@ -28,7 +28,7 @@ Applicazione desktop **100% portatile e gratuita per Windows** (zero installazio
 
 ---
 
-## Funzionalità principali della v2.3.0
+## Funzionalità principali della v2.4.0
 
 ### Motore Doppia AI & Gestore Modelli integrato
 - **Separazione VRAM / RAM:** `AI Attore` su GPU NVIDIA CUDA (`127.0.0.1:8771`) per risposte narrative fluide in streaming; `AI Regista` opzionale su CPU/RAM (`127.0.0.1:8772`) che aggiorna in background riassunto e appunti di regia.

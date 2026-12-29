@@ -2,6 +2,15 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.4.0] - 29.12.2026
+### Release stabile (PC Windows + Companion Android 15+ `versionCode = 30`)
+**Importante:** aggiorna insieme PC e telefono, poi ricollega il telefono una volta sola con il nuovo QR e il PIN. Le storie, i personaggi e i modelli restano al loro posto.
+
+- **Nuova interfaccia** su PC e telefono: Libreria, Scena e Quinte; la penna con Parlo, Agisco e Penso.
+- **Storie al sicuro:** copia automatica giornaliera, ripristino, «Torna qui» con Annulla e risposte interrotte che si possono far continuare.
+- **Telefono:** collegamento cifrato (TLS 1.3), tastiera e cursore sistemati quando si riprende un testo.
+- Il dettaglio è nelle voci `2.4.0-alpha.1` → `2.4.0-alpha.5` qui sotto.
+
 ## [2.4.0-alpha.5] - 22.12.2026
 
 ### Migliorato
