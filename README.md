@@ -1,5 +1,9 @@
 # AI Chara-Play v2.4.0 — Edizione Nativa Portatile
 
+**Italiano** · [English](README.en.md)
+
+<img src="promo/2.4/copertina.png" width="100%" alt="AI Chara-Play: la libreria sul PC e una scena sul telefono">
+
 Applicazione desktop **100% portatile e gratuita per Windows** (zero installazione, zero file `.bat`, zero Python) per roleplay narrativo in italiano con **Doppia AI locale** (**Attore in VRAM GPU** + **Regista in RAM/CPU** via `llama.cpp`), database locale privato, interfaccia letteraria curata (**Salotto Letterario**) e **App Companion Android 15+ (`.apk`)** sulla sola rete Wi-Fi di casa.
 
 > **Release Stabile Ufficiale (`v2.4.0`):**
@@ -22,37 +26,45 @@ Applicazione desktop **100% portatile e gratuita per Windows** (zero installazio
 
 1. Scarica l'ultimo pacchetto portatile dalla pagina **Releases** (`AI-Chara-Play-v2.4.0-win64-portable.zip`) e verifica, se vuoi, l'impronta nel file `.sha256`.
 2. Estrai tutto in una cartella a tua scelta (es. `D:\AI-Chara-Play\`), assicurandoti di lasciare `WebView2Loader.dll` accanto a `AI-Chara-Play.exe`.
-3. Avvia **`AI-Chara-Play.exe`**, apri **Modelli AI** in alto a destra per scaricare il motore locale `llama-server` e scegliere o importare un modello `.gguf`, poi crea una storia o premi **Cedi la prima mossa all'AI**.
+3. Avvia **`AI-Chara-Play.exe`**, vai in **Quinte**, premi **Scarica il motore** e scarica (o importa) un modello `.gguf` per l'Attore e uno per il Regista. Poi crea una storia: puoi scrivere tu la prima azione oppure lasciare che apra il personaggio.
 
-> *Nota hardware:* configurazione pensata per PC Windows con GPU NVIDIA dedicata per l'AI Attore (es. **16 GB VRAM** CUDA) e **RAM/CPU** di sistema per l'AI Regista (disattivabile). In assenza di modelli scaricati è comunque disponibile la **Prova simulata** per esplorare subito tutte le funzioni.
+> *Nota hardware:* configurazione pensata per PC Windows con GPU NVIDIA dedicata per l'Attore (es. **16 GB VRAM** CUDA) e **RAM/CPU** di sistema per il Regista, che serve sempre. Senza modelli scaricati c'è la **Prova senza AI** (risposte finte) per conoscere il programma.
+
+---
+
+## Anteprima
+
+<img src="promo/2.4/penna.png" width="100%" alt="La scena sul PC con i tre modi della penna: Parlo, Agisco, Penso">
+<img src="promo/2.4/libreria.png" width="100%" alt="La libreria delle storie su PC e telefono">
+<img src="promo/2.4/sicuro.png" width="100%" alt="Le Quinte: telefono, lettura e copie di sicurezza">
 
 ---
 
 ## Funzionalità principali della v2.4.0
 
 ### Motore Doppia AI & Gestore Modelli integrato
-- **Separazione VRAM / RAM:** `AI Attore` su GPU NVIDIA CUDA (`127.0.0.1:8771`) per risposte narrative fluide in streaming; `AI Regista` opzionale su CPU/RAM (`127.0.0.1:8772`) che aggiorna in background riassunto e appunti di regia.
+- **Separazione VRAM / RAM:** l'**Attore** su GPU NVIDIA CUDA (`127.0.0.1:8771`) scrive le risposte in diretta; il **Regista** su CPU/RAM (`127.0.0.1:8772`) tiene riassunto e appunti di scena e controlla la coerenza.
 - **Installazione guidata del motore (`llama-server`):** scarica automaticamente la build CUDA/CPU ufficiale da `llama.cpp` dentro `runtime/` e consente la **disinstallazione completa con 1 clic** senza lasciare tracce.
 - **Gestore Modelli `.gguf`:** catalogo con 6 modelli (Cydonia 24B v4.3, Gemma 4 12B Heretic e Gemma 4 26B-A4B Heretic MoE come AI Attore, Qwen 3.5 9B e 4B come AI Regista, Qwen 3 VL 8B per le immagini), importazione diretta di file `.gguf` già presenti sul tuo PC, **stima dei download in ore e minuti** ed **eliminazione modelli con 1 clic**.
 
 ### Salotto Letterario & Regia Narrativa
-- **Scelta esplicita della prima mossa:** ogni nuova storia nasce pulita senza messaggi automatici; puoi scrivere subito il tuo turno oppure premere **Cedi la prima mossa all'AI**.
+- **Chi comincia lo scegli tu:** ogni nuova storia nasce senza messaggi automatici; scrivi la prima azione oppure lascia che apra il personaggio.
 - **Anti-impersonazione utente rafforzata:** regole esplicite all'inizio e alla fine del contesto, esclusione della scheda attiva dell'utente al turno di apertura e *stop token* automatici sui nomi dei profili utente per impedire all'AI di parlare o agire al tuo posto.
-- **Stili, Esplicito e Controllo Totale:** 8 stili letterari (Classico, Gotico, Noir, Fantasy Epico, Intimista, Contemporaneo, Erotico + stile personalizzato), interruttore rapido **Esplicito ON/OFF**, chat multi-personaggio, varianti con rigenerazione, modifica dei messaggi, riavvolgimento (*rewind*), **Memoria Lunga** bloccabile dall'utente e **Lorebook** dinamico a parole chiave.
+- **Stili, Esplicito e Controllo Totale:** 8 stili letterari (Classico, Gotico, Noir, Fantasy Epico, Intimista, Contemporaneo, Erotico + stile personalizzato), interruttore **Esplicito**, scene con più personaggi, varianti con riscrittura, modifica dei messaggi, **Torna qui** con Annulla, ricordi bloccabili e **Lorebook** a parole chiave.
 
 ### Archivio SQLite, Importa / Esporta e Migrazione V1
 - **Database locale statico (`rusqlite`):** se provieni dalla precedente V1 (`project_master.db` o vecchio `ai_chara_play.db`), il programma migra automaticamente i tuoi dati creando prima una copia di sicurezza in `data/backups/`.
-- **Pulsante unificato `Importa / Esporta`:**
-  - **Esporta** la storia attiva in **JSON completo (`.json`)** (conserva stile, memoria lunga, Lorebook e tutte le varianti), **Markdown (`.md`)**, **Testo semplice (`.txt`)** o **HTML stampabile (`.html`)** dentro `data/exports/`.
-  - **Importa** chat salvate in `.json`, `.jsonl` (SillyTavern), `.md`, `.txt` o `.html` (scegliendole dal PC o con un clic da `data/exports/`) con anteprima turni, scelta titolo e mappatura parlanti Utente/AI.
+- **Importa ed esporta** (dalla Libreria):
+  - **Esporta** una storia in **JSON completo (`.json`)** (conserva stile, ricordi, Lorebook e tutte le varianti), **Markdown (`.md`)**, **testo semplice (`.txt`)** o **HTML stampabile (`.html`)** dentro `data/exports/`.
+  - **Importa una chat** salvata in `.json`, `.jsonl` (SillyTavern), `.md`, `.txt` o `.html`: diventa una storia nuova, quelle che hai già non cambiano.
 
 ### Collegamento Smartphone Android (Wi-Fi Locale QR + PIN)
-- **Spento di default e solo rete privata:** attiva l'interruttore dalla finestra **Smartphone** in alto solo quando vuoi collegare il telefono (solo Android 15+); il traffico resta confinato sulla tua rete Wi-Fi privata.
-- **QR Code + PIN separati e Porta Automatica / Manuale:** inquadra il QR dal telefono (che contiene solo l'indirizzo locale), inserisci il PIN a 6 cifre mostrato sul PC e scegli con un clic tra **Porta Automatica** e **Porta Manuale**.
-- **Controllo e sincronizzazione live:** vedi in tempo reale i messaggi su PC e smartphone, avvia i motori AI sul PC quando sono spenti, cambia Modalità Esplicita/Stile/Lorebook dal cassetto mobile e scollega qualsiasi dispositivo con un clic.
+- **Spento di default e solo rete di casa:** accendilo da **Quinte → Telefono** quando vuoi collegare il telefono (solo Android 15+). Tutto il traffico è cifrato (TLS 1.3).
+- **QR Code + PIN separati:** inquadra il QR dal telefono e inserisci il PIN mostrato sul PC; la porta è automatica o si sceglie a mano nelle impostazioni di rete.
+- **Stessa storia su PC e telefono:** vedi i messaggi in tempo reale, accendi i motori del PC dal telefono e scollega un dispositivo quando vuoi.
 
 ### Aggiornamenti integrati (Offline `.zip` & Online GitHub)
-- Dalla finestra **Aggiornamenti** nella barra superiore puoi:
+- Da **Quinte → Programma** puoi:
   - **Controllare e scaricare nuove release da GitHub** (con interruttore opzionale per le build pre-release `alpha` / `rc`), verifica obbligatoria del checksum **SHA-256** e monitoraggio tempo rimanente in ore e minuti.
   - Su **Companion Android** gli aggiornamenti diretti da GitHub sono integrati e separati dal canale Wi-Fi locale delle chat.
   - **Aggiornare offline da pacchetto `.zip` locale** vedendo in anticipo versione e file coinvolti.
@@ -66,8 +78,8 @@ Applicazione desktop **100% portatile e gratuita per Windows** (zero installazio
 AI-Chara-Play/
 ├── desktop/
 │   ├── src-tauri/        Backend nativo Rust + Tauri v2 (SQLite, Doppia AI, Updater, Import/Export)
-│   └── ui/               Interfaccia offline "Salotto Letterario" (WebView2, zero CDN)
-├── android/              Predisposizione app companion Android (Fase 5 — Kotlin + Jetpack Compose)
+│   └── ui/               Interfaccia offline (WebView2, zero CDN)
+├── android/              App companion Android (Kotlin + Jetpack Compose)
 ├── docs/                 Contratto API condiviso v2 (`CONTRATTO_API_V2.md`)
 ├── CHANGELOG.md          Cronologia delle versioni
 └── README.md             Questa guida
