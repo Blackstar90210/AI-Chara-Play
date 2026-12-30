@@ -15,7 +15,7 @@
 
 **Le tue storie interattive, con l'AI sul tuo computer.** AI Chara-Play è un programma gratuito per Windows, portatile, per il roleplay narrativo in italiano: un'AI **Attore** dà voce ai personaggi e un'AI **Regista** tiene il filo della storia. C'è anche l'app per Android, per continuare dal telefono sulla rete di casa.
 
-> **Serve un PC adatto, e le AI si scaricano a parte.** Il programma è pensato per una scheda video NVIDIA (per esempio con 16 GB); i modelli occupano diversi GB. L'interfaccia e le storie sono in italiano.
+> **Serve un PC adatto, e le AI si scaricano a parte.** Serve una scheda video NVIDIA con almeno 8 GB di memoria, e ci sono modelli per 8, 12 e 16 GB; i modelli occupano diversi GB su disco. L'interfaccia e le storie sono in italiano.
 
 **Vai a:** [Scarica](#it-scarica) · [Anteprima](#it-anteprima) · [Cosa fa](#it-funzioni) · [Cosa manca](#it-manca) · [Privacy](#it-privacy) · [Pareri](#it-pareri) · [Per chi programma](#it-codice) · [Sostieni](#it-sostieni)
 
@@ -125,6 +125,19 @@ Tocca un'immagine per ingrandirla. Le schermate vengono dall'interfaccia del pro
 - C'è un catalogo di modelli per l'Attore, il Regista e le immagini, e puoi aggiungere i file `.gguf` che hai già.
 - Se uno scaricamento si interrompe, riprende da dove era arrivato.
 - I modelli sono di terzi, ognuno con la sua licenza.
+- Nel programma ogni modello mostra il suo requisito e il collegamento alla pagina di download su Hugging Face.
+
+| A che cosa serve | Modello | Requisito |
+|---|---|---|
+| Attore | Gemma 4 E4B Heretic | scheda video NVIDIA da 8 GB |
+| Attore | Gemma 4 12B Heretic | scheda video NVIDIA da 12 GB |
+| Attore | Gemma 4 26B-A4B Heretic | scheda video NVIDIA da 16 GB |
+| Attore | Cydonia 24B v4.3 | scheda video NVIDIA da 16 GB |
+| Regista | Qwen 3.5 4B Abliterated | circa 3,5 GB di memoria del PC liberi |
+| Regista | Qwen 3.5 9B Abliterated | circa 7 GB di memoria del PC liberi |
+| Immagini | Qwen 3 VL 8B Abliterated | scheda video NVIDIA da 8 GB |
+
+I requisiti sono indicativi.
 
 </details>
 
@@ -232,7 +245,7 @@ AI Chara-Play è gratuita. Se ti piace, puoi offrirmi un caffè. La donazione è
 
 **Your interactive stories, with the AI on your own computer.** AI Chara-Play is a free, portable Windows program for narrative roleplay in Italian: an **Actor** AI voices the characters and a **Director** AI keeps the thread of the story. There is also an Android app, to carry on from your phone on your home network.
 
-> **You need a suitable PC, and the AI models are downloaded separately.** The program is designed for an NVIDIA graphics card (for example with 16 GB); the models take several GB. **The interface and the stories are in Italian only**: button names below are given as you see them, with a translation.
+> **You need a suitable PC, and the AI models are downloaded separately.** You need an NVIDIA graphics card with at least 8 GB of memory, and there are models for 8, 12 and 16 GB; the models take several GB of disk space. **The interface and the stories are in Italian only**: button names below are given as you see them, with a translation.
 
 **Jump to:** [Download](#en-download) · [Preview](#en-preview) · [Features](#en-features) · [What's missing](#en-missing) · [Privacy](#en-privacy) · [Feedback](#en-feedback) · [For developers](#en-code) · [Support](#en-support)
 
@@ -342,6 +355,19 @@ Tap an image to enlarge it. The screens come from the program's interface, with 
 - There is a catalogue of models for the Actor, the Director and images, and you can add `.gguf` files you already have.
 - An interrupted download resumes where it stopped.
 - The models are made by third parties, each with its own license.
+- In the program each model shows its requirement and a link to its download page on Hugging Face.
+
+| Role | Model | Requirement |
+|---|---|---|
+| Actor | Gemma 4 E4B Heretic | NVIDIA graphics card, 8 GB |
+| Actor | Gemma 4 12B Heretic | NVIDIA graphics card, 12 GB |
+| Actor | Gemma 4 26B-A4B Heretic | NVIDIA graphics card, 16 GB |
+| Actor | Cydonia 24B v4.3 | NVIDIA graphics card, 16 GB |
+| Director | Qwen 3.5 4B Abliterated | about 3.5 GB of free PC memory |
+| Director | Qwen 3.5 9B Abliterated | about 7 GB of free PC memory |
+| Images | Qwen 3 VL 8B Abliterated | NVIDIA graphics card, 8 GB |
+
+Requirements are indicative.
 
 </details>
 
