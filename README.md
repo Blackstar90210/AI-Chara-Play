@@ -1,117 +1,435 @@
-# AI Chara-Play v2.4.0 — Edizione Nativa Portatile
+# AI Chara-Play
 
-**Italiano** · [English](README.en.md)
+**[🇮🇹 Italiano](#italiano)** · **[🇬🇧 English](#english)** · [Download](../../releases) · [Issues](../../issues)
 
-<img src="promo/2.4/copertina.png" width="100%" alt="AI Chara-Play: la libreria sul PC e una scena sul telefono">
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/copertina-scuro.png">
+    <img src="promo/2.4/copertina-chiaro.png" width="100%" alt="AI Chara-Play: la libreria sul PC e una scena sul telefono">
+  </picture>
+</p>
 
-Applicazione desktop **100% portatile e gratuita per Windows** (zero installazione, zero file `.bat`, zero Python) per roleplay narrativo in italiano con **Doppia AI locale** (**Attore in VRAM GPU** + **Regista in RAM/CPU** via `llama.cpp`), database locale privato, interfaccia letteraria curata (**Salotto Letterario**) e **App Companion Android 15+ (`.apk`)** sulla sola rete Wi-Fi di casa.
+<a name="italiano"></a>
 
-> **Release Stabile Ufficiale (`v2.4.0`):**
-> - **Desktop Windows (`AI-Chara-Play.exe`):** nuova interfaccia in tre luoghi (**Libreria**, **Scena**, **Quinte**), penna con **Parlo**, **Agisco** e **Penso**, **copie automatiche delle storie**, **«Torna qui»** con Annulla, Doppia AI locale, Lorebook e **Scudo Lingua Italiana**.
-> - **Companion Android (`android/`):** `.apk` nativo per Android 15+ con la stessa interfaccia, collegamento **cifrato** con il PC sulla sola rete Wi-Fi di casa e aggiornamento da GitHub Releases con verifica `SHA-256`.
->
-> **Chi arriva dalla `v2.3.0`:** aggiorna insieme PC e telefono, poi ricollega il telefono una volta sola. Dettagli in `CHANGELOG.md`.
+# 🇮🇹 Italiano
 
----
+**Le tue storie interattive, con l'AI sul tuo computer.** AI Chara-Play è un programma gratuito per Windows, portatile, per il roleplay narrativo in italiano: un'AI **Attore** dà voce ai personaggi e un'AI **Regista** tiene il filo della storia. C'è anche l'app per Android, per continuare dal telefono sulla rete di casa.
 
-## Perché AI Chara-Play v2.4.0
+> **Serve un PC adatto, e le AI si scaricano a parte.** Il programma è pensato per una scheda video NVIDIA (per esempio con 16 GB); i modelli occupano diversi GB. L'interfaccia e le storie sono in italiano.
 
-- **Vero eseguibile portatile:** estrai la cartella dello `.zip` dove preferisci e fai doppio clic su `AI-Chara-Play.exe`. Tutti i tuoi dati restano dentro la stessa cartella (`data/`, `models/`, `runtime/`).
-- **Privacy totale, zero cloud, zero telemetria:** storie, personaggi, memorie e impostazioni non lasciano mai il tuo PC.
-- **Finestra Windows 100% nativa:** realizzata in **Rust + Tauri v2** (WebView2 integrato), senza aprire browser esterni.
+**Vai a:** [Scarica](#it-scarica) · [Anteprima](#it-anteprima) · [Cosa fa](#it-funzioni) · [Cosa manca](#it-manca) · [Privacy](#it-privacy) · [Pareri](#it-pareri) · [Per chi programma](#it-codice) · [Sostieni](#it-sostieni)
 
----
+<a name="it-scarica"></a>
 
-## Avvio rapido su Windows (3 passi)
+## Scarica
 
-1. Scarica l'ultimo pacchetto portatile dalla pagina **Releases** (`AI-Chara-Play-v2.4.0-win64-portable.zip`) e verifica, se vuoi, l'impronta nel file `.sha256`.
-2. Estrai tutto in una cartella a tua scelta (es. `D:\AI-Chara-Play\`), assicurandoti di lasciare `WebView2Loader.dll` accanto a `AI-Chara-Play.exe`.
-3. Avvia **`AI-Chara-Play.exe`**, vai in **Quinte**, premi **Scarica il motore** e scarica (o importa) un modello `.gguf` per l'Attore e uno per il Regista. Poi crea una storia: puoi scrivere tu la prima azione oppure lasciare che apra il personaggio.
+**Sul PC (Windows)**
 
-> *Nota hardware:* configurazione pensata per PC Windows con GPU NVIDIA dedicata per l'Attore (es. **16 GB VRAM** CUDA) e **RAM/CPU** di sistema per il Regista, che serve sempre. Senza modelli scaricati c'è la **Prova senza AI** (risposte finte) per conoscere il programma.
+1. Apri le [release](../../releases) e scarica `AI-Chara-Play-v…-win64-portable.zip` della versione più recente.
+2. Estrailo in una cartella a tua scelta e avvia `AI-Chara-Play.exe`, lasciandogli accanto `WebView2Loader.dll`. Non c'è niente da installare.
+3. Vai in **Quinte**, premi **Scarica il motore** e scarica (o importa) un modello `.gguf` per l'Attore e uno per il Regista.
 
----
+**Sul telefono (facoltativo)**
+
+4. Con **Android 15 o più recente**, scarica dalle [release](../../releases) il file `AI-Chara-Play-Companion-v….apk` e installalo.
+5. Sul PC apri **Quinte → Telefono** e accendi il collegamento; sul telefono tocca **Inquadra il codice** e scrivi il PIN.
+
+Prima di installarlo, tieni presente che:
+
+- può avere errori;
+- Windows e Android possono avvisare che non conoscono il programma;
+- senza modelli c'è la **Prova senza AI** (risposte finte), per guardarsi intorno.
+
+<a name="it-anteprima"></a>
 
 ## Anteprima
 
-<img src="promo/2.4/penna.png" width="100%" alt="La scena sul PC con i tre modi della penna: Parlo, Agisco, Penso">
-<img src="promo/2.4/libreria.png" width="100%" alt="La libreria delle storie su PC e telefono">
-<img src="promo/2.4/sicuro.png" width="100%" alt="Le Quinte: telefono, lettura e copie di sicurezza">
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/libreria-scuro.png">
+    <img src="promo/2.4/libreria-chiaro.png" width="32%" alt="La libreria delle storie su PC e telefono">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/penna-scuro.png">
+    <img src="promo/2.4/penna-chiaro.png" width="32%" alt="La penna con Parlo e Penso">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/personaggi-scuro.png">
+    <img src="promo/2.4/personaggi-chiaro.png" width="32%" alt="La scheda di un personaggio sul PC">
+  </picture>
+</p>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/taccuino-scuro.png">
+    <img src="promo/2.4/taccuino-chiaro.png" width="32%" alt="Il taccuino: chi è in scena e i ricordi">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/tono-scuro.png">
+    <img src="promo/2.4/tono-chiaro.png" width="32%" alt="Le atmosfere e una scena intimista">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/torna-scuro.png">
+    <img src="promo/2.4/torna-chiaro.png" width="32%" alt="Le versioni di una risposta e il menu con Torna qui">
+  </picture>
+</p>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/motori-scuro.png">
+    <img src="promo/2.4/motori-chiaro.png" width="32%" alt="Attore, Regista, motore e modelli nelle Quinte">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/telefono-scuro.png">
+    <img src="promo/2.4/telefono-chiaro.png" width="32%" alt="Il codice QR e il PIN sul PC e l'app che li aspetta">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/sicuro-scuro.png">
+    <img src="promo/2.4/sicuro-chiaro.png" width="32%" alt="Le copie di sicurezza e la pagina Il tuo PC sul telefono">
+  </picture>
+</p>
 
----
+Tocca un'immagine per ingrandirla. Le schermate vengono dall'interfaccia del programma, con storie, nomi e codici di esempio.
 
-## Funzionalità principali della v2.4.0
+<a name="it-funzioni"></a>
 
-### Motore Doppia AI & Gestore Modelli integrato
-- **Separazione VRAM / RAM:** l'**Attore** su GPU NVIDIA CUDA (`127.0.0.1:8771`) scrive le risposte in diretta; il **Regista** su CPU/RAM (`127.0.0.1:8772`) tiene riassunto e appunti di scena e controlla la coerenza.
-- **Installazione guidata del motore (`llama-server`):** scarica automaticamente la build CUDA/CPU ufficiale da `llama.cpp` dentro `runtime/` e consente la **disinstallazione completa con 1 clic** senza lasciare tracce.
-- **Gestore Modelli `.gguf`:** catalogo con 6 modelli (Cydonia 24B v4.3, Gemma 4 12B Heretic e Gemma 4 26B-A4B Heretic MoE come AI Attore, Qwen 3.5 9B e 4B come AI Regista, Qwen 3 VL 8B per le immagini), importazione diretta di file `.gguf` già presenti sul tuo PC, **stima dei download in ore e minuti** ed **eliminazione modelli con 1 clic**.
+## Cosa fa
 
-### Salotto Letterario & Regia Narrativa
-- **Chi comincia lo scegli tu:** ogni nuova storia nasce senza messaggi automatici; scrivi la prima azione oppure lascia che apra il personaggio.
-- **Anti-impersonazione utente rafforzata:** regole esplicite all'inizio e alla fine del contesto, esclusione della scheda attiva dell'utente al turno di apertura e *stop token* automatici sui nomi dei profili utente per impedire all'AI di parlare o agire al tuo posto.
-- **Stili, Esplicito e Controllo Totale:** 8 stili letterari (Classico, Gotico, Noir, Fantasy Epico, Intimista, Contemporaneo, Erotico + stile personalizzato), interruttore **Esplicito**, scene con più personaggi, varianti con riscrittura, modifica dei messaggi, **Torna qui** con Annulla, ricordi bloccabili e **Lorebook** a parole chiave.
+**Le particolarità**
 
-### Archivio SQLite, Importa / Esporta e Migrazione V1
-- **Database locale statico (`rusqlite`):** se provieni dalla precedente V1 (`project_master.db` o vecchio `ai_chara_play.db`), il programma migra automaticamente i tuoi dati creando prima una copia di sicurezza in `data/backups/`.
-- **Importa ed esporta** (dalla Libreria):
-  - **Esporta** una storia in **JSON completo (`.json`)** (conserva stile, ricordi, Lorebook e tutte le varianti), **Markdown (`.md`)**, **testo semplice (`.txt`)** o **HTML stampabile (`.html`)** dentro `data/exports/`.
-  - **Importa una chat** salvata in `.json`, `.jsonl` (SillyTavern), `.md`, `.txt` o `.html`: diventa una storia nuova, quelle che hai già non cambiano.
+- **Due AI, tutto in casa**: l'Attore lavora sulla scheda video, il Regista sulla memoria del PC.
+- **Parlo, Agisco, Penso**: scegli il modo e scrivi, i simboli li mette il programma. Quello che pensi non arriva all'AI.
+- **Chi comincia lo scegli tu**: scrivi la prima azione o lascia che apra il personaggio.
+- **Il tuo personaggio resta tuo**: regole e blocchi automatici per evitare che l'AI parli o agisca al posto tuo.
+- **Scudo lingua italiana**: per evitare che la storia scivoli in inglese.
+- **Torna qui**: riparti da un punto della storia, con «Annulla».
+- **Storie al sicuro**: copie automatiche e ripristino.
+- **Dal telefono**: la stessa storia sulla rete di casa, con il collegamento cifrato.
 
-### Collegamento Smartphone Android (Wi-Fi Locale QR + PIN)
-- **Spento di default e solo rete di casa:** accendilo da **Quinte → Telefono** quando vuoi collegare il telefono (solo Android 15+). Tutto il traffico è cifrato (TLS 1.3).
-- **QR Code + PIN separati:** inquadra il QR dal telefono e inserisci il PIN mostrato sul PC; la porta è automatica o si sceglie a mano nelle impostazioni di rete.
-- **Stessa storia su PC e telefono:** vedi i messaggi in tempo reale, accendi i motori del PC dal telefono e scollega un dispositivo quando vuoi.
+<details>
+<summary><b>Tutti i giorni: libreria, scena, taccuino, toni…</b></summary>
 
-### Aggiornamenti integrati (Offline `.zip` & Online GitHub)
-- Da **Quinte → Programma** puoi:
-  - **Controllare e scaricare nuove release da GitHub** (con interruttore opzionale per le build pre-release `alpha` / `rc`), verifica obbligatoria del checksum **SHA-256** e monitoraggio tempo rimanente in ore e minuti.
-  - Su **Companion Android** gli aggiornamenti diretti da GitHub sono integrati e separati dal canale Wi-Fi locale delle chat.
-  - **Aggiornare offline da pacchetto `.zip` locale** vedendo in anticipo versione e file coinvolti.
-  - Durante ogni aggiornamento le cartelle **`data/`**, **`models/`** e **`runtime/`** vengono sempre protette e mai sovrascritte, con backup preventivo e ripristino automatico in caso di errore.
+- **Libreria**: storie, personaggi, luoghi e le identità che puoi interpretare.
+- **Personaggi**: carattere, aspetto, modo di parlare, limiti e frase d'apertura. Con un modello per le immagini, l'aspetto si ricava da una foto.
+- **Scena**: più personaggi insieme, scegli chi risponde, risposte che arrivano mentre vengono scritte.
+- **Versioni**: riscrivi una risposta, scorri le varianti, modifica il testo.
+- **Taccuino**: chi è in scena, riassunto della storia, ricordi che puoi bloccare e Lorebook a parole chiave.
+- **Tono**: Classico, Gotico, Noir, Fantasy epico, Intimista, Contemporaneo, Erotico o il tuo stile; voce narrante, lunghezza e fantasia; interruttore **Esplicito**.
+- **Colpi di scena**: quando vuoi, o proposti dal Regista.
+- **Importa ed esporta**: JSON, Markdown, testo o HTML; importa anche le chat di SillyTavern (`.jsonl`).
 
----
+</details>
 
-## Struttura portatile e Repository
+<details>
+<summary><b>Motore e modelli</b></summary>
 
-```text
-AI-Chara-Play/
-├── desktop/
-│   ├── src-tauri/        Backend nativo Rust + Tauri v2 (SQLite, Doppia AI, Updater, Import/Export)
-│   └── ui/               Interfaccia offline (WebView2, zero CDN)
-├── android/              App companion Android (Kotlin + Jetpack Compose)
-├── docs/                 Contratto API condiviso v2 (`CONTRATTO_API_V2.md`)
-├── CHANGELOG.md          Cronologia delle versioni
-└── README.md             Questa guida
-```
+- Il motore `llama-server` di llama.cpp si scarica e si toglie dal programma.
+- C'è un catalogo di modelli per l'Attore, il Regista e le immagini, e puoi aggiungere i file `.gguf` che hai già.
+- Se uno scaricamento si interrompe, riprende da dove era arrivato.
+- I modelli sono di terzi, ognuno con la sua licenza.
 
-Quando avvii il pacchetto portatile su Windows, accanto a `AI-Chara-Play.exe` vengono create e gestite solo queste cartelle locali (escluse da Git per proteggere i tuoi dati privati):
-- `data/` — database SQLite `ai_chara_play.db`, backup automatici, cache WebView2 ed esportazioni chat.
-- `models/` — i tuoi file `.gguf` scaricati o importati.
-- `runtime/` — binari locali `llama-server` gestiti dal programma.
+</details>
 
----
+<details>
+<summary><b>Telefono e aggiornamenti</b></summary>
 
-## Compilazione da sorgente (Sviluppatori Windows)
+- Il collegamento è spento finché non lo accendi: QR, PIN e porta automatica o scelta da te.
+- Dal telefono continui le storie, ne cominci di nuove, usi il taccuino e svegli i motori del PC.
+- Aggiornamenti da GitHub, quando li chiedi, con verifica `SHA-256`; sul PC anche da un file `.zip`.
+- Durante un aggiornamento le cartelle `data/`, `models/` e `runtime/` non vengono sovrascritte.
 
-Requisiti: **Rust** (`stable-x86_64-pc-windows-gnu` con toolchain MinGW UCRT oppure MSVC) e **Node.js** per eventuali verifiche sintassi JS.
+</details>
+
+<a name="it-manca"></a>
+
+## Cosa non c'è
+
+- Un'interfaccia in altre lingue: per ora c'è solo l'italiano.
+- Versioni per macOS, Linux e iPhone.
+- L'uso fuori casa: il telefono parla solo con il PC, sulla stessa rete.
+- Personaggi, luoghi e identità si creano sul PC, non dal telefono.
+
+<a name="it-privacy"></a>
+
+## Privacy
+
+Storie, personaggi e ricordi restano sul tuo PC. Niente account, niente cloud, niente telemetria.
+
+<details>
+<summary><b>Tutti i dettagli</b></summary>
+
+- I dati stanno nella cartella `data/`, accanto al programma. Il database **non è cifrato**: chi può usare il tuo PC può leggerlo.
+- Le AI girano sul tuo PC.
+- Il programma va su Internet per scaricare il motore (GitHub) e i modelli (Hugging Face) e per cercare aggiornamenti (GitHub), quando glielo chiedi.
+- Il collegamento con il telefono è cifrato e vale solo sulla rete di casa.
+- Sul telefono puoi chiedere l'impronta per rientrare (**Sipario automatico**) e impedire le schermate (**Niente schermate**). La fotocamera serve per inquadrare il codice.
+- I registri degli errori, in `data/logs`, non contengono il testo delle storie.
+
+</details>
+
+<a name="it-pareri"></a>
+
+## Pareri e segnalazioni
+
+Apri una segnalazione nella scheda [Issues](../../issues), in italiano o in inglese: versione, sistema, cosa hai fatto e cosa è successo. **La pagina è pubblica**: non scrivere password, PIN o contenuti delle tue storie, e controlla le schermate prima di allegarle.
+
+<a name="it-codice"></a>
+
+## Per chi programma
+
+Il programma per PC è scritto in Rust con Tauri v2, l'app Android in Kotlin con Jetpack Compose.
+
+<details>
+<summary><b>Struttura del codice</b></summary>
+
+- `desktop/src-tauri/`: la parte nativa (database SQLite, AI, aggiornamenti, importazione ed esportazione).
+- `desktop/ui/`: l'interfaccia, senza risorse esterne.
+- `android/`: l'app per il telefono.
+- `docs/`: il contratto tra PC e telefono.
+- `promo/`: le immagini di presentazione.
+- `CHANGELOG.md`: la cronologia delle versioni.
+
+</details>
+
+<details>
+<summary><b>Compilazione</b></summary>
+
+Servono Rust (`stable-x86_64-pc-windows-gnu` con MinGW UCRT, oppure MSVC) e, per Android, JDK 17 e l'Android SDK 36.
 
 ```powershell
-# Verifica suite test completa
-Push-Location desktop/src-tauri
+# PC: test ed eseguibile
+cd desktop/src-tauri
 rustup run stable-x86_64-pc-windows-gnu cargo test
-
-# Compila l'eseguibile portatile release (AI-Chara-Play.exe)
 rustup run stable-x86_64-pc-windows-gnu cargo build --release --bin AI-Chara-Play
-Pop-Location
+
+# Android: APK di prova
+cd ../../android
+./gradlew assembleDebug
 ```
 
-L'eseguibile compilato viene generato in `desktop/src-tauri/target/release/AI-Chara-Play.exe` insieme a `WebView2Loader.dll`.
+</details>
 
----
+<a name="it-sostieni"></a>
 
 ## Sostieni il progetto
 
 AI Chara-Play è gratuita. Se ti piace, puoi offrirmi un caffè. La donazione è facoltativa e non sblocca funzioni in più.
 
 <a href="https://paypal.me/LucaMaiolini"><img src="https://img.shields.io/badge/Dona_con-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Dona con PayPal" height="36"></a> <a href="https://ko-fi.com/blackstar90210"><img src="https://img.shields.io/badge/Sostienimi_su-Ko--fi-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Sostienimi su Ko-fi" height="36"></a>
+
+[↑ Torna all'inizio](#italiano) · [🇬🇧 Read in English](#english)
+
+---
+
+<a name="english"></a>
+
+# 🇬🇧 English
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/en/copertina-scuro.png">
+    <img src="promo/2.4/en/copertina-chiaro.png" width="100%" alt="AI Chara-Play: the library on the PC and a scene on the phone">
+  </picture>
+</p>
+
+**Your interactive stories, with the AI on your own computer.** AI Chara-Play is a free, portable Windows program for narrative roleplay in Italian: an **Actor** AI voices the characters and a **Director** AI keeps the thread of the story. There is also an Android app, to carry on from your phone on your home network.
+
+> **You need a suitable PC, and the AI models are downloaded separately.** The program is designed for an NVIDIA graphics card (for example with 16 GB); the models take several GB. **The interface and the stories are in Italian only**: button names below are given as you see them, with a translation.
+
+**Jump to:** [Download](#en-download) · [Preview](#en-preview) · [Features](#en-features) · [What's missing](#en-missing) · [Privacy](#en-privacy) · [Feedback](#en-feedback) · [For developers](#en-code) · [Support](#en-support)
+
+<a name="en-download"></a>
+
+## Get it
+
+**On the PC (Windows)**
+
+1. Open the [releases](../../releases) and download `AI-Chara-Play-v…-win64-portable.zip` from the latest version.
+2. Extract it wherever you like and run `AI-Chara-Play.exe`, keeping `WebView2Loader.dll` next to it. There is nothing to install.
+3. Go to **Quinte** (Backstage), press **Scarica il motore** (download the engine) and download or import one `.gguf` model for the Actor and one for the Director.
+
+**On the phone (optional)**
+
+4. On **Android 15 or later**, download `AI-Chara-Play-Companion-v….apk` from the [releases](../../releases) and install it.
+5. On the PC open **Quinte → Telefono** (Phone) and turn the link on; on the phone tap **Inquadra il codice** (scan the code) and type the PIN.
+
+Before you install it, keep in mind that:
+
+- it may have bugs;
+- Windows and Android may warn you that they don't recognize the program;
+- without any model you can use **Prova senza AI** (try without AI, with placeholder replies) to look around.
+
+<a name="en-preview"></a>
+
+## Preview
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/en/libreria-scuro.png">
+    <img src="promo/2.4/en/libreria-chiaro.png" width="32%" alt="The story library on PC and phone">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/en/penna-scuro.png">
+    <img src="promo/2.4/en/penna-chiaro.png" width="32%" alt="Writing with the speak and think modes">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/en/personaggi-scuro.png">
+    <img src="promo/2.4/en/personaggi-chiaro.png" width="32%" alt="A character sheet on the PC">
+  </picture>
+</p>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/en/taccuino-scuro.png">
+    <img src="promo/2.4/en/taccuino-chiaro.png" width="32%" alt="The notebook: who is on stage and the memories">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/en/tono-scuro.png">
+    <img src="promo/2.4/en/tono-chiaro.png" width="32%" alt="The moods and an intimate scene">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/en/torna-scuro.png">
+    <img src="promo/2.4/en/torna-chiaro.png" width="32%" alt="Reply versions and the menu with return here">
+  </picture>
+</p>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/en/motori-scuro.png">
+    <img src="promo/2.4/en/motori-chiaro.png" width="32%" alt="Actor, Director, engine and models on the PC">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/en/telefono-scuro.png">
+    <img src="promo/2.4/en/telefono-chiaro.png" width="32%" alt="The QR code and PIN on the PC, and the phone app waiting for them">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="promo/2.4/en/sicuro-scuro.png">
+    <img src="promo/2.4/en/sicuro-chiaro.png" width="32%" alt="Backups on the PC and the PC page on the phone">
+  </picture>
+</p>
+
+Tap an image to enlarge it. The screens come from the program's interface, with made-up stories, names and codes.
+
+<a name="en-features"></a>
+
+## Features
+
+**What makes it different**
+
+- **Two AIs, all at home**: the Actor runs on the graphics card, the Director in the PC's memory.
+- **Parlo, Agisco, Penso** (speak, act, think): pick a mode and write, the program adds the punctuation. What you think never reaches the AI.
+- **You choose who starts**: write the first action or let the character open.
+- **Your character stays yours**: rules and automatic stops to keep the AI from speaking or acting for you.
+- **Italian language guard**: to keep the story from slipping into English.
+- **Torna qui** (return here): start again from a point in the story, with undo.
+- **Stories kept safe**: automatic backups and restore.
+- **From your phone**: the same story on your home network, over an encrypted link.
+
+<details>
+<summary><b>Every day: library, scene, notebook, moods…</b></summary>
+
+- **Library**: stories, characters, places and the identities you can play.
+- **Characters**: personality, looks, way of speaking, limits and opening line. With an image model, looks can be drawn from a picture.
+- **Scene**: several characters at once, choose who answers, replies appear as they are written.
+- **Versions**: rewrite a reply, flip between variants, edit the text.
+- **Notebook**: who is on stage, a story summary, memories you can lock and a keyword Lorebook.
+- **Mood**: Classic, Gothic, Noir, Epic fantasy, Intimate, Contemporary, Erotic or your own style; narrator voice, length and creativity; an **Esplicito** (explicit) switch.
+- **Plot twists**: whenever you like, or suggested by the Director.
+- **Import and export**: JSON, Markdown, text or HTML; SillyTavern chats (`.jsonl`) can be imported too.
+
+</details>
+
+<details>
+<summary><b>Engine and models</b></summary>
+
+- The `llama-server` engine from llama.cpp is downloaded and removed from inside the program.
+- There is a catalogue of models for the Actor, the Director and images, and you can add `.gguf` files you already have.
+- An interrupted download resumes where it stopped.
+- The models are made by third parties, each with its own license.
+
+</details>
+
+<details>
+<summary><b>Phone and updates</b></summary>
+
+- The link is off until you turn it on: QR code, PIN, and an automatic or chosen port.
+- From the phone you continue stories, start new ones, use the notebook and wake the PC's engines.
+- Updates from GitHub, when you ask, with `SHA-256` verification; on the PC also from a `.zip` file.
+- An update never overwrites the `data/`, `models/` and `runtime/` folders.
+
+</details>
+
+<a name="en-missing"></a>
+
+## What's missing
+
+- An interface in other languages: for now it is Italian only.
+- Versions for macOS, Linux and iPhone.
+- Use away from home: the phone only talks to the PC, on the same network.
+- Characters, places and identities are created on the PC, not on the phone.
+
+<a name="en-privacy"></a>
+
+## Your privacy
+
+Stories, characters and memories stay on your PC. No account, no cloud, no telemetry.
+
+<details>
+<summary><b>All the details</b></summary>
+
+- Your data is in the `data/` folder, next to the program. The database is **not encrypted**: anyone who can use your PC can read it.
+- The AIs run on your PC.
+- The program goes online to download the engine (GitHub) and the models (Hugging Face), and to check for updates (GitHub), when you ask it to.
+- The link with the phone is encrypted and works on your home network only.
+- On the phone you can require your fingerprint to get back in (**Sipario automatico**) and block screenshots (**Niente schermate**). The camera is used to scan the code.
+- Error logs, in `data/logs`, never contain the text of your stories.
+
+</details>
+
+<a name="en-feedback"></a>
+
+## Feedback
+
+Open an [issue](../../issues), in English or Italian: version, system, what you did and what happened. **The page is public**: don't post passwords, PINs or anything from your stories, and check your screenshots before attaching them.
+
+<a name="en-code"></a>
+
+## For developers
+
+The PC program is written in Rust with Tauri v2, the Android app in Kotlin with Jetpack Compose.
+
+<details>
+<summary><b>Code structure</b></summary>
+
+- `desktop/src-tauri/`: the native part (SQLite database, AI, updates, import and export).
+- `desktop/ui/`: the interface, with no external resources.
+- `android/`: the phone app.
+- `docs/`: the contract between PC and phone (Italian).
+- `promo/`: promotional images.
+- `CHANGELOG.md`: version history (Italian).
+
+</details>
+
+<details>
+<summary><b>Building</b></summary>
+
+You need Rust (`stable-x86_64-pc-windows-gnu` with MinGW UCRT, or MSVC) and, for Android, JDK 17 and Android SDK 36.
+
+```powershell
+# PC: tests and executable
+cd desktop/src-tauri
+rustup run stable-x86_64-pc-windows-gnu cargo test
+rustup run stable-x86_64-pc-windows-gnu cargo build --release --bin AI-Chara-Play
+
+# Android: debug APK
+cd ../../android
+./gradlew assembleDebug
+```
+
+</details>
+
+<a name="en-support"></a>
+
+## Support the project
+
+AI Chara-Play is free. If you like it, you can buy me a coffee. Donating is optional and doesn't unlock any extra features.
+
+<a href="https://paypal.me/LucaMaiolini"><img src="https://img.shields.io/badge/Donate_with-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate with PayPal" height="36"></a> <a href="https://ko-fi.com/blackstar90210"><img src="https://img.shields.io/badge/Support_me_on-Ko--fi-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Support me on Ko-fi" height="36"></a>
+
+[↑ Back to top](#english) · [🇮🇹 Leggi in italiano](#italiano)
