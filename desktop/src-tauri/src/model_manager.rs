@@ -35,19 +35,6 @@ pub struct CatalogModelSpec {
 
 pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 7] = [
     CatalogModelSpec {
-        id: "cydonia-24b-v43-iq4xs",
-        role: "actor",
-        name: "Cydonia 24B v4.3",
-        requirement: "Scheda video NVIDIA con 16 GB di memoria",
-        size_gb: 12.76,
-        mem_estimated_mb: 15100,
-        filename: "TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf",
-        download_url: "https://huggingface.co/bartowski/TheDrummer_Cydonia-24B-v4.3-GGUF/resolve/main/TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf",
-        mmproj_filename: None,
-        mmproj_download_url: None,
-        description: "Modello di TheDrummer derivato da Mistral Small 3.2 24B, usato per scrittura creativa e gioco di ruolo. Versione compressa IQ4_XS di bartowski.",
-    },
-    CatalogModelSpec {
         id: "gemma4-e4b-heretic-q5km",
         role: "actor",
         name: "Gemma 4 E4B Heretic",
@@ -87,17 +74,17 @@ pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 7] = [
         description: "Gemma 4 26B di Google, con i rifiuti rimossi da coder3101 (Heretic). Per ogni parola usa solo una parte della rete (circa 4 miliardi di parametri). Compressione i1-IQ4_XS di mradermacher.",
     },
     CatalogModelSpec {
-        id: "qwen35-9b-abliterated-regista-q4km",
-        role: "director",
-        name: "Qwen 3.5 9B Abliterated",
-        requirement: "Circa 7 GB di memoria del PC liberi (non usa la scheda video)",
-        size_gb: 5.63,
-        mem_estimated_mb: 6900,
-        filename: "Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf",
-        download_url: "https://huggingface.co/mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf",
+        id: "cydonia-24b-v43-iq4xs",
+        role: "actor",
+        name: "Cydonia 24B v4.3",
+        requirement: "Scheda video NVIDIA con 16 GB di memoria",
+        size_gb: 12.76,
+        mem_estimated_mb: 15100,
+        filename: "TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf",
+        download_url: "https://huggingface.co/bartowski/TheDrummer_Cydonia-24B-v4.3-GGUF/resolve/main/TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf",
         mmproj_filename: None,
         mmproj_download_url: None,
-        description: "Qwen 3.5 9B con i rifiuti rimossi da huihui-ai. Come Regista tiene memoria, Lorebook ed eventi. Compressione Q4_K_M di mradermacher.",
+        description: "Modello di TheDrummer derivato da Mistral Small 3.2 24B, usato per scrittura creativa e gioco di ruolo. Versione compressa IQ4_XS di bartowski.",
     },
     CatalogModelSpec {
         id: "qwen35-4b-abliterated-regista-q4km",
@@ -111,6 +98,19 @@ pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 7] = [
         mmproj_filename: None,
         mmproj_download_url: None,
         description: "La taglia più piccola di Qwen 3.5, sempre di huihui-ai: occupa meno memoria ed è più rapida del 9B, ma meno precisa. Compressione Q4_K_M di mradermacher.",
+    },
+    CatalogModelSpec {
+        id: "qwen35-9b-abliterated-regista-q4km",
+        role: "director",
+        name: "Qwen 3.5 9B Abliterated",
+        requirement: "Circa 7 GB di memoria del PC liberi (non usa la scheda video)",
+        size_gb: 5.63,
+        mem_estimated_mb: 6900,
+        filename: "Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf",
+        download_url: "https://huggingface.co/mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf",
+        mmproj_filename: None,
+        mmproj_download_url: None,
+        description: "Qwen 3.5 9B con i rifiuti rimossi da huihui-ai. Come Regista tiene memoria, Lorebook ed eventi. Compressione Q4_K_M di mradermacher.",
     },
     CatalogModelSpec {
         id: "qwen3-vl-8b-abliterated-vision-q4km",
@@ -1279,12 +1279,12 @@ mod tests {
         assert_eq!(
             ids,
             vec![
-                "cydonia-24b-v43-iq4xs",
                 "gemma4-e4b-heretic-q5km",
                 "gemma4-12b-heretic-q4km",
                 "gemma4-26b-a4b-heretic-i1-iq4xs",
-                "qwen35-9b-abliterated-regista-q4km",
+                "cydonia-24b-v43-iq4xs",
                 "qwen35-4b-abliterated-regista-q4km",
+                "qwen35-9b-abliterated-regista-q4km",
                 "qwen3-vl-8b-abliterated-vision-q4km",
             ]
         );

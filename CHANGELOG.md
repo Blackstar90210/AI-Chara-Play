@@ -2,6 +2,12 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.4.2] - 30.12.2026
+### Fix ufficiale (PC Windows + Companion Android 15+ `versionCode = 33`)
+
+- **Motore e modelli:** nuovo ordine. Per l'Attore: Gemma 4 E4B, 12B, 26B-A4B, poi Cydonia 24B. Per il Regista: prima Qwen 3.5 4B, poi 9B.
+- **Telefono:** nessuna novità, cambia solo il numero di versione.
+
 ## [2.4.1] - 30.12.2026
 ### Release stabile (PC Windows + Companion Android 15+ `versionCode = 32`)
 
