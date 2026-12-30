@@ -212,6 +212,7 @@ pub fn run() {
             commands::install_runtime,
             commands::uninstall_runtime,
             commands::list_models_catalog,
+            commands::open_model_page,
             commands::download_model,
             commands::cancel_model_download,
             commands::browse_gguf_file,

@@ -65,7 +65,7 @@ fn acceptance_model_catalog_scan_import_activate_and_safe_delete() {
     let db = Arc::new(db_raw);
     let mgr = ModelManager::new(ws.paths.models_dir.clone(), Arc::clone(&db));
 
-    assert_eq!(RECOMMENDED_CATALOG.len(), 6);
+    assert_eq!(RECOMMENDED_CATALOG.len(), 7);
 
     // Put one catalog model inside models/
     let actor_path = ws

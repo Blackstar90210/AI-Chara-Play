@@ -23,7 +23,7 @@ pub struct CatalogModelSpec {
     pub id: &'static str,
     pub role: &'static str,
     pub name: &'static str,
-    pub badge: &'static str,
+    pub requirement: &'static str,
     pub size_gb: f64,
     pub mem_estimated_mb: u64,
     pub filename: &'static str,
@@ -33,84 +33,97 @@ pub struct CatalogModelSpec {
     pub description: &'static str,
 }
 
-pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 6] = [
+pub const RECOMMENDED_CATALOG: [CatalogModelSpec; 7] = [
     CatalogModelSpec {
         id: "cydonia-24b-v43-iq4xs",
         role: "actor",
-        name: "Cydonia 24B v4.3 — Prosa Letteraria Uncensored (IQ4_XS)",
-        badge: "Nuovo · Prosa letteraria",
+        name: "Cydonia 24B v4.3",
+        requirement: "Scheda video NVIDIA con 16 GB di memoria",
         size_gb: 12.76,
         mem_estimated_mb: 15100,
         filename: "TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf",
         download_url: "https://huggingface.co/bartowski/TheDrummer_Cydonia-24B-v4.3-GGUF/resolve/main/TheDrummer_Cydonia-24B-v4.3-IQ4_XS.gguf",
         mmproj_filename: None,
         mmproj_download_url: None,
-        description: "Ultima versione di Cydonia (base Mistral Small 24B): prosa letteraria ricca e zero censure, compressione IQ4_XS calibrata per i 16 GB VRAM.",
+        description: "Modello di TheDrummer derivato da Mistral Small 3.2 24B, usato per scrittura creativa e gioco di ruolo. Versione compressa IQ4_XS di bartowski.",
     },
     CatalogModelSpec {
-        id: "gemma4-12b-heretic-q5km",
+        id: "gemma4-e4b-heretic-q5km",
         role: "actor",
-        name: "Gemma 4 12B Heretic — Dialoghi Uncensored (Q5_K_M)",
-        badge: "Nuovo · Da provare",
-        size_gb: 8.55,
-        mem_estimated_mb: 10800,
-        filename: "gemma-4-12b-heretic-Q5_K_M.gguf",
-        download_url: "https://huggingface.co/culturerevolt/gemma-4-12b-heretic-abliterated-GGUF/resolve/main/gemma-4-12b-heretic-Q5_K_M.gguf",
+        name: "Gemma 4 E4B Heretic",
+        requirement: "Scheda video NVIDIA con 8 GB di memoria",
+        size_gb: 5.76,
+        mem_estimated_mb: 7000,
+        filename: "gemma-4-E4B-it-heretic-Q5_K_M.gguf",
+        download_url: "https://huggingface.co/igorls/gemma-4-E4B-it-heretic-GGUF/resolve/main/gemma-4-E4B-it-heretic-Q5_K_M.gguf",
         mmproj_filename: None,
         mmproj_download_url: None,
-        description: "Gemma 4 12B senza rifiuti (metodo Heretic): pensato per dialoghi e scene intimiste in italiano, ampio margine nei 16 GB VRAM. Richiede un motore llama.cpp recente (scaricato in automatico).",
+        description: "Gemma 4 E4B di Google, con i rifiuti rimossi da igorls (metodo Heretic). È il più piccolo tra i modelli per l'Attore: più rapido, ma meno capace dei più grandi. Compressione Q5_K_M.",
+    },
+    CatalogModelSpec {
+        id: "gemma4-12b-heretic-q4km",
+        role: "actor",
+        name: "Gemma 4 12B Heretic",
+        requirement: "Scheda video NVIDIA con 12 GB di memoria",
+        size_gb: 7.38,
+        mem_estimated_mb: 9600,
+        filename: "gemma-4-12B-it-heretic-Q4_K_M.gguf",
+        download_url: "https://huggingface.co/igorls/gemma-4-12B-it-heretic-GGUF/resolve/main/gemma-4-12B-it-heretic-Q4_K_M.gguf",
+        mmproj_filename: None,
+        mmproj_download_url: None,
+        description: "Gemma 4 12B di Google, con i rifiuti rimossi da igorls (metodo Heretic). Compressione Q4_K_M.",
     },
     CatalogModelSpec {
         id: "gemma4-26b-a4b-heretic-i1-iq4xs",
         role: "actor",
-        name: "Gemma 4 26B-A4B Heretic — Prosa & Dialoghi MoE Uncensored (i1-IQ4_XS)",
-        badge: "Nuovo · MoE 16 GB",
+        name: "Gemma 4 26B-A4B Heretic",
+        requirement: "Scheda video NVIDIA con 16 GB di memoria",
         size_gb: 13.92,
         mem_estimated_mb: 15400,
         filename: "gemma-4-26B-A4B-it-heretic.i1-IQ4_XS.gguf",
         download_url: "https://huggingface.co/mradermacher/gemma-4-26B-A4B-it-heretic-i1-GGUF/resolve/main/gemma-4-26B-A4B-it-heretic.i1-IQ4_XS.gguf",
         mmproj_filename: None,
         mmproj_download_url: None,
-        description: "Gemma 4 26B Mixture-of-Experts senza rifiuti (metodo Heretic, ~4B attivi per token, quantizzazione imatrix i1-IQ4_XS): veloce, italiano naturale e alta coerenza nei 16 GB VRAM. Richiede un motore llama.cpp recente.",
+        description: "Gemma 4 26B di Google, con i rifiuti rimossi da coder3101 (Heretic). Per ogni parola usa solo una parte della rete (circa 4 miliardi di parametri). Compressione i1-IQ4_XS di mradermacher.",
     },
     CatalogModelSpec {
         id: "qwen35-9b-abliterated-regista-q4km",
         role: "director",
-        name: "Qwen 3.5 9B Abliterated — Regista Semantico (Q4_K_M)",
-        badge: "Nuovo · Regista evoluto",
+        name: "Qwen 3.5 9B Abliterated",
+        requirement: "Circa 7 GB di memoria del PC liberi (non usa la scheda video)",
         size_gb: 5.63,
         mem_estimated_mb: 6900,
         filename: "Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf",
         download_url: "https://huggingface.co/mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf",
         mmproj_filename: None,
         mmproj_download_url: None,
-        description: "Regista di nuova generazione su RAM/CPU (~7 GB): comprensione più fine dell'italiano per memoria, Lorebook ed eventi. Il ragionamento interno è disattivato per mantenere veloci e puliti i dati di regia.",
+        description: "Qwen 3.5 9B con i rifiuti rimossi da huihui-ai. Come Regista tiene memoria, Lorebook ed eventi. Compressione Q4_K_M di mradermacher.",
     },
     CatalogModelSpec {
         id: "qwen35-4b-abliterated-regista-q4km",
         role: "director",
-        name: "Qwen 3.5 4B Abliterated — Regista Leggero (Q4_K_M)",
-        badge: "Nuovo · Leggero e veloce",
+        name: "Qwen 3.5 4B Abliterated",
+        requirement: "Circa 3,5 GB di memoria del PC liberi (non usa la scheda video)",
         size_gb: 2.71,
         mem_estimated_mb: 3500,
         filename: "Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf",
         download_url: "https://huggingface.co/mradermacher/Huihui-Qwen3.5-4B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf",
         mmproj_filename: None,
         mmproj_download_url: None,
-        description: "Regista compatto di nuova generazione (~3,5 GB RAM): rapido su CPU Ryzen 5800X, adatto a memoria e Lorebook anche con scene esplicite.",
+        description: "La taglia più piccola di Qwen 3.5, sempre di huihui-ai: occupa meno memoria ed è più rapida del 9B, ma meno precisa. Compressione Q4_K_M di mradermacher.",
     },
     CatalogModelSpec {
         id: "qwen3-vl-8b-abliterated-vision-q4km",
         role: "vision",
-        name: "Qwen 3 VL 8B Abliterated — Analisi Immagini (Q4_K_M + mmproj)",
-        badge: "Consigliato Vision (VRAM)",
-        size_gb: 5.38,
+        name: "Qwen 3 VL 8B Abliterated",
+        requirement: "Scheda video NVIDIA con 8 GB di memoria",
+        size_gb: 5.78,
         mem_estimated_mb: 6800,
         filename: "Qwen3-VL-8B-Instruct-abliterated-v2.0.Q4_K_M.gguf",
         download_url: "https://huggingface.co/mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF/resolve/main/Qwen3-VL-8B-Instruct-abliterated-v2.0.Q4_K_M.gguf",
         mmproj_filename: Some("Qwen3-VL-8B-Instruct-abliterated-v2.0.mmproj-Q8_0.gguf"),
         mmproj_download_url: Some("https://huggingface.co/mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF/resolve/main/Qwen3-VL-8B-Instruct-abliterated-v2.0.mmproj-Q8_0.gguf"),
-        description: "Modello visivo uncensored su GPU VRAM (Qwen 3 VL 8B + modulo occhi Q8_0): estrapola volto, capelli, corporatura, abiti e dettagli da una o più immagini in italiano.",
+        description: "Qwen 3 VL 8B con i rifiuti rimossi da prithivMLmods. Guarda le immagini e compila le schede dei personaggi. Si scarica insieme al file visivo.",
     },
 ];
 
@@ -120,6 +133,8 @@ pub struct CatalogModelView {
     pub role: String,
     pub name: String,
     pub badge: String,
+    pub requirement: String,
+    pub source_url: Option<String>,
     pub size_gb: f64,
     pub mem_estimated_mb: u64,
     pub description: String,
@@ -212,6 +227,20 @@ pub fn estimate_memory_mb_from_bytes(size_bytes: u64, role: &str) -> u64 {
 
 pub fn find_catalog_spec(model_id: &str) -> Option<&'static CatalogModelSpec> {
     RECOMMENDED_CATALOG.iter().find(|m| m.id == model_id)
+}
+
+/// Pagina Hugging Face da cui si scarica un modello del catalogo (senza il percorso del file).
+pub fn catalog_source_page(spec: &CatalogModelSpec) -> Option<String> {
+    spec.download_url.split_once("/resolve/").map(|(page, _)| page.to_string())
+}
+
+/// Indirizzo da aprire nel browser: solo modelli del catalogo, mai un URL arrivato dall'interfaccia.
+pub fn catalog_page_to_open(model_id: &str) -> Result<String, String> {
+    let url = find_catalog_spec(model_id)
+        .and_then(catalog_source_page)
+        .ok_or_else(|| "Questo modello non ha una pagina di provenienza.".to_string())?;
+    validate_huggingface_download_url(&url, "pagina")?;
+    Ok(url)
 }
 
 pub fn is_mmproj_filename(name: &str) -> bool {
@@ -389,6 +418,11 @@ impl ModelManager {
         let existing = self.db.list_installed_models()?;
         let mut known_paths: HashSet<PathBuf> = HashSet::new();
         for m in &existing {
+            if let Some(spec) = find_catalog_spec(&m.id) {
+                if m.name != spec.name {
+                    self.db.set_model_name(&m.id, spec.name)?;
+                }
+            }
             if !m.file_path.trim().is_empty() {
                 if let Ok(canon) = fs::canonicalize(&m.file_path) {
                     known_paths.insert(canon);
@@ -562,7 +596,9 @@ impl ModelManager {
                 id: entry.id.to_string(),
                 role: entry.role.to_string(),
                 name: entry.name.to_string(),
-                badge: entry.badge.to_string(),
+                badge: String::new(),
+                requirement: entry.requirement.to_string(),
+                source_url: catalog_source_page(entry),
                 size_gb: entry.size_gb,
                 mem_estimated_mb: entry.mem_estimated_mb,
                 description: entry.description.to_string(),
@@ -594,10 +630,20 @@ impl ModelManager {
                 id: mid,
                 role: inst.role.clone(),
                 name: inst.name,
-                badge: "Importato dal PC".to_string(),
+                badge: if inst.source == "catalog" {
+                    "Non più in elenco".to_string()
+                } else {
+                    "Importato dal PC".to_string()
+                },
+                requirement: String::new(),
+                source_url: None,
                 size_gb,
                 mem_estimated_mb: inst.mem_estimated_mb,
-                description: "File .gguf locale registrato dal tuo computer.".to_string(),
+                description: if inst.source == "catalog" {
+                    "Modello scaricato con una versione precedente: resta utilizzabile.".to_string()
+                } else {
+                    "File .gguf locale registrato dal tuo computer.".to_string()
+                },
                 status: if inst.is_active {
                     "active".to_string()
                 } else {
@@ -1227,14 +1273,15 @@ mod tests {
     }
 
     #[test]
-    fn catalog_matches_expected_six_models_with_director_and_vision() {
-        assert_eq!(RECOMMENDED_CATALOG.len(), 6);
+    fn catalog_matches_expected_seven_models_with_director_and_vision() {
+        assert_eq!(RECOMMENDED_CATALOG.len(), 7);
         let ids: Vec<&str> = RECOMMENDED_CATALOG.iter().map(|m| m.id).collect();
         assert_eq!(
             ids,
             vec![
                 "cydonia-24b-v43-iq4xs",
-                "gemma4-12b-heretic-q5km",
+                "gemma4-e4b-heretic-q5km",
+                "gemma4-12b-heretic-q4km",
                 "gemma4-26b-a4b-heretic-i1-iq4xs",
                 "qwen35-9b-abliterated-regista-q4km",
                 "qwen35-4b-abliterated-regista-q4km",
@@ -1242,8 +1289,8 @@ mod tests {
             ]
         );
         let roles: Vec<&str> = RECOMMENDED_CATALOG.iter().map(|m| m.role).collect();
-        assert_eq!(roles, vec!["actor", "actor", "actor", "director", "director", "vision"]);
-        assert!(RECOMMENDED_CATALOG[5].mmproj_filename.is_some());
+        assert_eq!(roles, vec!["actor", "actor", "actor", "actor", "director", "director", "vision"]);
+        assert!(RECOMMENDED_CATALOG[6].mmproj_filename.is_some());
         let mut unique_ids: HashSet<&str> = HashSet::new();
         let mut unique_files: HashSet<&str> = HashSet::new();
         for spec in &RECOMMENDED_CATALOG {
@@ -1294,7 +1341,7 @@ mod tests {
         db.set_active_model("cydonia-24b-v43-iq4xs", "actor")
             .unwrap();
         let view = mgr.get_catalog_view().unwrap();
-        // 6 catalog entries + 1 local custom entry
+        // 7 catalog entries + 1 local custom entry
         assert_eq!(view.len(), RECOMMENDED_CATALOG.len() + 1);
 
         let actor = view
@@ -1304,8 +1351,13 @@ mod tests {
         assert_eq!(actor.status, "active");
         assert!(actor.in_models_dir);
 
-        let gemma = view.iter().find(|v| v.id == "gemma4-12b-heretic-q5km").unwrap();
+        let gemma = view.iter().find(|v| v.id == "gemma4-12b-heretic-q4km").unwrap();
         assert_eq!(gemma.status, "not_installed");
+        assert!(gemma.badge.is_empty());
+        assert!(gemma.requirement.contains("12 GB"));
+        assert_eq!(gemma.source_url.as_deref(), Some("https://huggingface.co/igorls/gemma-4-12B-it-heretic-GGUF"));
+        assert_eq!(catalog_page_to_open("gemma4-12b-heretic-q4km").ok(), gemma.source_url);
+        assert!(catalog_page_to_open("https://example.com").is_err());
         assert!(!gemma.in_models_dir);
 
         let custom = view.iter().find(|v| v.source == "local").unwrap();
@@ -1343,6 +1395,7 @@ mod tests {
             .find(|v| v.id == "nemomix-unleashed-12b-q5km")
             .unwrap();
         assert_eq!(old.status, "active");
+        assert_eq!(old.badge, "Non più in elenco");
         assert!(mgr.delete_model(&old.id).unwrap().file_deleted);
         assert!(!old_file.exists());
 

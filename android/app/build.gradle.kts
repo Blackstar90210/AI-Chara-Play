@@ -19,8 +19,8 @@ android {
     applicationId = "it.lucamaiolini.aicharaplay.companion"
     minSdk = 35
     targetSdk = 36
-    versionCode = 30
-    versionName = "2.4.0"
+    versionCode = 31
+    versionName = "2.4.1-alpha.1"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

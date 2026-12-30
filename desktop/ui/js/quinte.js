@@ -27,7 +27,8 @@ function motore(r) {
 const RUOLI = [["actor", "Per l'Attore"], ["director", "Per il Regista"], ["vision", "Per guardare le immagini"]];
 function modello(m) {
   const g = S.scarica[m.id], scende = g || m.status === "downloading", attivo = m.status === "active" || dual()[m.role + "_model_id"] === m.id, c = attivo || m.status === "installed", manca = c && m.needs_mmproj && !m.mmproj_path;
-  return h`<li id="mo-${m.id}"><div><b>${m.name}</b> <small>${[m.badge, m.size_gb && `${Number(m.size_gb).toLocaleString("it-IT", { maximumFractionDigits: 1 })} GB`, m.mem_estimated_mb && `usa circa ${giga(m.mem_estimated_mb)} GB ${m.role === "director" ? "di memoria" : "di scheda video"}`].filter(Boolean).join(", ")}</small><p>${m.description}</p>${scende && scarico(g || { percent: m.download_progress }, "Scaricamento di " + m.name)}</div>
+  const gb = v => Number(v).toLocaleString("it-IT", { maximumFractionDigits: 1 });
+  return h`<li id="mo-${m.id}"><div><b>${m.name}</b> <small>${[m.badge, m.size_gb && `file da ${gb(m.size_gb)} GB`, m.mem_estimated_mb && `usa circa ${giga(m.mem_estimated_mb)} GB ${m.role === "director" ? "di memoria" : "di scheda video"}`].filter(Boolean).join(", ")}</small>${m.requirement && h`<p class="requisito">Richiede: ${m.requirement}</p>`}<p>${m.description}</p>${m.source_url && h`<button class="lnk chiara" data-a="modPagina" data-v="${m.id}" title="${m.source_url}">Pagina di download su Hugging Face</button>`}${scende && scarico(g || { percent: m.download_progress }, "Scaricamento di " + m.name)}</div>
     <div class="fila">${scende ? h`<button class="btn2" data-a="modFerma" data-v="${m.id}" data-j="${(g && g.job_id) || m.job_id || ""}">Annulla</button>`
       : !c || manca ? h`<button class="btn2" data-a="modScarica" data-v="${m.id}">${manca ? "Completa" : "Scarica"}</button>`
       : attivo ? h`<span class="ok">In uso</span>` : h`<button class="btn2" data-a="modUsa" data-v="${m.id}" data-r="${m.role}" ${se(!!S.attivo, "disabled")}>${S.attivo === m.id ? "Si prepara…" : "Usa questo"}</button>`}
@@ -136,6 +137,7 @@ export const azioniQuinte = {
     disegna();
     try { const r = await ponte.downloadModel(id); if (r && S.scarica[id]) S.scarica[id].job_id = S.scarica[id].job_id || r.job_id; } catch (e) { delete S.scarica[id]; throw e; }
   },
+  async modPagina(b) { await ponte.openModelPage(b.dataset.v); },
   async modFerma(b) { await ponte.cancelModelDownload(b.dataset.j); delete S.scarica[b.dataset.v]; await caricaMotori(); },
   async modUsa(b) {
     const r = b.dataset.r === "both" ? "actor" : b.dataset.r;

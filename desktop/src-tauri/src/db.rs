@@ -2574,6 +2574,17 @@ impl DatabaseManager {
         })
     }
 
+    pub fn set_model_name(&self, id: &str, name: &str) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE installed_models SET name = ?1 WHERE id = ?2",
+                params![name, id],
+            )
+            .map_err(|e| format!("Impossibile aggiornare il nome del modello: {e}"))?;
+            Ok(())
+        })
+    }
+
     pub fn set_model_mmproj_path(&self, id: &str, mmproj_path: &str) -> Result<(), String> {
         self.with_conn(|conn| {
             conn.execute(

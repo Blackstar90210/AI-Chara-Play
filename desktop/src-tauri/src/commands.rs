@@ -565,6 +565,27 @@ pub fn open_portable_folder(
     }
 }
 
+/// Apre nel browser predefinito la pagina di provenienza di un modello del catalogo.
+#[tauri::command]
+pub fn open_model_page(model_id: String) -> Result<(), String> {
+    let url = crate::model_manager::catalog_page_to_open(&model_id)?;
+
+    #[cfg(windows)]
+    {
+        Command::new(resolve_system_explorer_path()?)
+            .arg(&url)
+            .spawn()
+            .map_err(|err| format!("Impossibile aprire il browser: {err}"))?;
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+        Err("Apertura della pagina supportata solo su Windows.".to_string())
+    }
+}
+
 // ======================================================================
 // Comandi Fase 2 — Stato, Preferenze & Regista
 // ======================================================================
@@ -1715,7 +1736,7 @@ mod tests {
 
         assert_eq!(json["app_name"], "AI Chara-Play");
         assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(json["version"], "2.4.0");
+        assert_eq!(json["version"], "2.4.1-alpha.1");
         assert_eq!(json["runtime_mode"], "tauri-native-portable");
         assert_eq!(
             json["phase"],

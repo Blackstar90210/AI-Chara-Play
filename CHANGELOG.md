@@ -2,6 +2,16 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.4.1-alpha.1] - 30.12.2026
+### Modelli più chiari e Gemma 4 per 8 e 12 GB (PC Windows + Companion Android 15+ `versionCode = 31`)
+
+- **Motore e modelli:** tolte le etichette accanto alle AI («Nuovo», «Prosa letteraria», «Da provare» e simili); nomi più semplici e descrizioni basate sulle pagine dei modelli.
+- **Requisiti:** ogni AI dice che cosa richiede (memoria della scheda video o del PC).
+- **Pagina di download:** ogni AI ha il collegamento alla sua pagina su Hugging Face, che si apre nel browser.
+- **Gemma 4:** al posto della 12B da 8,5 GB ci sono **E4B** (schede da 8 GB) e **12B più leggera** (schede da 12 GB). Chi ha già scaricato la vecchia 12B continua a usarla: compare come «Non più in elenco».
+- Corretto il peso mostrato per il modello delle immagini (5,8 GB).
+- **Telefono:** nessuna novità, cambia solo il numero di versione.
+
 ## [2.4.0] - 29.12.2026
 ### Release stabile (PC Windows + Companion Android 15+ `versionCode = 30`)
 **Importante:** aggiorna insieme PC e telefono, poi ricollega il telefono una volta sola con il nuovo QR e il PIN. Le storie, i personaggi e i modelli restano al loro posto.

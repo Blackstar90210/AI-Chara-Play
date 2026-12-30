@@ -103,18 +103,24 @@
       director_enabled: true,
       updates: {
         app_name: "AI Chara-Play",
-        current_version: "2.4.0",
+        current_version: "2.4.1-alpha.1",
         github_repo: "Blackstar90210/AI-Chara-Play",
         status: "never_checked",
         checked_at: null,
         message: "Premi «Controlla su GitHub» per verificare online, oppure scegli un pacchetto .zip locale.",
         update_available: false,
-        latest_version: "2.4.0",
+        latest_version: "2.4.1-alpha.1",
         latest_release: null,
         remote_releases: [],
         protected_dirs: ["data", "models", "runtime"],
         include_prereleases: false,
         local_history: [
+          {
+            version: "2.4.1-alpha.1",
+            name: "v2.4.1-alpha.1 — Modelli più chiari e Gemma 4 per 8 e 12 GB",
+            published_at: "30.12.2026",
+            highlights: ["Requisito e pagina di download per ogni AI, senza etichette.", "Gemma 4 E4B per schede da 8 GB e Gemma 4 12B più leggera per schede da 12 GB."]
+          },
           {
             version: "2.4.0",
             name: "v2.4.0 — Release Stabile (PC Windows + Companion Android 15+)",
@@ -464,13 +470,15 @@
       models: [
         {
           id: "cydonia-24b-v43-iq4xs",
-          name: "Cydonia 24B v4.3 — Prosa Letteraria Uncensored (IQ4_XS)",
+          name: "Cydonia 24B v4.3",
           role: "actor",
           recommended: false,
-          badge: "Nuovo · Prosa letteraria",
+          badge: "",
+          requirement: "Scheda video NVIDIA con 16 GB di memoria",
+          source_url: "https://huggingface.co/bartowski/TheDrummer_Cydonia-24B-v4.3-GGUF",
           size_gb: 12.76,
           mem_estimated_mb: 15100,
-          description: "Ultima versione di Cydonia (base Mistral Small 24B): prosa letteraria ricca e zero censure, compressione IQ4_XS calibrata per i 16 GB VRAM.",
+          description: "Modello di TheDrummer derivato da Mistral Small 3.2 24B, usato per scrittura creativa e gioco di ruolo. Versione compressa IQ4_XS di bartowski.",
           status: "not_downloaded",
           active_roles: [],
           is_custom: false,
@@ -479,30 +487,52 @@
           job_id: null
         },
         {
-          id: "gemma4-12b-heretic-q5km",
-          name: "Gemma 4 12B Heretic — Dialoghi Uncensored (Q5_K_M)",
+          id: "gemma4-e4b-heretic-q5km",
+          name: "Gemma 4 E4B Heretic",
           role: "actor",
           recommended: false,
-          badge: "Nuovo · Da provare",
-          size_gb: 8.55,
-          mem_estimated_mb: 10800,
-          description: "Gemma 4 12B senza rifiuti (metodo Heretic): pensato per dialoghi e scene intimiste in italiano, ampio margine nei 16 GB VRAM. Richiede un motore llama.cpp recente (scaricato in automatico).",
+          badge: "",
+          requirement: "Scheda video NVIDIA con 8 GB di memoria",
+          source_url: "https://huggingface.co/igorls/gemma-4-E4B-it-heretic-GGUF",
+          size_gb: 5.76,
+          mem_estimated_mb: 7000,
+          description: "Gemma 4 E4B di Google, con i rifiuti rimossi da igorls (metodo Heretic). È il più piccolo tra i modelli per l'Attore: più rapido, ma meno capace dei più grandi. Compressione Q5_K_M.",
           status: "not_downloaded",
           active_roles: [],
           is_custom: false,
-          filename: "gemma-4-12b-heretic-Q5_K_M.gguf",
+          filename: "gemma-4-E4B-it-heretic-Q5_K_M.gguf",
+          download_progress: 0,
+          job_id: null
+        },
+        {
+          id: "gemma4-12b-heretic-q4km",
+          name: "Gemma 4 12B Heretic",
+          role: "actor",
+          recommended: false,
+          badge: "",
+          requirement: "Scheda video NVIDIA con 12 GB di memoria",
+          source_url: "https://huggingface.co/igorls/gemma-4-12B-it-heretic-GGUF",
+          size_gb: 7.38,
+          mem_estimated_mb: 9600,
+          description: "Gemma 4 12B di Google, con i rifiuti rimossi da igorls (metodo Heretic). Compressione Q4_K_M.",
+          status: "not_downloaded",
+          active_roles: [],
+          is_custom: false,
+          filename: "gemma-4-12B-it-heretic-Q4_K_M.gguf",
           download_progress: 0,
           job_id: null
         },
         {
           id: "gemma4-26b-a4b-heretic-i1-iq4xs",
-          name: "Gemma 4 26B-A4B Heretic — Prosa & Dialoghi MoE Uncensored (i1-IQ4_XS)",
+          name: "Gemma 4 26B-A4B Heretic",
           role: "actor",
           recommended: false,
-          badge: "Nuovo · MoE 16 GB",
+          badge: "",
+          requirement: "Scheda video NVIDIA con 16 GB di memoria",
+          source_url: "https://huggingface.co/mradermacher/gemma-4-26B-A4B-it-heretic-i1-GGUF",
           size_gb: 13.92,
           mem_estimated_mb: 15400,
-          description: "Gemma 4 26B Mixture-of-Experts senza rifiuti (metodo Heretic, ~4B attivi per token, quantizzazione imatrix i1-IQ4_XS): veloce, italiano naturale e alta coerenza nei 16 GB VRAM. Richiede un motore llama.cpp recente.",
+          description: "Gemma 4 26B di Google, con i rifiuti rimossi da coder3101 (Heretic). Per ogni parola usa solo una parte della rete (circa 4 miliardi di parametri). Compressione i1-IQ4_XS di mradermacher.",
           status: "not_downloaded",
           active_roles: [],
           is_custom: false,
@@ -512,13 +542,15 @@
         },
         {
           id: "qwen35-9b-abliterated-regista-q4km",
-          name: "Qwen 3.5 9B Abliterated — Regista Semantico (Q4_K_M)",
+          name: "Qwen 3.5 9B Abliterated",
           role: "director",
           recommended: false,
-          badge: "Nuovo · Regista evoluto",
+          badge: "",
+          requirement: "Circa 7 GB di memoria del PC liberi (non usa la scheda video)",
+          source_url: "https://huggingface.co/mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF",
           size_gb: 5.63,
           mem_estimated_mb: 6900,
-          description: "Regista di nuova generazione su RAM/CPU (~7 GB): comprensione più fine dell'italiano per memoria, Lorebook ed eventi. Il ragionamento interno è disattivato per mantenere veloci e puliti i dati di regia.",
+          description: "Qwen 3.5 9B con i rifiuti rimossi da huihui-ai. Come Regista tiene memoria, Lorebook ed eventi. Compressione Q4_K_M di mradermacher.",
           status: "not_downloaded",
           active_roles: [],
           is_custom: false,
@@ -528,13 +560,15 @@
         },
         {
           id: "qwen35-4b-abliterated-regista-q4km",
-          name: "Qwen 3.5 4B Abliterated — Regista Leggero (Q4_K_M)",
+          name: "Qwen 3.5 4B Abliterated",
           role: "director",
           recommended: false,
-          badge: "Nuovo · Leggero e veloce",
+          badge: "",
+          requirement: "Circa 3,5 GB di memoria del PC liberi (non usa la scheda video)",
+          source_url: "https://huggingface.co/mradermacher/Huihui-Qwen3.5-4B-abliterated-GGUF",
           size_gb: 2.71,
           mem_estimated_mb: 3500,
-          description: "Regista compatto di nuova generazione (~3,5 GB RAM): rapido su CPU Ryzen 5800X, adatto a memoria e Lorebook anche con scene esplicite.",
+          description: "La taglia più piccola di Qwen 3.5, sempre di huihui-ai: occupa meno memoria ed è più rapida del 9B, ma meno precisa. Compressione Q4_K_M di mradermacher.",
           status: "not_downloaded",
           active_roles: [],
           is_custom: false,
@@ -544,13 +578,15 @@
         },
         {
           id: "qwen3-vl-8b-abliterated-vision-q4km",
-          name: "Qwen 3 VL 8B Abliterated — Analisi Immagini (Q4_K_M + mmproj)",
+          name: "Qwen 3 VL 8B Abliterated",
           role: "vision",
           recommended: true,
-          badge: "Consigliato Vision (VRAM)",
-          size_gb: 5.38,
+          badge: "",
+          requirement: "Scheda video NVIDIA con 8 GB di memoria",
+          source_url: "https://huggingface.co/mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF",
+          size_gb: 5.78,
           mem_estimated_mb: 6800,
-          description: "Modello visivo uncensored su GPU VRAM (Qwen 3 VL 8B + modulo occhi Q8_0): estrapola volto, capelli, corporatura, abiti e dettagli da una o più immagini in italiano.",
+          description: "Qwen 3 VL 8B con i rifiuti rimossi da prithivMLmods. Guarda le immagini e compila le schede dei personaggi. Si scarica insieme al file visivo.",
           status: "not_downloaded",
           active_roles: [],
           is_custom: false,
@@ -1035,8 +1071,8 @@
 
     return {
       app_name: "AI Chara-Play",
-      version: "2.4.0",
-      phase: "Release stabile v2.4.0",
+      version: "2.4.1-alpha.1",
+      phase: "Versione di prova v2.4.1-alpha.1",
       runtime_mode: "preview-browser",
       portable_root: "Modalità anteprima browser (avvia AI-Chara-Play.exe per i percorsi reali)",
       paths: {
@@ -1166,6 +1202,17 @@
     } catch (err) {
       return { ok: false, fallback: false, error: extractErrorMessage(err) };
     }
+  }
+
+  function openModelPage(modelId) {
+    if (getInvoke()) {
+      return invokeRequired("open_model_page", { modelId: modelId });
+    }
+    var model = mockStore.models.find(function (m) { return m.id === modelId; });
+    if (model && model.source_url) {
+      window.open(model.source_url, "_blank", "noopener");
+    }
+    return Promise.resolve();
   }
 
   function onWindowResized(callback) {
@@ -3986,6 +4033,7 @@
     windowIsMaximized: windowIsMaximized,
     windowClose: windowClose,
     openPortableFolder: openPortableFolder,
+    openModelPage: openModelPage,
     onWindowResized: onWindowResized,
     onEvent: onEvent,
 
