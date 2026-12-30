@@ -15,7 +15,7 @@
 
 **Le tue storie interattive, con l'AI sul tuo computer.** AI Chara-Play è un programma gratuito per Windows, portatile, per il roleplay narrativo in italiano: un'AI **Attore** dà voce ai personaggi e un'AI **Regista** tiene il filo della storia. C'è anche l'app per Android, per continuare dal telefono sulla rete di casa.
 
-> **Serve un PC adatto, e le AI si scaricano a parte.** Serve una scheda video NVIDIA con almeno 8 GB di memoria, e ci sono modelli per 8, 12 e 16 GB; i modelli occupano diversi GB su disco. L'interfaccia e le storie sono in italiano.
+> **Serve un PC adatto, e le AI si scaricano a parte.** Il programma richiede una scheda video NVIDIA con almeno 8 GB di memoria, e ci sono modelli per 8, 12 e 16 GB; i modelli occupano diversi GB su disco. L'interfaccia e le storie sono in italiano.
 
 **Vai a:** [Scarica](#it-scarica) · [Anteprima](#it-anteprima) · [Cosa fa](#it-funzioni) · [Cosa manca](#it-manca) · [Privacy](#it-privacy) · [Pareri](#it-pareri) · [Per chi programma](#it-codice) · [Sostieni](#it-sostieni)
 
@@ -245,7 +245,7 @@ AI Chara-Play è gratuita. Se ti piace, puoi offrirmi un caffè. La donazione è
 
 **Your interactive stories, with the AI on your own computer.** AI Chara-Play is a free, portable Windows program for narrative roleplay in Italian: an **Actor** AI voices the characters and a **Director** AI keeps the thread of the story. There is also an Android app, to carry on from your phone on your home network.
 
-> **You need a suitable PC, and the AI models are downloaded separately.** You need an NVIDIA graphics card with at least 8 GB of memory, and there are models for 8, 12 and 16 GB; the models take several GB of disk space. **The interface and the stories are in Italian only**: button names below are given as you see them, with a translation.
+> **You need a suitable PC, and the AI models are downloaded separately.** The program requires an NVIDIA graphics card with at least 8 GB of memory, and there are models for 8, 12 and 16 GB; the models take several GB of disk space. **The interface and the stories are in Italian only**: button names below are given as you see them, with a translation.
 
 **Jump to:** [Download](#en-download) · [Preview](#en-preview) · [Features](#en-features) · [What's missing](#en-missing) · [Privacy](#en-privacy) · [Feedback](#en-feedback) · [For developers](#en-code) · [Support](#en-support)
 
