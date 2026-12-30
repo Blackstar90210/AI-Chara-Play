@@ -2,6 +2,13 @@
 
 Tutte le modifiche rilevanti della nuova edizione nativa di **AI Chara-Play** (`.exe` portatile Windows + `.apk` Android) sono documentate qui in ordine cronologico inverso.
 
+## [2.4.1] - 30.12.2026
+### Release stabile (PC Windows + Companion Android 15+ `versionCode = 32`)
+
+- **Modelli più chiari:** senza etichette, ognuno con il suo requisito e la pagina di download su Hugging Face.
+- **Gemma 4:** E4B per schede da 8 GB e 12B più leggera per schede da 12 GB, al posto della 12B da 8,5 GB.
+- Il dettaglio è nella voce `2.4.1-alpha.1` qui sotto.
+
 ## [2.4.1-alpha.1] - 30.12.2026
 ### Modelli più chiari e Gemma 4 per 8 e 12 GB (PC Windows + Companion Android 15+ `versionCode = 31`)
 
